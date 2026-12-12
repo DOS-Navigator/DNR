@@ -51,7 +51,7 @@ function BiosTics: LongInt;
 
 implementation
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
-uses Dos, Windows;
+uses Dos, DNPlat;
 {$ELSE}
 uses Dos;
 {$ENDIF}
@@ -96,8 +96,7 @@ const
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
 function BiosTics: LongInt;
 begin
-  BiosTics := LongInt((Int64(GetTickCount64) * TicsFreq)
-                       div (Int64(SecsFreq) * 1000)) mod TicsPerDay;
+  BiosTics := PlatGetBiosTicks;
 end;
 {$ELSE}
 var

@@ -280,70 +280,29 @@ begin
 end;
 
 function MakeComma(S: String): String;
- var S1: String;
-     I: Integer;
- label Quit;
+var
+  DotPos, IntLen, I, Rem: Integer;
+  Res: String;
 begin
- S1 := S;
- asm
-  lea di, S
-  mov cl, ss:[di]
-  xor dx, dx
-  jcxz Quit
-  mov al, '.'
-@@1:
-  inc dl
-  inc di
-  cmp al, ss:[di]
-  jz @@2
-  dec cl
-  jnz @@1
-  inc dl
-@@2:
-  mov al, dl
-  cmp al, 5
-  jc  Quit
-  dec al
-  jz Quit
-  mov bl, 3
-  xor ah, ah
-  div bl
-  mov cl, al
-  or ah, ah
-  jnz @@6
-  dec cl
-@@6:
-  xor ch, ch
-  mov dl, al
-  lea di, S
-  lea si, S1
-  add cl, ss:[di]
-  mov ss:[si], cl
-  mov bl, ah
-  or bl, bl
-  jnz @@3
-  mov bl, 3
-  dec dl
-@@3:
-  inc si
-  or bl, bl
-  jnz @@4
-  mov al, CommaChar
-  mov ss:[si], al
-  mov bl, 3
-  dec dl
-  jnz @@5
-  mov bl, 255
-  jmp @@5
-@@4:
-  inc di
-  mov al, ss:[di]
-  dec bl
-@@5:
-  mov ss:[si], al
-  loop @@3
- end;
-Quit: MakeComma := S1;
+  DotPos := Pos('.', S);
+  if DotPos = 0 then IntLen := Length(S) else IntLen := DotPos - 1;
+  if IntLen <= 3 then
+  begin
+    MakeComma := S;
+    Exit;
+  end;
+  Res := '';
+  Rem := IntLen mod 3;
+  if Rem = 0 then Rem := 3;
+  for I := 1 to IntLen do
+  begin
+    if (I > 1) and ((I - 1 - Rem) >= 0) and (((I - 1 - Rem) mod 3) = 0) and
+       (S[I - 1] >= '0') and (S[I - 1] <= '9') then
+      Res := Res + ',';
+    Res := Res + S[I];
+  end;
+  if DotPos > 0 then Res := Res + Copy(S, DotPos, 255);
+  MakeComma := Res;
 end;
 
 function ItoS(L: LongInt): String;

@@ -709,7 +709,7 @@ procedure TInfoView.HandleEvent;
  begin
   with Panel^ do
    begin
-    S:=MakeFileName(PFileRec(Files^.At(ScrollBar^.Value))^.Name);
+    S:=FileRecName(PFileRec(Files^.At(ScrollBar^.Value)));
     if S[1] = '.' then Exit;
    end;
   New(FC, Init(1, 100));
@@ -744,7 +744,7 @@ procedure TInfoView.HandleEvent;
   for I := 1 to Panel^.Files^.Count do
    begin
     PF := Panel^.Files^.At(I-1);
-    if PF^.Name[1] <> '.' then FC^.Insert(CopyFileRec(PF));
+    if not IsParentDirRec(PF) then FC^.Insert(CopyFileRec(PF));
    end;
   MakeGlobal(P, P);
   DragMover(@P, ItoS(Panel^.Files^.Count)+' '+GetString(dlDIFiles), FC, @C);
@@ -1422,7 +1422,7 @@ GotoKB:
                                 (FMSetup.Options and fmoSpaceToggle = 0)) then Exit;
                              CE; if Files^.Count = 0 then Exit;
                              PF := Files^.At(CurPos);
-                             if PF^.Name[1] <> '.' then
+                             if not IsParentDirRec(PF) then
                              begin
                               PF^.Selected := not PF^.Selected;
                               SelectedLen := SelectedLen - (1-2*Integer(PF^.Selected))*PF^.Size;
@@ -1470,7 +1470,7 @@ GotoKB:
                                         begin
                                          CE; if Files^.Count = 0 then Exit;
                                          PF := Files^.At(ScrollBar^.Value);
-                                         if (PF^.Name[1] <> '.') and (PF^.Selected xor SelectFlag) then
+                                         if (not IsParentDirRec(PF)) and (PF^.Selected xor SelectFlag) then
                                           begin
                                            PF^.Selected := SelectFlag;
                                            if SelectFlag then begin Inc(SelNum); SelectedLen := SelectedLen + PF^.Size;

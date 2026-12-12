@@ -72,7 +72,7 @@ type
   TFileViewer = object(THideView)
     RdOnly: Boolean;
     NoEdit: Boolean;
-    FileName: PathStr;
+    FileName: String;
     Buf: PByteArray;
     Fl: PStream;
     XDelta, ViewMode, HexPos: Integer;
@@ -93,7 +93,7 @@ type
     UseXLAT: Boolean;
     XLatFile: String[8];
     constructor Init(var Bounds: TRect; AStream: PStream;
-                     AFileName: PathStr; ASB: PView; Quick, Hex: Boolean);
+                     AFileName: String; ASB: PView; Quick, Hex: Boolean);
     constructor Load(var S: TStream);
     procedure Store(var S: TStream);
     destructor Done; virtual;
@@ -101,7 +101,7 @@ type
     procedure HideView; virtual;
     procedure Draw; virtual;
     procedure SetXlatFile(const aFName: String);
-    procedure ReadFile(FName: PathStr; NewStream: Boolean);
+    procedure ReadFile(FName: String; NewStream: Boolean);
     procedure SetState(AState: Word; Enable: Boolean); virtual;
     procedure HandleEvent(var Event: TEvent); virtual;
     function  WriteModify: Boolean;
@@ -129,7 +129,7 @@ type
 
   PFileWindow = ^TFileWindow;
   TFileWindow = object(TStdWindow)
-    constructor Init(const FileName: PathStr; Hex: Boolean);
+    constructor Init(const FileName: String; Hex: Boolean);
     function GetPalette: PPalette; virtual;
     function  ReactOnCmd: Boolean; virtual;
     procedure ChangeBounds(var Bounds: TRect); virtual;
@@ -688,42 +688,25 @@ begin
 end;
 
 procedure XDumpStr(var S: String; var B; Addr: LongInt; Count: Integer; Filter: Byte);
+var
+  PB: PByteArray;
+  I: Integer;
+  Ch: Byte;
 begin
-  S := Hex8(Addr)+' ';
-  asm
-    les  si, B
-    mov  cx, Count
-    push ds
-    lds  di, S
-    mov  bx, 10
-    mov  ah, Filter
-    jcxz @@3
-@@1:
-    mov  al, es:[si]
-    or   ah, ah
-    jz   @@2
-    cmp  al, 32
-    jnc  @@4
-@@5:
-    mov  al, 'ú'
-    jmp  @@2
-@@4:
-    cmp  ah, 1
-    jnz  @@2
-    cmp  al, 128
-    jnc  @@5
-@@2:
-    mov  ds:[di+bx], al
-    inc  byte ptr ds:[di]
-    inc  si
-    inc  bx
-    loop @@1
-@@3:
-    pop  ds
+  S := Hex8(Addr) + ' ';
+  PB := PByteArray(@B);
+  for I := 0 to Count - 1 do
+  begin
+    Ch := PB^[I];
+    if Filter <> 0 then
+    begin
+      if (Ch < 32) or ((Filter = 1) and (Ch >= 128)) then
+        Ch := $FA; { middle dot }
+    end;
+    if Length(S) < 255 then
+      S := S + Chr(Ch);
   end;
 end;
-
-
 procedure TFileViewer.Draw;
 var
   B: Array[0..256*9] of Word;
@@ -1879,10 +1862,7 @@ begin
   Lines[0].Pos := J;
   a := 0;
   while (j+a<Lines[1].Pos) and not (Buf^[J+A] in [13, 10]) do Inc(a);
-  if a > $FF then
-  asm
-   nop
-  end;
+  { line length capped }
   Lines[0].Len := a;
   if MaxLines < 200 then Inc(MaxLines);
  end;

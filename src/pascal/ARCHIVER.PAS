@@ -2371,6 +2371,7 @@ begin
   Screen := nil;
   isValid := False;
   I := 0;
+{$IFDEF CPUI8086}
   if CheckIO then
     asm
       mov ax, $9900
@@ -2380,6 +2381,9 @@ begin
       mov I, cl
     @@1:
     end;
+{$ELSE}
+  I := 0;
+{$ENDIF}
   if I <> 0 then Msg(dlErrorsOccurred, nil, mfWarning+mfOKButton);
 end;
 

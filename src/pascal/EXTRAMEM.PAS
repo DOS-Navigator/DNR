@@ -95,7 +95,9 @@ function xms_MaxAvail : Longint;
   { Returns size of largest available XMS block in bytes. }
 
 
-IMPLEMENTATION uses Commands, Startup;
+IMPLEMENTATION
+{$IFDEF CPUI8086}
+uses Commands, Startup;
 
 
 function EMSPresent: Boolean;
@@ -625,4 +627,52 @@ end;
    mov XMSSize, ax
   end;
  }
-END.
+
+{$ELSE}
+uses Commands, Startup;
+
+Function EMSPresent: Boolean; begin EMSPresent := False; end;
+function XMSFree: Word; begin XMSFree := 0; end;
+Function EMSFreePages: Word; begin EMSFreePages := 0; end;
+FUNCTION ExistUMBmem: Boolean; begin ExistUMBmem := False; end;
+procedure InitExtraMem;
+begin
+  EMSFound := False;
+  XMSFound := False;
+  EMSSize := 0;
+end;
+
+constructor TXMSStream.Init(MinSize, MaxSize: longint);
+begin
+  TStream.Init;
+  Handle := 0;
+  BlocksUsed := 0;
+  Size := 0;
+  Position := 0;
+  Error(stInitError, 0);
+end;
+
+destructor TXMSStream.Done; begin inherited Done; end;
+function TXMSStream.GetPos: LongInt; begin GetPos := -1; end;
+function TXMSStream.GetSize: LongInt; begin GetSize := -1; end;
+procedure TXMSStream.Read(var Buf; Count: Word);
+begin
+  FillChar(Buf, Count, 0);
+  Error(stReadError, 0);
+end;
+procedure TXMSStream.Seek(Pos: LongInt); begin end;
+procedure TXMSStream.Truncate; begin end;
+procedure TXMSStream.Write(var Buf; Count: Word);
+begin
+  Error(stWriteError, 0);
+end;
+procedure TXMSStream.NewBlock; begin end;
+procedure TXMSStream.FreeBlock; begin end;
+function xms_MemAvail: Longint; begin xms_MemAvail := 0; end;
+function xms_MaxAvail: Longint; begin xms_MaxAvail := 0; end;
+
+begin
+  EMSFound := False;
+  XMSFound := False;
+{$ENDIF}
+end.

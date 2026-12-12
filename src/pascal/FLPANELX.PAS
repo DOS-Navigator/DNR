@@ -325,7 +325,7 @@ begin
  R := ScrollBar^.Value; if R >= Files^.Count then Exit;
  if not ViewEnabled and (Drive^.Flags and psShowLongDesc = 0) then Exit;
  S := MakeNormName(PFileRec(Files^.At(R))^.Owner^,
-      MakeFileName(PFileRec(Files^.At(R))^.Name));
+      FileRecName(PFileRec(Files^.At(R))));
  if ViewEnabled or (Drive^.Drivetype < dtArc)
     then Message(Owner, evCommand, cmLoadViewFile, @S);
 end;
@@ -409,7 +409,7 @@ begin
               PP^.Selected := TF.Selected;
               FC^.Items^[I] := P;
               Files^.Items^[J] := PP;
-              if PP^.Name[1] = '.' then PP^.Selected := Off;
+              if IsParentDirRec(PP) then PP^.Selected := Off;
               if PP^.Selected then
               begin
                 SelectedLen := SelectedLen + PP^.Size;
@@ -435,7 +435,7 @@ begin
    for I := 1 to Files^.Count do
     begin
      P := Files^.At(I-1);
-     if not BB and (MakeFileName(PFileRec(CurP)^.Name) = MakeFileName(P^.Name)) then
+     if not BB and (FileRecName(PFileRec(CurP)) = FileRecName(P)) then
        begin BB := On; Pos := I - 1; end;
     end;}
    if not BB then
@@ -534,7 +534,7 @@ procedure TFilePanelRoot.GetUserParams;
    begin
     PF := Files^.At(I-1);
     if (PF^.Selected) or (I-1=ScrollBar^.Value) and (SelNum=0) then
-       WriteLn(T, MakeFileName(PF^.Name));
+       WriteLn(T, FileRecName(PF));
    end;
   Close(T);
  end;
@@ -543,7 +543,7 @@ begin
   FName := ''; List := '';
   if not GetState(sfVisible) or (Files = nil) or (Files^.Count = 0) then Exit;
   PF := Files^.At(ScrollBar^.Value);
-  FName := MakeNormName(PF^.Owner^, MakeFileName(PF^.Name));
+  FName := MakeNormName(PF^.Owner^, FileRecName(PF));
   if GetState(sfSelected) then S := '$' else S := '';
   List := SwpDir+'$$$dn$$'+S+'.lst';
   MakeTempList;
@@ -640,26 +640,11 @@ var
   CE; if CurPos >= Files^.Count then Exit;
   P := Files^.At(CurPos);
   if P^.Attr and Directory <> 0 then Exit;
-  asm
-   mov ax,Command
-   cmp ax,cmIntEditFile
-   jnz @@1
-   mov ax,cmIntFileEdit;
-   jmp @@0
-@@1:
-   cmp ax,cmIntViewFile
-   jnz @@2
-   mov ax,cmIntFileView;
-   jmp @@0
-@@2:
-   cmp ax,cmEditFile
-   jnz @@3
-   mov ax,cmFileEdit;
-   jmp @@0
-@@3:
-   mov ax,cmFileView;
-@@0:
-   mov Command, ax
+  case Command of
+    cmIntEditFile: Command := cmIntFileEdit;
+    cmIntViewFile: Command := cmIntFileView;
+    cmEditFile:    Command := cmFileEdit;
+    else           Command := cmFileView;
   end;
   Drive^.UseFile(P, Command);
  end;
@@ -753,7 +738,7 @@ var
  procedure SelecType(S: Boolean);
   procedure Sel(P: PFileRec); far;
   begin
-   if (P^.TType = PF^.TType) and (P^.Name[1] <> '.') then P^.Selected := S;
+   if (P^.TType = PF^.TType) and (not IsParentDirRec(P)) then P^.Selected := S;
   end;
  begin
   if (CurPos >= Files^.Count) {or (PanelFlags and fmiHiliteFiles = 0)} then Exit;
@@ -767,7 +752,7 @@ var
 
   procedure Sel(P: PFileRec); far;
   begin
-   if ((SS = Copy(P^.Name, G1, G2)) xor Invert) and (P^.Name[1] <> '.') then P^.Selected := S;
+   if ((SS = Copy(P^.Name, G1, G2)) xor Invert) and (not IsParentDirRec(P)) then P^.Selected := S;
   end;
 
  begin
@@ -817,7 +802,7 @@ var
  function MakeFName(Idx: Integer; Mode: Boolean): String;
  begin
    PF := Files^.At(Idx);
-   FreeStr := MakeFileName(PF^.Name);
+   FreeStr := FileRecName(PF);
    if PosChar('.', FreeStr) = 0 then AddStr(FreeStr, '.');
    if (Drive^.DriveType <> dtDisk) then FreeStr := MakeNormName(PF^.Owner^, FreeStr);
    if Mode then Insert(' ', FreeStr, 1);
@@ -859,7 +844,7 @@ var
    S: string;
  begin
    GetUserParams(S, PString(Event.InfoPtr)^);
-   S := MakeFileName(PF^.Name);
+   S := FileRecName(PF);
    PString(Event.InfoPtr)^ := S + ' ' + PString(Event.InfoPtr)^;
  end;
 
@@ -883,7 +868,7 @@ var
    I: Integer;
  begin
    S := PString(Event.InfoPtr)^;
-   if (S[0] > #3) and (S[Length(S)] = '\') then Dec(S[0]);
+   if ({$IFDEF UNIX}Length(S) > 1{$ELSE}Length(S) > 3{$ENDIF}) and ((S[Length(S)] = '\') or (S[Length(S)] = '/')) then Dec(S[0]);
    I := Length(S);
    if (Drive^.DriveType <> dtDisk) or (Copy(PString(Event.InfoPtr)^, 1, I) =
       Copy(DirectoryName, 1, I)) then
@@ -1088,7 +1073,7 @@ var
    PF := Files^.At(CurPos);
    if (PF <> nil) then
    begin
-    S := MakeFileName(PF^.Name);
+    S := FileRecName(PF);
     if (PF^.Attr and Directory = 0) and
        (PosChar('.', S) = 0) then AddStr(S, '.');
     if S[1] = '.' then S := PF^.Owner^+'\'
@@ -1106,7 +1091,7 @@ var
       and (ShiftState and (kbCtrlShift or 3) <> 0) then
    begin
      PShootState := ShiftState;
-     S := MakeFileName(PF^.Name);
+     S := FileRecName(PF);
      if ShiftState and kbCtrlShift = 0 then S := '>'+S
                                          else S := '<'+S;
      Message(Application, evCommand, cmExecString, @S);
@@ -1126,8 +1111,8 @@ var
  begin
    if (Drive^.DriveType <> dtArvid) and (Drive^.DriveType <> dtArc) then
    begin
-      if Drive^.DriveType = dtDisk then S := MakeFileName(PF^.Name)
-        else {S := MakeNormName(PF^.Owner^, MakeFileName(PF^.Name));}
+      if Drive^.DriveType = dtDisk then S := FileRecName(PF)
+        else {S := MakeNormName(PF^.Owner^, FileRecName(PF));}
              begin CE; Exit; end;
       if OS210 and (Copy(PF^.Name,10,3) = 'cmd') then
        begin
@@ -1156,7 +1141,7 @@ var
    CE; if ChangeLocked then Exit;
    if (Files^.Count = 0) then Exit;
    PF := Files^.At(CurPos);
-   if PF^.Name[1] = '.' then
+   if IsParentDirRec(PF) then
    begin
      _CtrlPgUp;
      Exit;
@@ -1164,12 +1149,12 @@ var
    if not ( Drive^.DriveType in [ dtFind, dtTemp, dtList ] ) then
     begin
       if PF^.Attr and Directory = 0 then Exit;
-      S := MakeNormName(MakeNormName(PF^.Owner^,MakeFileName(PF^.Name)),'..');
+      S := MakeNormName(MakeNormName(PF^.Owner^,FileRecName(PF)),'..');
       GotoFile(S);
     end else
    if Drive^.DriveType <= dtList then
     begin
-      S := MakeNormName(PF^.Owner^, MakeFileName(PF^.Name));
+      S := MakeNormName(PF^.Owner^, FileRecName(PF));
       if ShiftState and 3 <> 0 then
         begin
           Message(Owner, evCommand, cmChangeInactive, @S);
@@ -1307,25 +1292,24 @@ kbCtrlEnter: _CtrlEnter;
                   (Msg(dlAutoexecWarning,nil,mfYesNoConfirm) <> cmYes) then Exit;
                if (Drive^.DriveType in [dtFind, dtTemp, dtList]) then
                begin
-                if PF^.Name[1] = '.' then _CtrlPgUp else _CtrlPgDn;
+                if IsParentDirRec(PF) then _CtrlPgUp else _CtrlPgDn;
                 Exit;
                end;
                if (FMSetup.Options and fmoEnterArchives <> 0) and
                   (Event.KeyCode = kbEnter) and (ShiftState and 3 = 0)
                   and (PF^.Attr and Directory = 0) and (Drive^.DriveType <> dtArc )
                   and (Drive^.DriveType <> dtFind ) and (Drive^.DriveType <> dtArvid )
-                  and (ArcViewer(MakeNormName(PF^.Owner^, MakeFileName(PF^.Name))))
+                  and (ArcViewer(MakeNormName(PF^.Owner^, FileRecName(PF))))
                   then begin CE; Exit; end;
                if (PF <> nil) then
                if (PF^.Attr and Directory <> 0) then
                begin
-                if PF^.Name[1] = '.' then
+                if IsParentDirRec(PF) then
                     begin
                      if not ChangeUp then GotoFile(PF^.Owner^);
                      end
                    else begin
-                         PF^.Name := MakeFileName(PF^.Name);
-                         GotoFile(MakeNormName(MakeNormName(PF^.Owner^,PF^.Name),'..'));
+                         GotoFile(MakeNormName(MakeNormName(PF^.Owner^,FileRecName(PF)),'..'));
                         end;
                 Exit;
                end else
@@ -1346,7 +1330,7 @@ kbCtrlEnter: _CtrlEnter;
                (FMSetup.Options and fmoSpaceToggle = 0)) then Exit;
             CE; if Files^.Count = 0 then Exit;
             PF := Files^.At(CurPos);
-            if PF^.Name[1] <> '.' then
+            if not IsParentDirRec(PF) then
             begin
              PF^.Selected := not PF^.Selected;
              SelectedLen := SelectedLen - (1-2*Integer(PF^.Selected))*PF^.Size;
@@ -1367,7 +1351,7 @@ var
   S: string;
 begin
   if (Drive^.DriveType < dtArc) and (PF <> nil) then
-    S := MakeNormName(PF^.Owner^, MakeFileName(PF^.Name))
+    S := MakeNormName(PF^.Owner^, FileRecName(PF))
     else S := '';
   if ActivePanel = @Self then CurFileActive := NewStr(S) else
   begin
@@ -1441,7 +1425,7 @@ begin
                                end;
               cmPanelMakeList: begin
                                  Message(@Self, evCommand, cmInsertDrive,
-                                        New(PFindDrive, InitList(MakeNormName(PF^.Owner^,MakeFileName(PF^.Name)))));
+                                        New(PFindDrive, InitList(MakeNormName(PF^.Owner^,FileRecName(PF)))));
                                  CE;
                                end;
               cmPanelArcFiles:  begin CM_ArchiveFiles(@Self); CE end;
@@ -1450,7 +1434,7 @@ begin
                                       (Drive^.DriveType <> dtArvid) and
                                       (PF <> nil) and
                                       (PF^.Attr and Directory = 0) then
-                                     UnarchiveFiles(MakeNormName(PF^.Owner^, MakeFileName(PF^.Name)));
+                                     UnarchiveFiles(MakeNormName(PF^.Owner^, FileRecName(PF)));
                                    CE
                                 end;
               cmReboundPanel: Rebound;
@@ -1545,14 +1529,14 @@ begin
                      (PF^.Attr and Directory = 0) and
                      (Drive^.DriveType < dtArc) then
                     begin
-                      UUDecode(MakeNormName(PF^.Owner^, MakeFileName(PF^.Name)));
+                      UUDecode(MakeNormName(PF^.Owner^, FileRecName(PF)));
                     end;
                   CE;
                 end;
                   cmUUEncodeFile: begin
                              if (PF <> nil) and (PF^.Attr and Directory = 0)
                                and (Drive^.DriveType < dtArc) then
-                                UUEncode(MakeNormName(PF^.Owner^, MakeFileName(PF^.Name)));
+                                UUEncode(MakeNormName(PF^.Owner^, FileRecName(PF)));
                              CE;
                            end;
                  cmUnpDiskImg:

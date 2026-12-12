@@ -59,43 +59,11 @@ interface
 
 Implementation
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
-uses MicroEd, Memory;
+uses MicroEd, Memory, DNPlat;
+var
+  PlatClipBuf: AnsiString;
 {$ELSE}
 uses MicroEd;
-{$ENDIF}
-
-{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
-{ Declared directly rather than `uses Windows` - see this port
-  script for why (a namespace collision found the hard way
-  elsewhere this session). stdcall is mandatory - verified live:
-  without it these compile but fail at runtime. }
-const
-  WcCF_TEXT = 1;
-  WcGMEM_MOVEABLE = $0002;
-
-function WcOpenClipboard(hWndNewOwner: THandle): LongBool; stdcall;
-  external 'user32' name 'OpenClipboard';
-function WcCloseClipboard: LongBool; stdcall;
-  external 'user32' name 'CloseClipboard';
-function WcEmptyClipboard: LongBool; stdcall;
-  external 'user32' name 'EmptyClipboard';
-function WcGetClipboardData(uFormat: LongWord): THandle; stdcall;
-  external 'user32' name 'GetClipboardData';
-function WcSetClipboardData(uFormat: LongWord; hMem: THandle): THandle; stdcall;
-  external 'user32' name 'SetClipboardData';
-function WcGlobalAlloc(uFlags: LongWord; dwBytes: LongWord): THandle; stdcall;
-  external 'kernel32' name 'GlobalAlloc';
-function WcGlobalLock(hMem: THandle): Pointer; stdcall;
-  external 'kernel32' name 'GlobalLock';
-function WcGlobalUnlock(hMem: THandle): LongBool; stdcall;
-  external 'kernel32' name 'GlobalUnlock';
-function WcGlobalSize(hMem: THandle): LongWord; stdcall;
-  external 'kernel32' name 'GlobalSize';
-function WcGlobalFree(hMem: THandle): THandle; stdcall;
-  external 'kernel32' name 'GlobalFree';
-
-var
-  WcClipDataHandle: THandle; { set by GetClipSize, read by GetClip }
 {$ENDIF}
 
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
@@ -127,7 +95,7 @@ end;
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
  Function OpenClip : boolean ;
  begin
-   OpenClip := WcOpenClipboard(0);
+   OpenClip := PlatClipboardAvailable;
  end;
 {$ELSE}
  Function OpenClip : boolean ; assembler ;
@@ -142,7 +110,7 @@ end;
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
  Function CloseClip : boolean ;
  begin
-   CloseClip := WcCloseClipboard;
+   CloseClip := True;
  end;
 {$ELSE}
  Function CloseClip : boolean ; assembler ;
@@ -157,22 +125,11 @@ end;
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
  Function SetClip(var Buf; Size : word ) : boolean ;
  var
-   H: THandle;
-   P: Pointer;
-   OK: Boolean;
+   S: AnsiString;
  begin
-   SetClip := False;
-   H := WcGlobalAlloc(WcGMEM_MOVEABLE, LongWord(Size) + 1);
-   if H = 0 then Exit;
-   P := WcGlobalLock(H);
-   if P = nil then begin WcGlobalFree(H); Exit; end;
-   Move(Buf, P^, Size);
-   PByteArray(P)^[Size] := 0; { null-terminate for CF_TEXT }
-   WcGlobalUnlock(H);
-   OK := WcSetClipboardData(WcCF_TEXT, H) <> 0;
-   SetClip := OK;
-   { on failure H is still ours to free; on success the clipboard owns it }
-   if not OK then WcGlobalFree(H);
+   SetLength(S, Size);
+   if Size > 0 then Move(Buf, S[1], Size);
+   SetClip := PlatClipboardSet(S);
  end;
 {$ELSE}
  Function SetClip(var Buf; Size : word ) : boolean ; assembler ;
@@ -192,9 +149,8 @@ end;
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
  Function GetClipSize : longint ;
  begin
-   WcClipDataHandle := WcGetClipboardData(WcCF_TEXT);
-   if WcClipDataHandle = 0 then GetClipSize := 0
-                           else GetClipSize := WcGlobalSize(WcClipDataHandle);
+   PlatClipBuf := PlatClipboardGet;
+   GetClipSize := Length(PlatClipBuf);
  end;
 {$ELSE}
  Function GetClipSize : longint ; assembler ;
@@ -207,7 +163,8 @@ end;
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
  Function EmptyClip : boolean ;
  begin
-   EmptyClip := WcEmptyClipboard;
+   PlatClipBuf := '';
+   EmptyClip := True;
  end;
 {$ELSE}
  Function EmptyClip : boolean ; assembler ;
@@ -239,15 +196,10 @@ end;
 {$ENDIF}
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
  Function GetClip(var Buf ) : boolean ;
- var
-   P: Pointer;
  begin
    GetClip := False;
-   if WcClipDataHandle = 0 then Exit;
-   P := WcGlobalLock(WcClipDataHandle);
-   if P = nil then Exit;
-   Move(P^, Buf, WcGlobalSize(WcClipDataHandle));
-   WcGlobalUnlock(WcClipDataHandle);
+   if Length(PlatClipBuf) = 0 then Exit;
+   Move(PlatClipBuf[1], Buf, Length(PlatClipBuf));
    GetClip := True;
  end;
 {$ELSE}

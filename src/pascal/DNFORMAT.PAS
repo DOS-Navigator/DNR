@@ -547,14 +547,18 @@ procedure   TFormatter.UpdateParams;
             { Data changed }
  var Mesg : string ;
      DatArr : array[0..5] of longint;
+     StrArr : array[0..3] of PString;
+     OpRec  : packed record Op: PString; Track, Head: LongInt; end;
      a,b,c,d  : string [12];
      LA,LB,LC,LD : longint ;
     begin
 
+{$IFDEF CPUI8086}
     asm
       sub ax,ax
       int 28h
     end;
+{$ENDIF}
 
 
   A := FileSizeStr(I_Size div 1024 {* 1024});
@@ -569,21 +573,21 @@ procedure   TFormatter.UpdateParams;
   C := FileSizeStr( LC );  { bads }
   D := FileSizeStr( LD );  { usable }
 
-  DatArr[0]:=Longint(@A);
-  DatArr[1]:=Longint(@B);
-  DatArr[2]:=Longint(@C);
-  DatArr[3]:=Longint(@D);
+  StrArr[0]:=@A;
+  StrArr[1]:=@B;
+  StrArr[2]:=@C;
+  StrArr[3]:=@D;
 
 
-    FormatStr(Mesg,  GetString(dlFmtMsgStr) , DatArr );
+    FormatStr(Mesg,  GetString(dlFmtMsgStr) , StrArr );
 
   F3Msg := Mesg ;
 
-  DatArr[1] := I_Track;
-  DatArr[2] := I_Head;
-  DatArr[0] := Longint(@I_Operation) ;
+  OpRec.Op := @I_Operation;
+  OpRec.Track := I_Track;
+  OpRec.Head := I_Head;
 
-    FormatStr(Mesg,  ^C'%6s  Cyl %2d  Head %2d ', DatArr );
+    FormatStr(Mesg,  ^C'%6s  Cyl %2d  Head %2d ', OpRec );
 
   F2Msg := Mesg ;
 
@@ -614,11 +618,12 @@ procedure   TFormatter.UpdateParams;
   Message(FormatBox, evBroadcast, cmStatusUpdate, nil);
   Message(FormatBox, evBroadcast, cmUpdateGauge, Pointer(I_formatted));
 
+{$IFDEF CPUI8086}
   asm
     sub ax,ax
     int 28h
-  end
-
+  end;
+{$ENDIF}
     end;
 
 function    TFormatter.FormatDialog;
@@ -628,6 +633,9 @@ var  result : longint ;
      A,B,C,D : string [12];
      LA,LB,LC,LD : longint ;
      DatArr : array [1..7] of longint;
+     NewDiskRec : packed record M: PString; Drv: LongInt; end;
+     MsgPtr : PString;
+     FmtRec : packed record Drv: LongInt; Lbl, PA, PB, PC, PD: PString; Ser: LongInt; end;
      R: TRect;
 
     begin
@@ -644,10 +652,10 @@ var  result : longint ;
                            Mesg := '';
                            if StdFormatRecord>0 then
                            Mesg := FlMedias[StdFormatRecord];
-                           DatArr[1] := Longint(@Mesg);
-                           DatArr[2] := 65+DrvNum ;
+                           NewDiskRec.M := @Mesg;
+                           NewDiskRec.Drv := 65+DrvNum ;
                            Result := Msg(dlFmtNewDisk,
-                              @DatArr, mfConfirmation+mfOKbutton+mfCancelButton);
+                              @NewDiskRec, mfConfirmation+mfOKbutton+mfCancelButton);
                            if Result = cmOk then FormatDialog := FdContinue;
 
                           end;
@@ -662,11 +670,11 @@ var  result : longint ;
 
                            Mesg := GetErrorString(IO_Error);
 
-                           DatArr[1] := Longint(@Mesg);
+                           MsgPtr := @Mesg;
 
                            Result :=
                              MessageBox(^C'%s',
-                           @DatArr,
+                           @MsgPtr,
                            mfError+mfOkbutton);
 
                          end;
@@ -675,10 +683,10 @@ var  result : longint ;
 
                            Mesg := GetErrorString(IO_Error);
 
-                           DatArr[1] := Longint(@Mesg);
+                           MsgPtr := @Mesg;
 
                              Msg(dlFmtErrorSysAreas,
-                                         @DatArr, mfError+mfOkbutton);
+                                         @MsgPtr, mfError+mfOkbutton);
 
                          end;
 
@@ -713,17 +721,17 @@ var  result : longint ;
                           C := FileSizeStr( I_SysSpace );  { formatted }
                           D := FileSizeStr( LD );  { usable }
 
-                          DatArr[1] := 65 + DrvNum ;
+                          FmtRec.Drv := 65 + DrvNum ;
                           if DelSpaces(FvLabel)='' then
                              FvLabel := 'NO NAME';
-                          DatArr[2]:=Longint(@FvLabel);
-                          DatArr[3]:=Longint(@A);
-                          DatArr[4]:=Longint(@B);
-                          DatArr[5]:=Longint(@C);
-                          DatArr[6]:=Longint(@D);
-                          DatArr[7]:= I_Serial;
+                          FmtRec.Lbl:=@FvLabel;
+                          FmtRec.PA:=@A;
+                          FmtRec.PB:=@B;
+                          FmtRec.PC:=@C;
+                          FmtRec.PD:=@D;
+                          FmtRec.Ser:= I_Serial;
 
-                          FormatDialog := Msg(dlFmtDiskFormatted,@DatArr,mf2YesButton or mfNoButton or mfQuery);
+                          FormatDialog := Msg(dlFmtDiskFormatted,@FmtRec,mf2YesButton or mfNoButton or mfQuery);
                          end;
 
 
@@ -937,10 +945,12 @@ const
         if St = 0 then
           begin
           (*
+{$IFDEF CPUI8086}
             asm
                mov ax,3
                int 10h
             end;
+{$ENDIF}
             Writeln(^G^G^G^G,'Stefan ! one more BUG detected!');
             Write(' Bug identification in progress.');
               for st:= 1 to 15 do
@@ -950,10 +960,12 @@ const
                 end;
                  writeln;
                  Writeln('Module: DNFORMAT.PAS; Object TFormatter; Method:SetData;Line undefined');
+{$IFDEF CPUI8086}
             asm
               xor ax,ax
               int 16h
             end;
+{$ENDIF}
               *)
               Exit;
 
@@ -1082,8 +1094,8 @@ var I  : Byte;
                    A_ssize  div 1024;
 
                  S1 := FileSizeStr(L2);
-                 L1 := Longint(@S1);
-                 FormatStr(S2,'%5sK * User defined type *',L1);
+                 S := @S1;
+                 FormatStr(S2,'%5sK * User defined type *',S);
 
                  S := NewStr(S2);
                  P^.Insert(S);

@@ -265,7 +265,7 @@ uses
   {$O DEMO}
 {$ENDIF}
 
-{$I Version.Inc}
+{$I VERSION.INC}
 
 type
    MyApp = object (TDNApplication)
@@ -292,9 +292,16 @@ begin
    end;
   if TempDir = '' then TempDir := GetEnv('TEMP');
   if TempDir = '' then TempDir := GetEnv('TMP');
+{$IFDEF UNIX}
+  if TempDir = '' then TempDir := GetEnv('TMPDIR');
+  if TempDir = '' then TempDir := '/tmp';
+{$ENDIF}
   if TempDir = '' then TempDir := SourceDir;
-  if (TempDir <> '') and (TempDir[Byte(TempDir[0])] <> '\') then TempDir := TempDir + '\';
+  if (TempDir <> '') and (TempDir[Length(TempDir)] <> '\') and (TempDir[Length(TempDir)] <> '/') then
+    TempDir := TempDir + {$IFDEF FPC}DirectorySeparator{$ELSE}'\'{$ENDIF};
+{$IFNDEF UNIX}
   UpStr(TempDir);
+{$ENDIF}
 end;
 
 procedure UpdateConfig;
@@ -420,7 +427,7 @@ var
     if I = 0 then Chk := SourceDir + 'DN' + GetEnv('DNCFG') + '.CFG'
       else begin
              Chk := Copy(ParamStr(I), 3, 255);
-             if PosChar('\', Chk) = 0 then Insert(SourceDir, Chk, 1);
+             if (PosChar('\', Chk) = 0) and (PosChar('/', Chk) = 0) then Insert(SourceDir, Chk, 1);
            end;
     S.Init(Chk, stOpenRead, 16384);
     if ( S.Status <> stOK ) or ( S.GetSize < SizeOf( ConfigSign )) then begin S.Done; Exit; end;
@@ -450,8 +457,12 @@ var
         if I > 0 then SwpDir := Copy(ParamStr(I), 3, 255);
       end;
     if SwpDir = '' then SwpDir := TempDir;
-    if SwpDir[Length(SwpDir)] <> '\' then SwpDir := SwpDir+'\'; ClrIO;
+    if (SwpDir <> '') and (SwpDir[Length(SwpDir)] <> '\') and (SwpDir[Length(SwpDir)] <> '/') then
+      SwpDir := SwpDir + {$IFDEF FPC}DirectorySeparator{$ELSE}'\'{$ENDIF};
+    ClrIO;
+{$IFNDEF UNIX}
     UpStr(SwpDir);
+{$ENDIF}
     if RunFirst then EraseFile(SwpDir+'DN'+ItoS(DNNumber)+'.SWP');
 {$IFDEF USE_OVERLAY}
     S := GetEnv('DNOVR');
@@ -803,7 +814,11 @@ begin
                  UpView(MenuBar);
      cmMenuOff: if (Event.InfoPtr = MenuBar) then
                  UpView(Desktop);
-     cmEnvEdit: {if LoaderSeg <> 0 then }EditDosEvironment(PByteArray(Ptr(PWordArray(Ptr(LoaderSeg, 0))^[$2C div 2], 0)));
+     {$IFDEF CPUI8086}
+     cmEnvEdit: if LoaderSeg <> 0 then EditDosEvironment(PByteArray(Ptr(PWordArray(Ptr(LoaderSeg, 0))^[$2C div 2], 0)));
+{$ELSE}
+     cmEnvEdit: ;
+{$ENDIF}
      else
      {
      cmCalculator,
@@ -941,16 +956,23 @@ begin
 end;
 {$ENDIF}
 begin
-  if (FindParam('/?') > 0) or (FindParam('/H') > 0) then
+  if (FindParam('/?') > 0) or (FindParam('/H') > 0) or
+     (FindParam('-H') > 0) or (FindParam('--HELP') > 0) then
   begin
-    WriteLn('DOS Navigator Open Source (Win32)');
+    WriteLn('DOS Navigator Revived (DNR) ' + VersionName + ' [' +
+            {$IFDEF FPC}{$I %FPCTARGETOS%} + '-' + {$I %FPCTARGETCPU%}{$ELSE}'DOS'{$ENDIF} + ']');
     WriteLn('Usage: dn [options]');
-    WriteLn('  /?          Display this help message');
-    WriteLn('  /C<file>    Specify configuration file');
-    WriteLn('  /S<dir>     Specify swap directory');
-    WriteLn('  /P<file>    Specify palette file');
-    WriteLn('  /NOXMS      Disable XMS memory');
-    WriteLn('  /NOEMS      Disable EMS memory');
+    WriteLn('  /?, -h, --help  Display this help message');
+    WriteLn('  -v, --version   Display version and target info');
+    WriteLn('  /C<file>        Specify configuration file');
+    WriteLn('  /S<dir>         Specify swap directory');
+    WriteLn('  /P<file>        Specify palette file');
+    Halt(0);
+  end;
+  if (FindParam('-V') > 0) or (FindParam('--VERSION') > 0) then
+  begin
+    WriteLn('DOS Navigator Revived (DNR) ' + VersionName + ' (' + VersionDate + ') [' +
+            {$IFDEF FPC}{$I %FPCTARGETOS%} + '-' + {$I %FPCTARGETCPU%}{$ELSE}'DOS'{$ENDIF} + ']');
     Halt(0);
   end;
 

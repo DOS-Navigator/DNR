@@ -83,7 +83,6 @@ CMakeCache.txt
 CMakeFiles
 CMakeScripts
 Testing
-Makefile
 cmake_install.cmake
 install_manifest.txt
 compile_commands.json
@@ -372,7 +371,9 @@ tools/test_charinfo.pas
 *.com
 *.bin
 
-# Build generated include files
+# Build directories and generated include files
+build/
+dist/
 src/pascal/embedded_resources.inc
 
 # Generated test binaries and test logs

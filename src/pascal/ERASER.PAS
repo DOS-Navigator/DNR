@@ -72,7 +72,7 @@ begin
    begin PF := Files^.At(0);
          if PF^.Attr and Directory <> 0 then S := GetString(dlEraseConfirmDir)
                                         else S := GetString(dlEraseConfirm1);
-         S := S + MakeFileName(PF^.Name) + ' ?';
+         S := S + FileRecName(PF) + ' ?';
          end
   else S := GetString(dlEraseConfirms1);
   if (Files^.Count = 1) and (Confirms and cfSingleErase = 0) then I := cmYes else
@@ -152,6 +152,7 @@ procedure EraseFiles;
    FreeStr := D;
    if Length(D) > 64 then Exit;
 
+{$IFDEF CPUI8086}
    if (SystemData.Options and ossAdvCopy <> 0) then
    begin
      ClrIO; GetDir(0, FreeStr); if Abort then Exit;
@@ -171,6 +172,7 @@ procedure EraseFiles;
      end;
      ChDir(FreeStr);
    end;
+{$ENDIF}
 
    ClrIO;
    CalcCancel;
@@ -179,7 +181,7 @@ procedure EraseFiles;
     begin
       if (SR.Attr and (Directory or VolumeID) = Directory) then
           begin
-            if (SR.Name[1] <> '.') then
+            if (SR.Name <> '.') and (SR.Name <> '..') then
                if not DOSDelDir(MakeNormName(D, SR.Name)) then Exit
           end
       else if (SR.Attr and VolumeID = 0) then
@@ -262,8 +264,7 @@ procedure EraseFiles;
        S := MakeNormName(Dir, x_x);
        DosError:=0;
        FindFirst(S ,$FF xor VolumeID, SR);
-       if (SR.Name[1] = '.') then FindNext(SR);
-       if (SR.Name[1] = '.') then FindNext(SR);
+       while (DosError = 0) and ((SR.Name = '.') or (SR.Name = '..')) do FindNext(SR);
        if Abort then Exit;
        dr := cmOK;
        if (DOSError = 0) and (not DeleteAllFiles) then
@@ -292,10 +293,12 @@ procedure EraseFiles;
     DeleteDirectory := On;
     if not DosMode then
     begin
+{$IFDEF CPUI8086}
       asm
        mov ah, 0dh
        int 21h
       end;
+{$ENDIF}
       Drv^.ReadFAT;
     end;
   end;
@@ -311,7 +314,11 @@ begin
   R.Assign(1,1,26,9);
   New(PInfo, Init(R));
   PInfo^.Top := GetString(dlErase);
-  DOSMode := Off;{not DiskOperation;//////////////////}
+{$IFDEF CPUI8086}
+  DOSMode := Off;
+{$ELSE}
+  DOSMode := On;
+{$ENDIF}
 
   if not DOSMode then
    begin
@@ -360,7 +367,7 @@ begin
     for I := 1 to Files^.Count do
      begin
       PF := Files^.At(I-1);
-      S := MakeFileName(PF^.Name);
+      S := FileRecName(PF);
       CalcCancel;
       if (PF <> nil) and not EraseCancel and not Abort then
        if (PF^.Attr and Directory = 0) then
@@ -423,7 +430,7 @@ LLL:             SetFAttr(F, Archive); ClrIO; Erase(F);
          if StrEq(S[1], Dir^[I].Name, 11) then
           begin
            {Files^.AtDelete(J-1);}
-           S := MakeFileName(PF^.Name);
+           S := FileRecName(PF);
            if Dir^[I].Attr and Directory = 0 then
             begin
              J := cmYes;
@@ -479,6 +486,10 @@ LLL:             SetFAttr(F, Archive); ClrIO; Erase(F);
 
   for I := 0 to Files^.Count-1 do
       DrivesSet := [UpCase(PFileRec(Files^.At(I))^.Owner^[1])] + DrivesSet;
+{$IFDEF UNIX}
+  S := '/';
+  RereadDirectory(S);
+{$ELSE}
   S := 'A:\';
   for S[1] := 'A' to 'Z' do
     if S[1] in DrivesSet then
@@ -486,13 +497,16 @@ LLL:             SetFAttr(F, Archive); ClrIO; Erase(F);
         GlobalMessage(evCommand, cmRereadTree, @S);
         RereadDirectory(S);
       end;
+{$ENDIF}
   GlobalMessage(evCommand, cmRereadInfo, nil);
   if Flush then
   begin
+{$IFDEF CPUI8086}
     asm
      mov ah, 0dh
      int 21h
     end;
+{$ENDIF}
     FreeObject(PInfo);
   end;
   Dec(SkyEnabled);

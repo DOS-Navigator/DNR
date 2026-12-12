@@ -804,7 +804,7 @@ LLL:
    with Files^.CurFile do P := NewFileRec(Name, Size, Date, Attr, OW);
 
 
-   if AllFiles or (P^.Attr and Directory <> 0) or InFilter(MakeFileName(P^.Name), FileMask)
+   if AllFiles or (P^.Attr and Directory <> 0) or InFilter(FileRecName(P), FileMask)
     then begin
       with AFiles^ do AtInsert(Count, P);
     end else
@@ -819,7 +819,7 @@ LLL:
        if PanelFlags and fmiDirLen <> 0 then
         begin
           if SR.Name[1] <> '.' then
-             P^.Size := GetDirLen(MakeNormName(P^.Owner^, MakeFileName(P^.Name)));
+             P^.Size := GetDirLen(MakeNormName(P^.Owner^, FileRecName(P)));
           if Abort then begin PanelFlags := PanelFlags and (not fmiDirLen); Abort := Off; end;
         end;
     end;
@@ -994,7 +994,7 @@ procedure CopyToTempDrive;
  begin
    UpdateWriteView(Info);
    Dr := P^.Owner^; if Dr[Length(Dr)] <> '\' then AddStr(Dr, '\'); UpStr(Dr);
-   TempFiles^.ResetPointer(''); Nmm := MakeFileName(P^.Name); UpStr(Nmm);
+   TempFiles^.ResetPointer(''); Nmm := FileRecName(P); UpStr(Nmm);
    While not TempFiles^.Last and TempFiles^.GetNextFile do
     with TempFiles^ do
       if (CurFile.Name = Nmm) and (LastDir = Dr) then Exit;

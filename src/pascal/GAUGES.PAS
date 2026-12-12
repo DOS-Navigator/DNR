@@ -132,7 +132,7 @@ procedure PrintFiles(Files: PCollection; Own: PView);
 implementation
 uses Memory, Tree, DnMessages, DNApp, Advance, FilesCol, RStrings, Startup;
 
-{$I Version.INC}
+{$I VERSION.INC}
 
 constructor TKeyMacros.Init;
 begin

@@ -1580,8 +1580,18 @@ begin
     int 10h
   end;
 {$ELSE}
-  { Cursor hardware handled by the platform layer on non-DOS targets. }
-  if Vis then;
+  if Vis then
+  begin
+    Shape := CursorLines;
+    if (State and sfCursorIns) <> 0 then
+    begin
+      Shape := Shape and $00FF;
+      if Lo(Shape) = 0 then Shape := 7;
+    end;
+    SetPlatCursor(X, Y, Shape);
+  end
+  else
+    SetPlatCursor(-1, -1, $2000);
 {$ENDIF}
 end;
 
@@ -2224,6 +2234,15 @@ begin
   OwnerGroup := @Self;
   FixupSave := FixupList;
   S.Read(Count, SizeOf(Word));
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+  if Count > 0 then
+  begin
+    GetMem(FixupList, LongInt(Count) * SizeOf(Pointer));
+    FillChar(FixupList^, LongInt(Count) * SizeOf(Pointer), 0);
+  end
+  else
+    FixupList := nil;
+{$ELSE}
   asm
         MOV     CX,Count
         SHL     CX,1
@@ -2238,6 +2257,7 @@ begin
         CLD
         REP     STOSB
   end;
+{$ENDIF}
   for I := 1 to Count do
   begin
     V := PView(S.Get);
@@ -2256,6 +2276,9 @@ begin
     end;
   end;
   OwnerGroup := OwnerSave;
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+  if FixupList <> nil then FreeMem(FixupList, LongInt(Count) * SizeOf(Pointer));
+{$ENDIF}
   FixupList := FixupSave;
   GetSubViewPtr(S, V);
   SetCurrent(V, NormalSelect);
@@ -2479,6 +2502,7 @@ begin
   FirstMatch := FirstThat(@Matches);
 end;
 
+{$PUSH}{$W+}
 function TGroup.FirstThat(P: Pointer): PView;
 var
   Cur, L0: PView;
@@ -2497,6 +2521,7 @@ begin
     end;
   until Cur = L0;
 end;
+{$POP}
 
 function TGroup.FindNext(Forwards: Boolean): PView;
 var
@@ -2523,6 +2548,7 @@ begin
   if P <> nil then FocusNext := P^.Focus;
 end;
 
+{$PUSH}{$W+}
 procedure TGroup.ForEach(P: Pointer);
 var
   Tp, Hp, L0: PView;
@@ -2538,11 +2564,15 @@ begin
     CallPointerMethodLocal(P, get_caller_frame(get_frame, get_pc_addr), Tp);
   until Tp = L0;
 end;
+{$POP}
 
 procedure TGroup.FreeBuffer;
 begin
   if (Options and ofBuffered <> 0) and (Buffer <> nil) then
+  begin
     DisposeCache(Pointer(Buffer));
+    Buffer := nil;
+  end;
 end;
 
 { Allocate a group buffer if the group is exposed, buffered, and

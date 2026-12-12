@@ -603,7 +603,7 @@ function CheckForOver(Name: PathStr): PStream;
  var S: PAttrBufStream;
      F: File;
      W: Word;
-     L: array[0..0] of LongInt;
+     L: array[0..0] of Pointer;
      Attr: Word;
 
 procedure CreateBackup;
@@ -632,7 +632,7 @@ begin
  if (IOResult = 0) and (Attr and ReadOnly <> 0 ) then
  begin
    OverQuery; case W of cmYes, cmOK:;else Exit end;
-   Pointer(L[0]) := @Name;
+   L[0] := @Name;
    if Msg(dlED_ModifyRO, @L, mfConfirmation+mfOKCancel)<>cmOK then Exit;
    SetFAttr(F, Archive);
    if Abort or (IOResult<>0) then
@@ -2102,7 +2102,7 @@ procedure TFileEditor.SaveFile;
      Nm: NameStr;
      Xt: ExtStr;
      OldAttr: Word;
-     L: array[0..0] of LongInt;
+     L: array[0..0] of Pointer;
 begin
  UnlockFile;
  if EditName = 'Untitled.TXT' then begin SaveFileAs; Exit end;
@@ -2110,7 +2110,7 @@ begin
  GetFAttr(F, OldAttr);
  if (IOResult = 0) and (OldAttr and ReadOnly <> 0) then
  begin
-   Pointer(L[0]) := @EditName;
+   L[0] := @EditName;
    if Msg(dlED_ModifyRO, @L, mfConfirmation+mfOKCancel)<>cmOK then Exit;
  end;
 

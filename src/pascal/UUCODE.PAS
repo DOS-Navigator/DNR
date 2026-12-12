@@ -455,14 +455,11 @@ asm
 end;
 {$ENDIF}
 
-function SmartDIV(L:LongInt;W:Word):Word;assembler;
-asm      mov     ax,word ptr [L+0]
-         mov     dx,word ptr [L+2]
-         div     W
-         or      dx,dx
-         jz      @@Exit
-         inc     ax
-@@Exit:
+function SmartDIV(L:LongInt;W:Word):Word;
+begin
+  if W = 0 then SmartDIV := 0
+  else if (L mod W) <> 0 then SmartDIV := Word((L div W) + 1)
+  else SmartDIV := Word(L div W);
 end;
 
 procedure FreeArr(var pp;Index,Sz:word);
@@ -1626,12 +1623,107 @@ asm             mov     ax,word ptr [L+0]
 @@Exit:
 end;
 {$ELSE}
-procedure Prepare1Str(var Sou,Dst); begin end;
-function  GetUUxlt(b:byte):char; begin GetUUxlt := #0; end;
-function  GetLnCrc(var Buf;Size:word):Char; begin GetLnCrc := #0; end;
-procedure cCrc(var Buf;Size:word;var PrevSum:word); begin end;
-procedure Crc64(var Buf;Size:word;var PrevSum;var Cnt:word); begin end;
-procedure Clear64(n:T64); begin end;
+const
+  UUxltTbl: array[0..63] of Char =
+    '`!"#$%&''()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_';
+  Poly64Init: array[0..7] of Byte = (137, 57, 139, 122, 249, 109, 97, 124);
+
+procedure Prepare1Str(var Sou, Dst);
+var
+  S: PByteArray;
+  D: PByteArray;
+  I, SI, DI: Integer;
+  B0, B1, B2: Byte;
+begin
+  S := PByteArray(@Sou);
+  D := PByteArray(@Dst);
+  SI := 0;
+  DI := 0;
+  for I := 0 to 14 do
+  begin
+    B0 := S^[SI];
+    B1 := S^[SI + 1];
+    B2 := S^[SI + 2];
+    Inc(SI, 3);
+    D^[DI]     := Ord(UUxltTbl[(B0 shr 2) and $3F]);
+    D^[DI + 1] := Ord(UUxltTbl[(((B0 shl 4) and $30) or (B1 shr 4)) and $3F]);
+    D^[DI + 2] := Ord(UUxltTbl[(((B1 shl 2) and $3C) or (B2 shr 6)) and $3F]);
+    D^[DI + 3] := Ord(UUxltTbl[B2 and $3F]);
+    Inc(DI, 4);
+  end;
+end;
+
+function GetUUxlt(b: byte): char;
+begin
+  GetUUxlt := UUxltTbl[b and $3F];
+end;
+
+function GetLnCrc(var Buf; Size: word): Char;
+var
+  PB: PByteArray;
+  I: Word;
+  Sum: Word;
+begin
+  if Size = 0 then begin GetLnCrc := #0; Exit; end;
+  PB := PByteArray(@Buf);
+  Sum := 0;
+  for I := 0 to Size - 1 do
+    Inc(Sum, (PB^[I] - $20) and $3F);
+  GetLnCrc := UUxltTbl[Sum and $3F];
+end;
+
+procedure cCrc(var Buf; Size: word; var PrevSum: word);
+var
+  PB: PByteArray;
+  I: Word;
+  DX: Word;
+begin
+  if Size = 0 then Exit;
+  PB := PByteArray(@Buf);
+  DX := PrevSum;
+  for I := 0 to Size - 1 do
+  begin
+    DX := ((DX shr 1) or (DX shl 15));
+    DX := Word(DX + PB^[I]);
+  end;
+  PrevSum := DX;
+end;
+
+procedure Crc64(var Buf; Size: word; var PrevSum; var Cnt: word);
+var
+  PB: PByteArray;
+  I: Word;
+  Val64: QWord;
+  DX: Word;
+
+  procedure AddByte64(B: Byte);
+  var
+    TopBit: QWord;
+  begin
+    Val64 := Val64 + B;
+    TopBit := Val64 shr 63;
+    Val64 := (Val64 shl 1) or TopBit;
+  end;
+
+begin
+  if Size = 0 then Exit;
+  PB := PByteArray(@Buf);
+  Move(PrevSum, Val64, 8);
+  DX := Cnt;
+  for I := 0 to Size - 1 do
+  begin
+    AddByte64(PB^[I]);
+    AddByte64(Lo(DX));
+    Inc(DX);
+  end;
+  Move(Val64, PrevSum, 8);
+  Cnt := DX;
+end;
+
+procedure Clear64(var n: T64);
+begin
+  Move(Poly64Init[0], n, 8);
+end;
 
 function SmartDIV(L:LongInt;W:Word):Word;
 begin
@@ -1709,10 +1801,7 @@ end;
 procedure WriteT(const s:string);
 var sl:byte absolute s;
 begin
- if TxtBufSize + sl > OutBufSize then
- asm
-   nop
- end;
+ if TxtBufSize + sl > OutBufSize then ;
  Move(s[1],DskBuf^[TxtBufSize+1],sl);
  Inc(TxtBufSize,sl);
 end;

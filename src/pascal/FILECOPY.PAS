@@ -191,27 +191,24 @@ begin
 end;
 
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
-function WcSetFileAttributesA(lpFileName: PChar; dwFileAttributes: LongWord): LongBool; stdcall; external 'kernel32' name 'SetFileAttributesA';
-function WcGetFileAttributesA(lpFileName: PChar): LongWord; stdcall; external 'kernel32' name 'GetFileAttributesA';
-function WcGetLastError: LongWord; stdcall; external 'kernel32' name 'GetLastError';
-
 function SetFileAttr(const S: String; Attr: Word) : Word;
 var
-  Buf: array[0..255] of Char;
+  F: File;
 begin
-  StrPCopy(Buf, S);
-  if WcSetFileAttributesA(Buf, Attr) then
-    SetFileAttr := 0
-  else
-    SetFileAttr := Word(WcGetLastError);
+  Assign(F, S);
+  Dos.SetFAttr(F, Attr);
+  SetFileAttr := DosError;
 end;
 
 function GetFileAttr(const S: String): Word;
 var
-  Buf: array[0..255] of Char;
+  F: File;
+  A: Word;
 begin
-  StrPCopy(Buf, S);
-  GetFileAttr := Word(WcGetFileAttributesA(Buf));
+  Assign(F, S);
+  A := 0;
+  Dos.GetFAttr(F, A);
+  if DosError <> 0 then GetFileAttr := 0 else GetFileAttr := A;
 end;
 {$ELSE}
 function SetFileAttr(const S: String; Attr: Word) : Word; assembler;
@@ -364,7 +361,7 @@ begin
   {Assign(F1, DIZOwner); ClrIO;}
   if PF^.DIZ <> nil then
     begin
-       Name := MakeFileName(PF^.Name); LowStr(Name);
+       Name := FileRecName(PF); LowStr(Name);
        FileMode := $40;
        F1 := New(PTextReader, Init(DIZOwner)); if F1 = nil then Exit;
 
@@ -399,7 +396,7 @@ begin
           CantWrite(DIZOwner);
           Exit;
         end;
-      WriteLn(F2, UpStrg(AddSpace(MakeFileName(PF^.Name),13)), DIZ);
+      WriteLn(F2, UpStrg(AddSpace(FileRecName(PF),13)), DIZ);
       Close(F2);
     end;
   RereadDirectory(PF^.Owner^);
@@ -503,7 +500,7 @@ procedure MakeListFile;
     if not BB then
     begin
       Dr_ := SR;
-      SR := MakeFileName(P^.Name);
+      SR := FileRecName(P);
       if (S.Options and 1 = 1) or (S.Options and 2 <> 0)
          and (Dr_ <> Dr) then
       begin
@@ -673,23 +670,28 @@ function CreateDirInheritance;
 begin
   CreateDirInheritance := 0; BB := On;
   ClrIO; S := Advance.FExpand(S); if Abort then Exit;
+{$IFDEF UNIX}
+  if (LS = 0) or (S[1] <> '/') then Exit;
+  I := 1;
+{$ELSE}
   I := PosChar(':',S);
   if I = 0 then Exit;
   Inc(I);
+{$ENDIF}
   while I < LS do
    begin
      J := I;
-     repeat Inc(I); if I > LS then Exit until (S[I] = '\') or (I = LS);
-     M := Copy(S, 1, I-Byte(S[I] = '\'));
+     repeat Inc(I); if I > LS then Exit until (S[I] = '\') or (S[I] = '/') or (I = LS);
+     M := Copy(S, 1, I-Byte((S[I] = '\') or (S[I] = '/')));
      ClrIO; FindFirst(M, $3F xor VolumeID, SR);
      if Abort then Exit;
      if DOSError <> 0 then
       begin
-        if BB and (S[I] = '\') then
+        if BB and ((S[I] = '\') or (S[I] = '/')) then
           begin CreateDirInheritance := J-1; BB := Off end;
         if Confirm and ( Confirms and cfCreateSubDir <> 0) then
            begin
-             if (S[0] > #3) and (S[Length(S)] = '\') then Dec(S[0]);
+             if ({$IFDEF UNIX}Length(S) > 1{$ELSE}Length(S) > 3{$ENDIF}) and ((S[Length(S)] = '\') or (S[Length(S)] = '/')) then Dec(S[0]);
              if (MessageBox(GetString(dlQueryCreateDir)+Cut(S, 40)+' ?', nil, mfYesNoConfirm) <> cmYes)
                  then Exit;
             end;
@@ -930,6 +932,7 @@ end;
 { ----------------------------- File Copy ------------------------------ }
 
 function CDRomInstalled : Boolean;
+{$IFDEF CPUI8086}
 var
   R : Registers;
 begin
@@ -940,9 +943,15 @@ begin
     CDRomInstalled := (BX <> 0);
   end;
 end;
+{$ELSE}
+begin
+  CDRomInstalled := False;
+end;
+{$ENDIF}
 
 procedure DisableAppend;
 begin
+{$IFDEF CPUI8086}
  if AppendInstalled then
    asm
      mov ax, $B707
@@ -952,6 +961,7 @@ begin
      int $2F
      pop bp
    end
+{$ENDIF}
 end;
 
 procedure DeleteDIZ(const DPath: PathStr; Name: Str12);
@@ -1265,6 +1275,7 @@ var  ReadStream:  file;
         if CopyMode = cpmOverwrite then Action := $0012
                                    else Action := $0011;
         P := @F.Name;
+{$IFDEF CPUI8086}
         asm
           push bp
           push ds
@@ -1284,6 +1295,11 @@ var  ReadStream:  file;
 @@@:      pop  ds
           pop  bp
         end;
+{$ELSE}
+        Use40 := Off;
+        o := 1;
+        Action := 4;
+{$ENDIF}
         if Action > 3 then Use40 := Off else
         if o=0 then
           begin
@@ -1616,10 +1632,11 @@ lbStartWrite:
               BlockWrite(WriteStream, B^, P^.Len, J); IOR := IOResult;
 
               if not Abort and (CopyOptions and cpoVerify <> 0)  and (J > 0) then begin
-                   asm
-                     mov ah,0dh
-                     int 21h
-                   end;
+{$IFDEF CPUI8086}
+                   {$IFDEF CPUI8086}
+                   asm mov ah, 0dh; int 21h; end;
+                   {$ENDIF}
+{$ENDIF}
 
                    BufCRC := GetCrc( B^ , P^.Len );
 
@@ -1726,29 +1743,13 @@ lbStartWrite:
    var DOSErrorCode: Word;
 
    procedure RnFl(n1,n2 : PathStr);
-    var p1,p2 : Pointer;
-        DOSE: Word;
+    var RF: File;
    begin
-    p1:=@n1;p2:=@n2;
-    n1[Byte(n1[0])+1]:=#0;
-    n2[Byte(n2[0])+1]:=#0;
-    asm
-     push ds
-     push ss
-     les  di,p2
-     inc  di
-     lds  dx,p1
-     inc  dx
-     mov  ah,$56
-     int  $21
-     jc   @@1
-     xor  ax, ax
-    @@1:
-     mov  DOSE, ax
-     pop  ss
-     pop  ds
-    end;
-    DOSErrorCode := DOSE;
+    Assign(RF, n1);
+    {$I-}
+    Rename(RF, n2);
+    DOSErrorCode := IOResult;
+    {$I+}
    end;
 
    procedure CopyFile(const FName, AddDir: PathStr; Own: Pointer; Ln, Dtt: LongInt; Attr: Word);
@@ -2113,7 +2114,7 @@ lbStartWrite:
      for I := 0 to Files^.Count - 1 do
        begin
          P := Files^.At(I);
-         S := MakeNormName(P^.Owner^, MakeFileName(P^.Name));
+         S := MakeNormName(P^.Owner^, FileRecName(P));
          if P^.Attr and Directory = 0 then CopyFile(S,'',P, P^.Size, PackedDate(P), P^.Attr);
          if Abort or CopyCancel then Exit;
        end;
@@ -2267,7 +2268,7 @@ lbStartWrite:
       FindFirst(Source+'\*.*', $3F xor VolumeID, SR);
       while (DOSError = 0) and not Abort and not CopyCancel do
         begin
-          if (SR.Attr and Directory <> 0) and (SR.Name[1] <> '.') then
+          if (SR.Attr and Directory <> 0) and (SR.Name <> '.') and (SR.Name <> '..') then
           begin
             CopyI(Dest, Source+'\'+SR.Name, SR.Name, nil, CopyIt, SR.Attr)
           end else Inc(ToDo, SR.Size);
@@ -2303,7 +2304,7 @@ lbStartWrite:
         if P^.Attr and Directory <> 0 then
          begin
             FrPos := Dirs^.Count;
-            CopyI(CopyDir, MakeNormName(P^.Owner^, MakeFileName(P^.Name)),
+            CopyI(CopyDir, MakeNormName(P^.Owner^, FileRecName(P)),
                    MkName(P^.Name),P, On, P^.Attr and $3F);
             if not (Abort or CopyCancel) and
                (P^.DIZ <> nil) or (CopyOptions and cpoDesc <> 0) then
@@ -2340,7 +2341,7 @@ lbStartWrite:
       begin
         if P^.Attr and (Directory+VolumeID) = Directory then
            begin
-            CreateDirectory(MakeNormName(P^.Owner^, MakeFileName(P^.Name)), On);
+            CreateDirectory(MakeNormName(P^.Owner^, FileRecName(P)), On);
            end;
         if P^.Attr and $40 = 0 then
           begin
@@ -2391,6 +2392,7 @@ begin
   ReD := [];
   CD_Drives := [];
   AppendInstalled := Off;
+{$IFDEF CPUI8086}
   if Dos40 then
     asm
       mov  ax, $B700
@@ -2407,6 +2409,10 @@ begin
       mov  AppendState, BX
 @@1:
     end;
+{$ELSE}
+  Use40 := Off;
+  AppendInstalled := Off;
+{$ENDIF}
   ToRead := 0; ToWrite := 0; ToDo := 0;
   R.Assign(0,0,40,13);
   New(Info, Init(R));
@@ -2451,6 +2457,7 @@ begin
     Info^.Write(5, GetString(dlFlushingBuffers)+'...');
   end else FreeObject(Info);
 
+{$IFDEF CPUI8086}
   if AppendInstalled then
     asm
       mov ax, $B708
@@ -2459,6 +2466,7 @@ begin
       int  $2F
       pop  bp
     end;
+{$ENDIF}
   if Dirs <> nil then Dispose(Dirs, Done);
   if CopyOptions and cpoMove <> 0 then __Remove;
   for C := 'A' to 'Z' do
@@ -2472,10 +2480,9 @@ begin
   Message(Owner, evCommand, cmRecountDirs, nil);
   if Flush then
   begin
-    asm
-      mov ah,0dh
-      int 21h
-    end;
+    {$IFDEF CPUI8086}
+    asm mov ah, 0dh; int 21h; end;
+    {$ENDIF}
     FreeObject(Info);
   end;
 end;
@@ -2521,7 +2528,7 @@ begin
    if Files^.Count = 1 then
     begin
      PF := Files^.At(0);
-     S1 := MakeFileName(PF^.Name); {Replace('~',#0,S1); Replace(#0,'~~',S1);}
+     S1 := FileRecName(PF); {Replace('~',#0,S1); Replace(#0,'~~',S1);}
      S1 := #0+S1+#0;
      if MoveMode then DT.S3 := S1;
      if PF^.Attr and Directory = 0 then S1 := ' '+GetString(dlDIFile)+' '
@@ -2534,7 +2541,7 @@ begin
    D^.Insert(P1);
 
    if MoveMode and (Files^.Count = 1)
-     then DT.S3 := MakeFileName(PFileRec(Files^.At(0))^.Name)
+     then DT.S3 := FileRecName(PFileRec(Files^.At(0)))
      else GlobalMessage(evCommand, cmPushName, Pointer(hsFileCopyName));
    S4 := '';
    if Owner <> nil then Message(Owner^.Owner, evCommand, cmPushFirstName, @S4);
@@ -2544,7 +2551,7 @@ begin
     begin
       if (Files^.Count = 1) and (S4[2] = ':') and (S4[0] > #2) and
          (PFileRec(Files^.At(0))^.Attr and Directory = 0) then
-         S4 := MakeNormName(S4, MakeFileName(PFileRec(Files^.At(0))^.Name));
+         S4 := MakeNormName(S4, FileRecName(PFileRec(Files^.At(0))));
          HistoryAdd(hsFileCopyName,GetName(S4));
       DT.S3 := S4;
     end;
@@ -2557,7 +2564,9 @@ begin
    SkipCopyDialog := Off;
 
    D^.GetData(DT); S := DT.S3; CopyMode := DT.WW; CopyOpt := DT.WW1;
+{$IFNDEF UNIX}
    S := UpStrg(DT.S3);
+{$ENDIF}
    ccCopyMode := DT.WW; ccCopyOpt := DT.WW1;
    Dispose(D, Done);
    FSplit(S, CopyDir, Nm, Xt);
@@ -2584,16 +2593,16 @@ begin
       end;
    SSS := Advance.FExpand(S); if Abort then Exit;
    Mask := Nm+Xt;
-   if (Mask = '') then Mask := x_x else
+   if (Mask = '') then Mask := '*.*' else
    if (PosChar('*', Mask) = 0) and (PosChar('?', Mask) = 0) then
     begin
       ClrIO;
-      if SSS[0] = #3 then begin CopyDir := S+'\'; Mask := x_x end else
+      if ({$IFDEF UNIX}SSS = '/'{$ELSE}SSS[0] = #3{$ENDIF}) then begin CopyDir := S + {$IFDEF FPC}DirectorySeparator{$ELSE}'\'{$ENDIF}; Mask := '*.*' end else
       begin
         FindFirst(SSS, $3E xor VolumeID, SR);
         if Abort then Exit;
         if (DOSError = 0) and (SR.Attr and Directory <> 0) then
-           begin CopyDir := S+'\'; Mask := x_x end
+           begin CopyDir := S + {$IFDEF FPC}DirectorySeparator{$ELSE}'\'{$ENDIF}; Mask := '*.*' end
       end;
     end;
    S := #0'NUL'#0'PRN'#0'LPT1'#0'LPT2'#0'LPT3'#0'LPT4'#0'COM1'#0'COM2'#0'COM3'#0'COM4';
@@ -2608,7 +2617,8 @@ begin
      else begin
             if (CopyDir = '') then CopyOpt := CopyOpt or cpoDirEmpty;
             CopyDir := Advance.FExpand(CopyDir);
-            if CopyDir[Length(CopyDir)] <> '\' then AddStr(CopyDir, '\');
+            if (CopyDir <> '') and (CopyDir[Length(CopyDir)] <> '\') and (CopyDir[Length(CopyDir)] <> '/') then
+              AddStr(CopyDir, {$IFDEF FPC}DirectorySeparator{$ELSE}'\'{$ENDIF});
             Mask := Norm12(Mask);
             CopyPrn := Off;
           end;
@@ -2631,7 +2641,8 @@ begin
    Files^.Pack; if Files^.Count <= 0 then Exit;
    if not CopyDialog(CopyDir, Mask, CopyOpt, CopyMode, CopyPrn, {Inheread,}
                      MoveMode, Files, FromTemp, Owner, Off) then Exit;
-   if (CopyDir[Length(CopyDir)] <> '\') and (CopyDir <> '') then CopyDir := CopyDir+'\';
+   if (CopyDir <> '') and (CopyDir[Length(CopyDir)] <> '\') and (CopyDir[Length(CopyDir)] <> '/') then
+     CopyDir := CopyDir + {$IFDEF FPC}DirectorySeparator{$ELSE}'\'{$ENDIF};
    if (FromTemp > 0) and MoveMode then
      begin
        CopyOpt := CopyOpt or cpoFromTemp;

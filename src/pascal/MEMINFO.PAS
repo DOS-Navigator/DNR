@@ -780,13 +780,17 @@ var
     S: String;
     Prc: String[20];
     EQList, Y, XMSSize: Word;
-    LL: Array[1..10] of LongInt;
+    LL: Array[1..10] of PString;
 
 begin
+{$IFDEF CPUI8086}
  asm
   int 11h
   mov EQList, ax
  end;
+{$ELSE}
+ EQList := 0;
+{$ENDIF}
  R.Assign(1,1,70,22);
  New(D, Init(R, GetString(dlSystemInfo)));
  D^.Options := D^.Options or ofCentered;
@@ -796,12 +800,12 @@ begin
  GetCPUInfo(CPU, CoCPU);
  Prc := ItoS(GetSpeed(Mhz)); if Prc[0] > #2 then Insert('.', Prc, Length(Prc)-1);
  BType := GetBusType;
- LL[1] := LongInt(@MType);
- LL[2] := LongInt(@CPU);
- LL[3] := LongInt(@MHz);
- LL[4] := LongInt(@CoCPU);
- LL[5] := LongInt(@Prc);
- LL[6] := LongInt(@Btype);
+ LL[1] := @MType;
+ LL[2] := @CPU;
+ LL[3] := @MHz;
+ LL[4] := @CoCPU;
+ LL[5] := @Prc;
+ LL[6] := @Btype;
  FormatStr(S, GetString(dlSI_Main), LL);
  R.Assign(3,2,66,7);
  P := New(PStaticText, Init(R, S));

@@ -280,10 +280,12 @@ uses Advance, FileCopy, DNApp, DnMessages, Views, Objects, Dialogs, Commands,
       BlockWrite(f2,Bf[i].Buf^[Bf[i].NW+1],Word(wr),NumW);
       if DiskVerify then
         begin
+{$IFDEF CPUI8086}
            asm
              mov ah,0dh
              int 21h
            end;
+{$ENDIF}
            Seek(f2, LastPos);
            BlockRead(f2,Bf[i].Buf^[Bf[i].NW+1],Word(wr),NumW);
         end;

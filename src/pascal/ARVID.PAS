@@ -400,9 +400,7 @@ procedure TArvidDrive.CopyFiles;
 begin
 { CopyFiles(AFiles: PCollection; Own: PView; MoveMode: Boolean); virtual;
   }
-   asm
-    mov ax,0
-   end
+   { no-op }
 
 end;
 

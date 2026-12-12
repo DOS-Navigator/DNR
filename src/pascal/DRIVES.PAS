@@ -161,8 +161,16 @@ end;
 procedure TDrive.GetFreeSpace;
  var FreeSpc: TSize;
 begin
- FreeSpc := Disk_Free(Byte(CurDir[1])-64);
+{$IFDEF UNIX}
+ FreeSpc := Disk_Free(0);
+ S := '~'+FStr(FreeSpc)+GetString(dlDIFreeDisk)+'/';
+{$ELSE}
+ if (Length(CurDir) >= 2) and (CurDir[2] = ':') then
+   FreeSpc := Disk_Free(Byte(UpCase(CurDir[1]))-64)
+ else
+   FreeSpc := Disk_Free(0);
  S := '~'+FStr(FreeSpc)+GetString(dlDIFreeDisk)+Copy(CurDir, 1, 2);
+{$ENDIF}
 end;
 
 constructor TDrive.Init;
@@ -215,7 +223,11 @@ end;
 
 procedure TDrive.ChangeRoot;
 begin
+{$IFDEF UNIX}
+ ChDir('/');
+{$ELSE}
  ChDir(Copy(CurDir,1,2) + '\');
+{$ENDIF}
  if Abort then Exit;
  System.GetDir(0, CurDir);
  if Abort then Exit;
@@ -339,7 +351,7 @@ end;
 procedure TDrive.UseFile;
  var S: String;
 begin
- S := MakeNormName(P^.Owner^,MakeFileName(P^.Name));
+ S := MakeNormName(P^.Owner^,FileRecName(P));
  Message(Application, evCommand, Command, @S);
 end;
 
@@ -449,11 +461,11 @@ begin
   While (DosError = 0) and not Abort and (IOResult = 0) and MemOK do
   begin
    if (SR.Attr and VolumeID = 0) and (SR.Name <> '.') then
-    if (SR.Name[1] = '.') or (not Security or (Security and (SR.Attr and Hidden=0))) then
+    if (SR.Name = '..') or (not Security or (Security and (SR.Attr and Hidden=0))) then
     if AllFiles or (SR.Attr and Directory <> 0) or (InFilter(SR.Name, FileMask)) then
     if (SR.Attr and Directory = 0) or
-       (SR.Name[1] <> '.') or
-       (CurDir^[0]>#3) then
+       (SR.Name <> '..') or
+       ({$IFDEF UNIX}Length(CurDir^) > 1{$ELSE}Length(CurDir^) > 3{$ENDIF}) then
     begin
       P := NewFileRec(SR.Name, SR.Size, SR.Time, SR.Attr, CurDir);
       if SR.Attr and Directory = 0 then
@@ -464,8 +476,8 @@ begin
        begin
          if PanelFlags and fmiDirLen <> 0 then
           begin
-            if SR.Name[1] = '.' then P^.Size := GetDirLen(CurDir^)
-                                else P^.Size := GetDirLen(MakeNormName(CurDir^,SR.Name));
+            if SR.Name = '..' then P^.Size := GetDirLen(CurDir^)
+                              else P^.Size := GetDirLen(MakeNormName(CurDir^,SR.Name));
             if Abort then begin PanelFlags := PanelFlags and not fmiDirLen end;
             ClrIO;
           end;
@@ -476,7 +488,7 @@ begin
    DosError := 0;
    FindNext(SR);
   end;
-  if (CurDir^[0] > #3) and ((Files^.Count=0) or (MakeFileName(PFileRec(Files^.At(0))^.Name) <> '..')) then
+  if ({$IFDEF UNIX}Length(CurDir^) > 1{$ELSE}Length(CurDir^) > 3{$ENDIF}) and ((Files^.Count=0) or not IsParentDirRec(PFileRec(Files^.At(0)))) then
   begin
     if PanelFlags and fmiDirLen <> 0 then
     begin
@@ -566,11 +578,11 @@ begin
     or (PFilePanel(Owner)^.PanelFlags and fmiDirLen <> 0)
      {or (FR.Size >= 0)}
       then S := FileSizeStr( FR.Size )
-      else if FR.Name[1]= '.'
+      else if IsParentDirRec(P)
         then S := GetString( dlUpDir )
         else S := GetString( dlSubDir );
     MakeDate(DateMode, FR.Day, FR.Month, FR.Yr, FR.Hour, FR.Minute, S1);
-    MoveStr(B, MakeFileName(FR.Name), C);
+    MoveStr(B, Copy(FileRecName(P), 1, 15), C);
     MoveStr(TWordArray(B)[22-Length(S)+CountryInfo.TimeFmt],S , C);
     MoveStr(TWordArray(B)[23+CountryInfo.TimeFmt],S1, C);
 end;
@@ -678,7 +690,7 @@ procedure TDrive.GetDirLength(PF: PFileRec);
 begin
   if (PF^.Attr and $80 <> 0) or (PF^.Attr and Directory = 0) then Exit;
   S := PF^.Owner^;
-  if PF^.Name[1] <> '.' then S := MakeNormName(S, MakeFileName(PF^.Name));
+  if not IsParentDirRec(PF) then S := MakeNormName(S, FileRecName(PF));
   I := 1;
   PF^.Size := CountDirLen(S, On, I, Integer(J));
   if not Abort then PF^.Attr := PF^.Attr or $80;

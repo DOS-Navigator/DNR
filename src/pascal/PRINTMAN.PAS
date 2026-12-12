@@ -373,6 +373,7 @@ begin
   if Status <> nil then Status^.DrawView;
 end;
 
+{$IFDEF CPUI8086}
 procedure TPrintManager.InitPrinter;
  var  Hndl: Word;
 begin
@@ -405,6 +406,16 @@ asm
     mov al, ah
    @@1:
 end;
+{$ELSE}
+procedure TPrintManager.InitPrinter;
+begin
+end;
+
+function TPrintManager.GetStatus: Byte;
+begin
+  GetStatus := $90; { printer ready for file/stream output }
+end;
+{$ENDIF}
 
 function TPrintManager.PrintBuffer;
  label 1;

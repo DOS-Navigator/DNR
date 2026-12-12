@@ -170,7 +170,11 @@ type
 {$IFDEF WIN16_GUI}
   FNameStr = PChar;
 {$ELSE}
+  {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+  FNameStr = String;
+  {$ELSE}
   FNameStr = string[79];
+  {$ENDIF}
 {$ENDIF}
 
 { TDosStream }
@@ -731,6 +735,7 @@ const
 {       ES:DI = Stream object pointer                   }
 { Uses  AX,BX,CX,DX,SI                                  }
 
+{$IFNDEF FPC}
 procedure DoStreamError; near; assembler;
 asm
         PUSH    ES
@@ -744,6 +749,7 @@ asm
         POP     DI
         POP     ES
 end;
+{$ENDIF}
 
 { TStream }
 
@@ -964,7 +970,7 @@ begin
     Handle := FileCreate(FileName)
   else
     Handle := FileOpen(FileName, Mode and 3);
-  if Longint(Handle) = -1 then
+  if Handle = THandle(-1) then
   begin
     Error(stInitError, 0);
     Handle := THandle(-1);
@@ -973,7 +979,7 @@ end;
 
 destructor TDosStream.Done;
 begin
-  if Longint(Handle) <> -1 then FileClose(Handle);
+  if Handle <> THandle(-1) then FileClose(Handle);
   inherited Done;
 end;
 
@@ -1543,6 +1549,7 @@ var
   EmsBaseSeg: Word;
   EmsVersion: Byte;
 
+{$IFNDEF FPC}
 procedure EmsSelectPage; near; assembler;
 asm
         MOV     AX,ES:[DI].TEmsStream.Position.Word[0]
@@ -1585,6 +1592,7 @@ asm
         MOV     ES:[DI].TEmsStream.PageCount,BX
 @@2:
 end;
+{$ENDIF}
 
 {$IFDEF FPC}
 
@@ -2321,6 +2329,7 @@ const
   TCollection_Error    = vmtHeaderSize + $04;
   TCollection_SetLimit = vmtHeaderSize + $1C;
 
+{$IFNDEF FPC}
 procedure CollectionError; near; assembler;
 asm
         PUSH    AX
@@ -2330,6 +2339,7 @@ asm
         MOV     DI,ES:[DI]
         CALL    DWORD PTR [DI].TCollection_Error
 end;
+{$ENDIF}
 
 constructor TCollection.Init(ALimit, ADelta: Integer);
 begin
@@ -2376,15 +2386,19 @@ end;
 
 {$IFDEF FPC}
 type
+{$IFDEF cpui8086}
   TPointerMethodLocalTC = function(_BP: Word; Param1: Pointer): Pointer;
+{$ELSE}
+  TPointerMethodLocalTC = function(_EBP: Pointer; Param1: Pointer): Pointer;
+{$ENDIF}
 
-function CallPointerMethodLocalTC(Func: Pointer; Frame: Pointer;
+function CallPointerMethodLocalTC(Func: CodePointer; Frame: Pointer;
                                   Param1: Pointer): Pointer;
 begin
 {$IFDEF cpui8086}
   CallPointerMethodLocalTC := TPointerMethodLocalTC(Func)(Ofs(Frame^), Param1);
 {$ELSE}
-  CallPointerMethodLocalTC := TPointerMethodLocalTC(Func)(PtrUInt(Frame), Param1);
+  CallPointerMethodLocalTC := TPointerMethodLocalTC(Func)(Frame, Param1);
 {$ENDIF}
 end;
 {$ENDIF}
@@ -2579,19 +2593,26 @@ begin
 end;
 
 {$IFDEF FPC}
+{$PUSH}{$W+}
 function TCollection.FirstThat(Test: Pointer): Pointer;
 var
   I: Integer;
 begin
   FirstThat := nil;
   for I := 0 to Count - 1 do
-    if Boolean(PtrUInt(CallPointerMethodLocalTC(Test,
-         get_caller_frame(get_frame, get_pc_addr), Items^[I])) and 1) then
+    if Boolean(Byte(PtrUInt(CallPointerMethodLocalTC(Test,
+{$IFNDEF FPC_LOCALS_ARE_STACK_REG_RELATIVE}
+         get_caller_frame(get_frame, get_pc_addr),
+{$ELSE}
+         get_frame,
+{$ENDIF}
+         Items^[I])))) then
     begin
       FirstThat := Items^[I];
       Exit;
     end;
 end;
+{$POP}
 {$ELSE}
 function TCollection.FirstThat(Test: Pointer): Pointer; assembler;
 asm
@@ -2629,13 +2650,21 @@ end;
 {$ENDIF}
 
 {$IFDEF FPC}
+{$PUSH}{$W+}
 procedure TCollection.ForEach(Action: Pointer);
 var
   I: Integer;
 begin
   for I := 0 to Count - 1 do
-    CallPointerMethodLocalTC(Action, get_caller_frame(get_frame, get_pc_addr), Items^[I]);
+    CallPointerMethodLocalTC(Action,
+{$IFNDEF FPC_LOCALS_ARE_STACK_REG_RELATIVE}
+      get_caller_frame(get_frame, get_pc_addr),
+{$ELSE}
+      get_frame,
+{$ENDIF}
+      Items^[I]);
 end;
+{$POP}
 {$ELSE}
 procedure TCollection.ForEach(Action: Pointer); assembler;
 asm
@@ -2740,19 +2769,26 @@ begin
 end;
 
 {$IFDEF FPC}
+{$PUSH}{$W+}
 function TCollection.LastThat(Test: Pointer): Pointer;
 var
   I: Integer;
 begin
   LastThat := nil;
   for I := Count - 1 downto 0 do
-    if Boolean(PtrUInt(CallPointerMethodLocalTC(Test,
-         get_caller_frame(get_frame, get_pc_addr), Items^[I])) and 1) then
+    if Boolean(Byte(PtrUInt(CallPointerMethodLocalTC(Test,
+{$IFNDEF FPC_LOCALS_ARE_STACK_REG_RELATIVE}
+         get_caller_frame(get_frame, get_pc_addr),
+{$ELSE}
+         get_frame,
+{$ENDIF}
+         Items^[I])))) then
     begin
       LastThat := Items^[I];
       Exit;
     end;
 end;
+{$POP}
 {$ELSE}
 function TCollection.LastThat(Test: Pointer): Pointer; assembler;
 asm
@@ -3057,12 +3093,19 @@ begin
   GetItem := P;
 end;
 
+{$IFDEF FPC}
+function TResourceCollection.KeyOf(Item: Pointer): Pointer;
+begin
+  KeyOf := @PResourceItem(Item)^.Key;
+end;
+{$ELSE}
 function TResourceCollection.KeyOf(Item: Pointer): Pointer; assembler;
 asm
         MOV     AX,Item.Word[0]
         MOV     DX,Item.Word[2]
         ADD     AX,OFFSET TResourceItem.Key
 end;
+{$ENDIF}
 
 procedure TResourceCollection.PutItem(var S: TStream; Item: Pointer);
 begin

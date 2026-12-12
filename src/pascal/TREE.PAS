@@ -760,7 +760,7 @@ begin
     if CreatedDir = '' then CreatedDir := S1;
     FSplit(S1, Dr, Nm, Xt);
     if B > 0 then Dr[0] := Char(B) else
-     if (Dr[0] > #3) and (Dr[Length(Dr)]='\') then Dec(Dr[0]);
+     if ({$IFDEF UNIX}Length(Dr) > 1{$ELSE}Length(Dr) > 3{$ENDIF}) and ((Dr[Length(Dr)]='\') or (Dr[Length(Dr)]='/')) then Dec(Dr[0]);
     RereadDirectory(Dr);
     GlobalMessage(evCommand, cmRereadTree, @Dr);
     GlobalMessage(evCommand, cmRereadInfo, nil);

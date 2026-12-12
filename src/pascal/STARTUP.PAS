@@ -326,10 +326,15 @@ begin
   TempFile:='';
 
   SourceDir := FExpand(ParamStr(0));
-  while SourceDir[Length(SourceDir)] <> '\' do Dec(SourceDir[0]);
+  while (Length(SourceDir) > 0) and (SourceDir[Length(SourceDir)] <> '\') and (SourceDir[Length(SourceDir)] <> '/') do
+    Dec(SourceDir[0]);
+  if SourceDir = '' then SourceDir := '.' + {$IFDEF FPC}DirectorySeparator{$ELSE}'\'{$ENDIF};
   StartupDir := SourceDir;
   SourceDir := Advance.GetEnv('DN');
   if SourceDir = '' then SourceDir := StartupDir;
-  if SourceDir[Length(SourceDir)] <> '\' then AddStr(SourceDir, '\');
+  if (Length(SourceDir) > 0) and (SourceDir[Length(SourceDir)] <> '\') and (SourceDir[Length(SourceDir)] <> '/') then
+    AddStr(SourceDir, {$IFDEF FPC}DirectorySeparator{$ELSE}'\'{$ENDIF});
+{$IFNDEF UNIX}
   UpStr(SourceDir); UpStr(StartupDir);
+{$ENDIF}
 END.

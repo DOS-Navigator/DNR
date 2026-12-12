@@ -167,6 +167,18 @@ implementation
 
 uses Memory, Dos, DNApp, DNStdDlg, Advance, MicroEd;
 
+procedure CalcSwapByte(var A, B: Byte);
+var T: Byte;
+begin
+  T := A; A := B; B := T;
+end;
+procedure CalcSwapInt(var A, B: Integer);
+var T: Integer;
+begin
+  T := A; A := B; B := T;
+end;
+
+
 const  SearchData: record S: String[240]; CellOptions, TxtOptions: Word; end =
                     (S:''; CellOptions:0; TxtOptions:0);
        ReplaceData: record S, S1: String[240]; CellOptions, TxtOptions: Word; end =
@@ -225,9 +237,9 @@ begin
     if not GetCellCoord(S1, X1, Y1) then Exit;
     if not GetCellCoord(S2, X2, Y2) then Exit;
     if X1 > X2 then
-     asm mov AL, X1; mov AH, X2; mov X1, AH; mov X2, AL end;
+     CalcSwapByte(X1, X2);
     if Y1 > Y2 then
-     asm mov AX, Y1; mov BX, Y2; mov Y1, BX; mov Y2, AX end;
+     CalcSwapInt(Y1, Y2);
     if (X1 <= X) and (X <= X2) and (Y1 <= Y) and (Y <= Y2) then
      begin ContainCell := True; Exit end;
    end;
@@ -599,9 +611,9 @@ begin
  X1 := CurPos.X; X2 := Mark.X;
  Y1 := CurPos.Y; Y2 := Mark.Y;
  if X1 > X2 then
-     asm mov AX, X1; mov BX, X2; mov X1, BX; mov X2, AX end;
+     CalcSwapInt(X1, X2);
  if Y1 > Y2 then
-     asm mov AX, Y1; mov BX, Y2; mov Y1, BX; mov Y2, AX end;
+     CalcSwapInt(Y1, Y2);
  if Y2 > 4095 then Y2 := 4095;
  MoveChar(B, ' ', C1, Size.X);
  BC[6].C := '³';
@@ -883,9 +895,9 @@ procedure TCalcView.HandleEvent;
    X1 := Delta.X + Cur.X; X2 := Mark.X;
    Y1 := Delta.Y + Cur.Y; Y2 := Mark.Y;
    if X1 > X2 then
-     asm mov AX, X1; mov BX, X2; mov X1, BX; mov X2, AX end;
+     CalcSwapInt(X1, X2);
    if Y1 > Y2 then
-     asm mov AX, Y1; mov BX, Y2; mov Y1, BX; mov Y2, AX end;
+     CalcSwapInt(Y1, Y2);
    Val(R.Dec, J, I);
    for I := 1 to Cells^.Count do
     begin
@@ -1135,9 +1147,9 @@ Function TCalcView.GetFuncValue;
       GetCellCoord(T^.Right^.Name, X2, Y2) then
      begin
        if X1 > X2 then
-        asm mov AL, X1; mov AH, X2; mov X1, AH; mov X2, AL end;
+        CalcSwapByte(X1, X2);
        if Y1 > Y2 then
-        asm mov AX, Y1; mov BX, Y2; mov Y1, BX; mov Y2, AX end;
+        CalcSwapInt(Y1, Y2);
        R := 1;
        for J := 1 to Cells^.Count do
         begin
@@ -1291,9 +1303,9 @@ begin
                GetCellCoord(P^.Right^.Name, X2, Y2) then
               begin
                if X1 > X2 then
-                asm mov AL, X1; mov AH, X2; mov X1, AH; mov X2, AL end;
+                CalcSwapByte(X1, X2);
                if Y1 > Y2 then
-                asm mov AX, Y1; mov BX, Y2; mov Y1, BX; mov Y2, AX end;
+                CalcSwapInt(Y1, Y2);
                R := 0;
                for J := 1 to Cells^.Count do
                 begin
@@ -1511,9 +1523,9 @@ begin
  X1 := Delta.X + Cur.X; X2 := Mark.X;
  Y1 := Delta.Y + Cur.Y; Y2 := Mark.Y;
  if X1 > X2 then
-   asm mov AX, X1; mov BX, X2; mov X1, BX; mov X2, AX end;
+   CalcSwapInt(X1, X2);
  if Y1 > Y2 then
-   asm mov AX, Y1; mov BX, Y2; mov Y1, BX; mov Y2, AX end;
+   CalcSwapInt(Y1, Y2);
  if CellClipboard <> nil then Dispose(CellClipboard, Done);
  New(CellClipboard, Init(10, 10));
  for I := 1 to Cells^.Count do
@@ -1602,9 +1614,9 @@ begin
  X1 := Delta.X + Cur.X; X2 := Mark.X;
  Y1 := Delta.Y + Cur.Y; Y2 := Mark.Y;
  if X1 > X2 then
-  asm mov AX, X1; mov BX, X2; mov X1, BX; mov X2, AX end;
+  CalcSwapInt(X1, X2);
  if Y1 > Y2 then
-  asm mov AX, Y1; mov BX, Y2; mov Y1, BX; mov Y2, AX end;
+  CalcSwapInt(Y1, Y2);
  for K := X1 to X2 do
   for L := Y1 to Y2 do
    begin

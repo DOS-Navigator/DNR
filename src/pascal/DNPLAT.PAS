@@ -1,0 +1,1958 @@
+{/////////////////////////////////////////////////////////////////////////
+//
+//  DOS Navigator Revival (DNR) - Cross-Platform Hardware & OS Layer
+//  Pure portable Free Pascal (Windows i386/x86_64/aarch64 & POSIX/Unix
+//  Linux/macOS/BSD on any architecture). Zero inline assembly, zero
+//  external C library dependencies.
+//
+/////////////////////////////////////////////////////////////////////////}
+
+unit DNPlat;
+{$IFDEF FPC}
+  {$MODE OBJFPC}
+  {$H-}
+{$ENDIF}
+
+interface
+
+const
+  platEvNothing   = $0000;
+  platEvMouseDown = $0001;
+  platEvMouseUp   = $0002;
+  platEvMouseMove = $0004;
+  platEvMouseAuto = $0008;
+
+  platMbLeft      = $01;
+  platMbRight     = $02;
+  platMbMiddle    = $04;
+
+  { ShiftState bits matching Turbo Vision / BIOS }
+  platRightShift  = $01;
+  platLeftShift   = $02;
+  platCtrlShift   = $04;
+  platAltShift    = $08;
+
+type
+  TPlatMouseEv = record
+    What: Word;
+    Buttons: Byte;
+    Double: Boolean;
+    X, Y: Integer;
+  end;
+
+  PPlatWordArray = ^TPlatWordArray;
+  TPlatWordArray = array[0..65535] of Word;
+
+var
+  PlatUseCP866: Boolean = False;
+
+{ Video / Screen }
+procedure PlatInitVideo(var W, H: Word);
+procedure PlatDoneVideo;
+procedure PlatGetScreenSize(var W, H: Word);
+procedure PlatFlushScreen(Buf: PPlatWordArray; W, H: Word;
+                          CurX, CurY: Integer; CurLines: Word;
+                          ForceFull: Boolean);
+function  PlatCheckResize(var NewW, NewH: Word): Boolean;
+procedure PlatClearNativeScreen;
+
+{ Events (separate key & mouse queues - never drops events) }
+procedure PlatInitEvents;
+procedure PlatDoneEvents;
+function  PlatPollKey(var KeyCode: Word; var Shift: Byte): Boolean;
+function  PlatKeyPressed: Boolean;
+function  PlatPollMouse(var Ev: TPlatMouseEv): Boolean;
+function  PlatGetShiftState: Byte;
+function  PlatHasMouse: Boolean;
+procedure PlatWaitEvent(TimeoutMs: LongWord);
+
+{ Time / Sleep / Sound }
+function  PlatGetTickMs: QWord;
+function  PlatGetBiosTicks: LongInt;
+procedure PlatSleepMs(Ms: LongWord);
+procedure PlatBeep(Freq, DurMs: Word);
+
+{ Filesystem / Memory / Drives / Shell / Clipboard }
+function  PlatDiskFree(const Path: String): Int64;
+function  PlatDiskSize(const Path: String): Int64;
+procedure PlatGetMemoryInfo(var TotalPhys, AvailPhys: Int64);
+function  PlatGetDrivesMask: LongWord;
+function  PlatRunShell(const Cmd: String): Integer;
+function  PlatClipboardAvailable: Boolean;
+function  PlatClipboardSet(const Data: AnsiString): Boolean;
+function  PlatClipboardGet: AnsiString;
+function  PlatIsUnix: Boolean;
+function  PlatExpandPath(const P: String): String;
+
+implementation
+
+uses
+  SysUtils
+{$IFDEF MSWINDOWS}
+  , Windows
+{$ENDIF}
+{$IFDEF UNIX}
+  , BaseUnix, Unix, TermIO
+{$ENDIF}
+  ;
+
+{ =========================================================================
+  CP437 / CP866 to Unicode BMP mapping tables
+  ========================================================================= }
+
+const
+  { Control characters $00..$1F mapped to authentic IBM PC CP437 glyphs }
+  CP437_Low: array[0..31] of WideChar = (
+    #$0020, #$263A, #$263B, #$2665, #$2666, #$2663, #$2660, #$2022,
+    #$25D8, #$25CB, #$25D9, #$2642, #$2640, #$266A, #$266B, #$263C,
+    #$25BA, #$25C4, #$2195, #$203C, #$00B6, #$00A7, #$25AC, #$21A8,
+    #$2191, #$2193, #$2192, #$2190, #$221F, #$2194, #$25B2, #$25BC
+  );
+
+  { High bytes $80..$FF for CP437 (English / Western default) }
+  CP437_High: array[128..255] of WideChar = (
+    #$00C7, #$00FC, #$00E9, #$00E2, #$00E4, #$00E0, #$00E5, #$00E7, { 80..87 }
+    #$00EA, #$00EB, #$00E8, #$00EF, #$00EE, #$00EC, #$00C4, #$00C5, { 88..8F }
+    #$00C9, #$00E6, #$00C6, #$00F4, #$00F6, #$00F2, #$00FB, #$00F9, { 90..97 }
+    #$00FF, #$00D6, #$00DC, #$00A2, #$00A3, #$00A5, #$20A7, #$0192, { 98..9F }
+    #$00E1, #$00ED, #$00F3, #$00FA, #$00F1, #$00D1, #$00AA, #$00BA, { A0..A7 }
+    #$00BF, #$2310, #$00AC, #$00BD, #$00BC, #$00A1, #$00AB, #$00BB, { A8..AF }
+    #$2591, #$2592, #$2593, #$2502, #$2524, #$2561, #$2562, #$2556, { B0..B7 }
+    #$2555, #$2563, #$2551, #$2557, #$255D, #$255C, #$255B, #$2510, { B8..BF }
+    #$2514, #$2534, #$252C, #$251C, #$2500, #$253C, #$255E, #$255F, { C0..C7 }
+    #$255A, #$2554, #$2569, #$2566, #$2560, #$2550, #$256C, #$2567, { C8..CF }
+    #$2568, #$2564, #$2565, #$2559, #$2558, #$2552, #$2553, #$256B, { D0..D7 }
+    #$256A, #$2518, #$250C, #$2588, #$2584, #$258C, #$2590, #$2580, { D8..DF }
+    #$03B1, #$00DF, #$0393, #$03C0, #$03A3, #$03C3, #$00B5, #$03C4, { E0..E7 }
+    #$03A6, #$0398, #$03A9, #$03B4, #$221E, #$03C6, #$03B5, #$2229, { E8..EF }
+    #$2261, #$00B1, #$2265, #$2264, #$2320, #$2321, #$00F7, #$2248, { F0..F7 }
+    #$00B0, #$2219, #$00B7, #$221A, #$207F, #$00B2, #$25A0, #$00A0  { F8..FF }
+  );
+
+  { High bytes $80..$FF for CP866 (Russian Cyrillic + IBM box drawing) }
+  CP866_High: array[128..255] of WideChar = (
+    #$0410, #$0411, #$0412, #$0413, #$0414, #$0415, #$0416, #$0417, { 80..87 }
+    #$0418, #$0419, #$041A, #$041B, #$041C, #$041D, #$041E, #$041F, { 88..8F }
+    #$0420, #$0421, #$0422, #$0423, #$0424, #$0425, #$0426, #$0427, { 90..97 }
+    #$0428, #$0429, #$042A, #$042B, #$042C, #$042D, #$042E, #$042F, { 98..9F }
+    #$0430, #$0431, #$0432, #$0433, #$0434, #$0435, #$0436, #$0437, { A0..A7 }
+    #$0438, #$0439, #$043A, #$043B, #$043C, #$043D, #$043E, #$043F, { A8..AF }
+    #$2591, #$2592, #$2593, #$2502, #$2524, #$2561, #$2562, #$2556, { B0..B7 }
+    #$2555, #$2563, #$2551, #$2557, #$255D, #$255C, #$255B, #$2510, { B8..BF }
+    #$2514, #$2534, #$252C, #$251C, #$2500, #$253C, #$255E, #$255F, { C0..C7 }
+    #$255A, #$2554, #$2569, #$2566, #$2560, #$2550, #$256C, #$2567, { C8..CF }
+    #$2568, #$2564, #$2565, #$2559, #$2558, #$2552, #$2553, #$256B, { D0..D7 }
+    #$256A, #$2518, #$250C, #$2588, #$2584, #$258C, #$2590, #$2580, { D8..DF }
+    #$0440, #$0441, #$0442, #$0443, #$0444, #$0445, #$0446, #$0447, { E0..E7 }
+    #$0448, #$0449, #$044A, #$044B, #$044C, #$044D, #$044E, #$044F, { E8..EF }
+    #$2261, #$0451, #$0404, #$0454, #$0407, #$0457, #$040E, #$045E, { F0..F7: keep $F0 as hamburger icon }
+    #$00B0, #$2219, #$00B7, #$221A, #$2116, #$00A4, #$25A0, #$00A0  { F8..FF }
+  );
+
+function DosByteToWideChar(B: Byte): WideChar;
+begin
+  if B < 32 then
+    DosByteToWideChar := CP437_Low[B]
+  else if B < 127 then
+    DosByteToWideChar := WideChar(B)
+  else if B = 127 then
+    DosByteToWideChar := #$2302
+  else if PlatUseCP866 then
+    DosByteToWideChar := CP866_High[B]
+  else
+    DosByteToWideChar := CP437_High[B];
+end;
+
+{ =========================================================================
+  Shared Queue & Shadow Buffer State
+  ========================================================================= }
+
+const
+  EventQueueCap = 64;
+
+type
+  TQueuedKey = record
+    KeyCode: Word;
+    Shift: Byte;
+  end;
+
+var
+  KeyQ: array[0..EventQueueCap - 1] of TQueuedKey;
+  KeyHead, KeyTail, KeyCount: Integer;
+
+  MouseQ: array[0..EventQueueCap - 1] of TPlatMouseEv;
+  MouseHead, MouseTail, MouseCount: Integer;
+
+  LastClickMs: QWord;
+  LastClickX, LastClickY: Integer;
+  LastClickBtn: Byte;
+  CurMouseBtns: Byte;
+  CurMouseX, CurMouseY: Integer;
+  CurShiftState: Byte;
+
+  ShadowBuf: PPlatWordArray;
+  ShadowCells: LongInt;
+  ShadowW, ShadowH: Word;
+  ShadowCurX, ShadowCurY: Integer;
+  ShadowCurLines: Word;
+  VideoActive: Boolean;
+  EventsActive: Boolean;
+  ResizeFlag: Boolean;
+  CurScreenW, CurScreenH: Word;
+  FallbackClip: AnsiString;
+
+procedure EnqueueKey(KeyCode: Word; Shift: Byte);
+begin
+  if KeyCode = 0 then Exit;
+  if KeyCount < EventQueueCap then
+  begin
+    KeyQ[KeyTail].KeyCode := KeyCode;
+    KeyQ[KeyTail].Shift := Shift;
+    KeyTail := (KeyTail + 1) mod EventQueueCap;
+    Inc(KeyCount);
+  end;
+end;
+
+procedure EnqueueMouse(What: Word; Buttons: Byte; Dbl: Boolean; X, Y: Integer);
+begin
+  if MouseCount < EventQueueCap then
+  begin
+    MouseQ[MouseTail].What := What;
+    MouseQ[MouseTail].Buttons := Buttons;
+    MouseQ[MouseTail].Double := Dbl;
+    MouseQ[MouseTail].X := X;
+    MouseQ[MouseTail].Y := Y;
+    MouseTail := (MouseTail + 1) mod EventQueueCap;
+    Inc(MouseCount);
+  end;
+end;
+
+procedure EnsureShadow(W, H: Word);
+var
+  Need: LongInt;
+begin
+  Need := LongInt(W) * LongInt(H);
+  if (ShadowBuf = nil) or (ShadowCells <> Need) or (ShadowW <> W) or (ShadowH <> H) then
+  begin
+    if ShadowBuf <> nil then FreeMem(ShadowBuf, ShadowCells * SizeOf(Word));
+    ShadowCells := Need;
+    if Need > 0 then
+    begin
+      GetMem(ShadowBuf, Need * SizeOf(Word));
+      FillChar(ShadowBuf^, Need * SizeOf(Word), $FF); { Force initial draw }
+    end
+    else
+      ShadowBuf := nil;
+    ShadowW := W;
+    ShadowH := H;
+    ShadowCurX := -1;
+    ShadowCurY := -1;
+    ShadowCurLines := $FFFF;
+  end;
+end;
+
+{ Alt+Letter scan code table for A..Z }
+const
+  AltLetterScan: array[0..25] of Byte = (
+    $1E, $30, $2E, $20, $12, $21, $22, $23, $17, $24,
+    $25, $26, $32, $31, $18, $19, $10, $13, $1F, $14,
+    $16, $2F, $11, $2D, $15, $2C
+  );
+
+  AltDigitScan: array[0..9] of Byte = (
+    $81, $78, $79, $7A, $7B, $7C, $7D, $7E, $7F, $80
+  );
+
+function MakeAltCharKey(Ch: Char): Word;
+var
+  Up: Char;
+begin
+  Up := UpCase(Ch);
+  if (Up >= 'A') and (Up <= 'Z') then
+    MakeAltCharKey := Word(AltLetterScan[Ord(Up) - Ord('A')]) shl 8
+  else if (Up >= '0') and (Up <= '9') then
+    MakeAltCharKey := Word(AltDigitScan[Ord(Up) - Ord('0')]) shl 8
+  else if Ch = '-' then MakeAltCharKey := $8200
+  else if Ch = '=' then MakeAltCharKey := $8300
+  else if Ch = '[' then MakeAltCharKey := $1A00
+  else if Ch = ']' then MakeAltCharKey := $1B00
+  else if Ch = ';' then MakeAltCharKey := $2700
+  else if Ch = '''' then MakeAltCharKey := $2800
+  else if Ch = '`' then MakeAltCharKey := $2900
+  else if Ch = '\' then MakeAltCharKey := $2B00
+  else if Ch = ',' then MakeAltCharKey := $3300
+  else if Ch = '.' then MakeAltCharKey := $3400
+  else if Ch = '/' then MakeAltCharKey := $3500
+  else if Ch = ' ' then MakeAltCharKey := $0200
+  else MakeAltCharKey := 0;
+end;
+
+function MakeFKey(Num: Integer; IsShift, IsCtrl, IsAlt: Boolean): Word;
+begin
+  if (Num < 1) or (Num > 12) then
+  begin
+    MakeFKey := 0;
+    Exit;
+  end;
+  if Num <= 10 then
+  begin
+    if IsAlt then MakeFKey := Word($68 + Num - 1) shl 8
+    else if IsCtrl then MakeFKey := Word($5E + Num - 1) shl 8
+    else if IsShift then MakeFKey := Word($54 + Num - 1) shl 8
+    else MakeFKey := Word($3B + Num - 1) shl 8;
+  end
+  else
+  begin
+    { F11 = 11, F12 = 12 }
+    if IsAlt then MakeFKey := Word($8B + Num - 11) shl 8
+    else if IsCtrl then MakeFKey := Word($89 + Num - 11) shl 8
+    else if IsShift then MakeFKey := Word($87 + Num - 11) shl 8
+    else MakeFKey := Word($85 + Num - 11) shl 8;
+  end;
+end;
+
+{ =========================================================================
+  WINDOWS BACKEND (Win32 i386 / Win64 x86_64 / Win64 ARM64)
+  ========================================================================= }
+
+{$IFDEF MSWINDOWS}
+type
+  TWinMemStatusEx = record
+    dwLength: DWORD;
+    dwMemoryLoad: DWORD;
+    ullTotalPhys: QWord;
+    ullAvailPhys: QWord;
+    ullTotalPageFile: QWord;
+    ullAvailPageFile: QWord;
+    ullTotalVirtual: QWord;
+    ullAvailVirtual: QWord;
+    ullAvailExtendedVirtual: QWord;
+  end;
+
+  TWinCharInfoW = packed record
+    UnicodeChar: WideChar;
+    Attributes: Word;
+  end;
+  PWinCharInfoW = ^TWinCharInfoW;
+
+function WinGlobalMemoryStatusEx(var Buf: TWinMemStatusEx): BOOL; stdcall;
+  external 'kernel32' name 'GlobalMemoryStatusEx';
+function WinGetDiskFreeSpaceExA(lpDirectoryName: PAnsiChar;
+  var lpFreeBytesAvailableToCaller, lpTotalNumberOfBytes,
+      lpTotalNumberOfFreeBytes: QWord): BOOL; stdcall;
+  external 'kernel32' name 'GetDiskFreeSpaceExA';
+function WinWriteConsoleOutputW(hConsoleOutput: HANDLE; lpBuffer: PWinCharInfoW;
+  dwBufferSize: COORD; dwBufferCoord: COORD;
+  var lpWriteRegion: SMALL_RECT): BOOL; stdcall;
+  external 'kernel32' name 'WriteConsoleOutputW';
+function WinGetLogicalDrives: DWORD; stdcall;
+  external 'kernel32' name 'GetLogicalDrives';
+
+const
+  WIN_ENABLE_QUICK_EDIT_MODE = $0040;
+  WIN_ENABLE_EXTENDED_FLAGS  = $0080;
+
+var
+  hConIn: THandle = 0;
+  hConOut: THandle = 0;
+  OrigInMode: DWORD = 0;
+  OrigOutMode: DWORD = 0;
+  HaveOrigInMode: Boolean = False;
+  WinCharBuf: PWinCharInfoW = nil;
+  WinCharCap: LongInt = 0;
+
+function EnsureConOut: THandle;
+var
+  Dummy: DWORD;
+begin
+  if (hConOut = 0) or (hConOut = INVALID_HANDLE_VALUE) then
+  begin
+    hConOut := GetStdHandle(STD_OUTPUT_HANDLE);
+    if not GetConsoleMode(hConOut, Dummy) then
+      hConOut := CreateFileA('CONOUT$', GENERIC_READ or GENERIC_WRITE,
+        FILE_SHARE_READ or FILE_SHARE_WRITE, nil, OPEN_EXISTING, 0, 0);
+  end;
+  EnsureConOut := hConOut;
+end;
+
+function EnsureConIn: THandle;
+var
+  Mode: DWORD;
+begin
+  if (hConIn = 0) or (hConIn = INVALID_HANDLE_VALUE) then
+  begin
+    hConIn := GetStdHandle(STD_INPUT_HANDLE);
+    if not GetConsoleMode(hConIn, Mode) then
+      hConIn := CreateFileA('CONIN$', GENERIC_READ or GENERIC_WRITE,
+        FILE_SHARE_READ or FILE_SHARE_WRITE, nil, OPEN_EXISTING, 0, 0);
+    if (hConIn <> 0) and (hConIn <> INVALID_HANDLE_VALUE) then
+    begin
+      if GetConsoleMode(hConIn, OrigInMode) then
+        HaveOrigInMode := True;
+      SetConsoleMode(hConIn,
+        WIN_ENABLE_EXTENDED_FLAGS or ENABLE_WINDOW_INPUT or ENABLE_MOUSE_INPUT);
+    end;
+  end;
+  EnsureConIn := hConIn;
+end;
+
+procedure PlatGetScreenSize(var W, H: Word);
+var
+  HOut: THandle;
+  CSBI: TConsoleScreenBufferInfo;
+  Cols, Rows: Integer;
+begin
+  W := 80;
+  H := 25;
+  HOut := EnsureConOut;
+  if (HOut = 0) or (HOut = INVALID_HANDLE_VALUE) then Exit;
+  if GetConsoleScreenBufferInfo(HOut, CSBI) then
+  begin
+    Cols := CSBI.srWindow.Right - CSBI.srWindow.Left + 1;
+    Rows := CSBI.srWindow.Bottom - CSBI.srWindow.Top + 1;
+    if Cols < 40 then Cols := 80;
+    if Rows < 12 then Rows := 25;
+    if Cols > 255 then Cols := 255;
+    if Rows > 120 then Rows := 120;
+    W := Word(Cols);
+    H := Word(Rows);
+  end;
+end;
+
+procedure PlatInitVideo(var W, H: Word);
+begin
+  hConOut := 0;
+  EnsureConOut;
+  PlatGetScreenSize(W, H);
+  CurScreenW := W;
+  CurScreenH := H;
+  EnsureShadow(W, H);
+  VideoActive := True;
+end;
+
+procedure PlatDoneVideo;
+var
+  HOut: THandle;
+  CI: TConsoleCursorInfo;
+  CSBI: TConsoleScreenBufferInfo;
+  Pos: COORD;
+begin
+  if not VideoActive then Exit;
+  VideoActive := False;
+  HOut := EnsureConOut;
+  if (HOut <> 0) and (HOut <> INVALID_HANDLE_VALUE) then
+  begin
+    CI.dwSize := 20;
+    CI.bVisible := True;
+    SetConsoleCursorInfo(HOut, CI);
+    if GetConsoleScreenBufferInfo(HOut, CSBI) then
+    begin
+      Pos.X := CSBI.srWindow.Left;
+      Pos.Y := CSBI.srWindow.Bottom;
+      SetConsoleCursorPosition(HOut, Pos);
+    end;
+  end;
+  if WinCharBuf <> nil then
+  begin
+    FreeMem(WinCharBuf, WinCharCap * SizeOf(TWinCharInfoW));
+    WinCharBuf := nil;
+    WinCharCap := 0;
+  end;
+  if ShadowBuf <> nil then
+  begin
+    FreeMem(ShadowBuf, ShadowCells * SizeOf(Word));
+    ShadowBuf := nil;
+    ShadowCells := 0;
+  end;
+end;
+
+procedure PlatClearNativeScreen;
+var
+  HOut: THandle;
+  CSBI: TConsoleScreenBufferInfo;
+  Cells, Written: DWORD;
+  Home: COORD;
+begin
+  HOut := EnsureConOut;
+  if (HOut = 0) or (HOut = INVALID_HANDLE_VALUE) then Exit;
+  if GetConsoleScreenBufferInfo(HOut, CSBI) then
+  begin
+    Cells := DWORD(CSBI.dwSize.X) * DWORD(CSBI.dwSize.Y);
+    Home.X := 0;
+    Home.Y := 0;
+    FillConsoleOutputCharacterA(HOut, ' ', Cells, Home, Written);
+    FillConsoleOutputAttribute(HOut, 7, Cells, Home, Written);
+    SetConsoleCursorPosition(HOut, Home);
+  end;
+end;
+
+procedure PlatFlushScreen(Buf: PPlatWordArray; W, H: Word;
+                          CurX, CurY: Integer; CurLines: Word;
+                          ForceFull: Boolean);
+var
+  HOut: THandle;
+  CSBI: TConsoleScreenBufferInfo;
+  Need, Row, Col, Idx: LongInt;
+  MinRow, MaxRow, DirtyRows: Integer;
+  RowDirty: Boolean;
+  Cell: Word;
+  POut: PWinCharInfoW;
+  BufSize, BufCoord: COORD;
+  WriteRect: SMALL_RECT;
+  WinTop, WinLeft: Integer;
+  CurPos: COORD;
+  CI: TConsoleCursorInfo;
+  CurVis: Boolean;
+begin
+  if (Buf = nil) or (W = 0) or (H = 0) then Exit;
+  HOut := EnsureConOut;
+  if (HOut = 0) or (HOut = INVALID_HANDLE_VALUE) then Exit;
+
+  EnsureShadow(W, H);
+  if ForceFull then
+  begin
+    MinRow := 0;
+    MaxRow := Integer(H) - 1;
+  end
+  else
+  begin
+    MinRow := Integer(H);
+    MaxRow := -1;
+    for Row := 0 to Integer(H) - 1 do
+    begin
+      RowDirty := False;
+      Idx := Row * LongInt(W);
+      for Col := 0 to Integer(W) - 1 do
+        if Buf^[Idx + Col] <> ShadowBuf^[Idx + Col] then
+        begin
+          RowDirty := True;
+          Break;
+        end;
+      if RowDirty then
+      begin
+        if Row < MinRow then MinRow := Row;
+        if Row > MaxRow then MaxRow := Row;
+      end;
+    end;
+  end;
+
+  if GetConsoleScreenBufferInfo(HOut, CSBI) then
+  begin
+    WinLeft := CSBI.srWindow.Left;
+    WinTop := CSBI.srWindow.Top;
+  end
+  else
+  begin
+    WinLeft := 0;
+    WinTop := 0;
+  end;
+
+  if MaxRow >= MinRow then
+  begin
+    DirtyRows := MaxRow - MinRow + 1;
+    Need := LongInt(W) * LongInt(DirtyRows);
+    if (WinCharBuf = nil) or (WinCharCap < Need) then
+    begin
+      if WinCharBuf <> nil then FreeMem(WinCharBuf, WinCharCap * SizeOf(TWinCharInfoW));
+      WinCharCap := LongInt(W) * LongInt(H);
+      if WinCharCap < Need then WinCharCap := Need;
+      GetMem(WinCharBuf, WinCharCap * SizeOf(TWinCharInfoW));
+    end;
+
+    POut := WinCharBuf;
+    for Row := MinRow to MaxRow do
+    begin
+      Idx := Row * LongInt(W);
+      for Col := 0 to Integer(W) - 1 do
+      begin
+        Cell := Buf^[Idx + Col];
+        ShadowBuf^[Idx + Col] := Cell;
+        POut^.UnicodeChar := DosByteToWideChar(Lo(Cell));
+        POut^.Attributes := Hi(Cell);
+        Inc(POut);
+      end;
+    end;
+
+    BufSize.X := SmallInt(W);
+    BufSize.Y := SmallInt(DirtyRows);
+    BufCoord.X := 0;
+    BufCoord.Y := 0;
+    WriteRect.Left := SmallInt(WinLeft);
+    WriteRect.Top := SmallInt(WinTop + MinRow);
+    WriteRect.Right := SmallInt(WinLeft + Integer(W) - 1);
+    WriteRect.Bottom := SmallInt(WinTop + MaxRow);
+    WinWriteConsoleOutputW(HOut, WinCharBuf, BufSize, BufCoord, WriteRect);
+  end;
+
+  { Update hardware cursor only when position or visibility changes }
+  if (CurX <> ShadowCurX) or (CurY <> ShadowCurY) or (CurLines <> ShadowCurLines) or ForceFull then
+  begin
+    CurVis := (CurLines <> $2000) and (CurLines <> $2020) and (Hi(CurLines) < $20) and
+              (CurX >= 0) and (CurY >= 0) and (CurX < Integer(W)) and (CurY < Integer(H));
+    if (CurLines <> ShadowCurLines) or ForceFull then
+    begin
+      if CurLines = $0007 then CI.dwSize := 100
+      else CI.dwSize := 20;
+      CI.bVisible := CurVis;
+      SetConsoleCursorInfo(HOut, CI);
+    end;
+    if CurVis then
+    begin
+      CurPos.X := SmallInt(WinLeft + CurX);
+      CurPos.Y := SmallInt(WinTop + CurY);
+      SetConsoleCursorPosition(HOut, CurPos);
+    end;
+    ShadowCurX := CurX;
+    ShadowCurY := CurY;
+    ShadowCurLines := CurLines;
+  end;
+end;
+
+function PlatCheckResize(var NewW, NewH: Word): Boolean;
+var
+  W, H: Word;
+begin
+  PlatGetScreenSize(W, H);
+  if ResizeFlag or (W <> CurScreenW) or (H <> CurScreenH) then
+  begin
+    CurScreenW := W;
+    CurScreenH := H;
+    ResizeFlag := False;
+    NewW := W;
+    NewH := H;
+    PlatCheckResize := True;
+  end
+  else
+  begin
+    NewW := CurScreenW;
+    NewH := CurScreenH;
+    PlatCheckResize := False;
+  end;
+end;
+
+function WinQueryShift: Byte;
+var
+  S: Byte;
+begin
+  S := 0;
+  if (GetKeyState(VK_RSHIFT) and $8000) <> 0 then S := S or platRightShift;
+  if (GetKeyState(VK_LSHIFT) and $8000) <> 0 then S := S or platLeftShift;
+  if (GetKeyState(VK_CONTROL) and $8000) <> 0 then S := S or platCtrlShift;
+  if (GetKeyState(VK_MENU) and $8000) <> 0 then S := S or platAltShift;
+  WinQueryShift := S;
+end;
+
+function DecodeWinKey(const KR: TKeyEventRecord; var OutShift: Byte): Word;
+var
+  VK, Scan: Word;
+  Ch: Char;
+  CtrlState: DWORD;
+  IsAlt, IsCtrl, IsShift: Boolean;
+begin
+  DecodeWinKey := 0;
+  VK := KR.wVirtualKeyCode;
+  Scan := KR.wVirtualScanCode;
+  Ch := KR.AsciiChar;
+  CtrlState := KR.dwControlKeyState;
+
+  IsAlt := (CtrlState and (LEFT_ALT_PRESSED or RIGHT_ALT_PRESSED)) <> 0;
+  IsCtrl := (CtrlState and (LEFT_CTRL_PRESSED or RIGHT_CTRL_PRESSED)) <> 0;
+  IsShift := (CtrlState and SHIFT_PRESSED) <> 0;
+
+  OutShift := 0;
+  if IsShift then OutShift := OutShift or platLeftShift;
+  if IsCtrl then OutShift := OutShift or platCtrlShift;
+  if IsAlt then OutShift := OutShift or platAltShift;
+
+  { Ignore pure modifier keys }
+  case VK of
+    VK_SHIFT, VK_CONTROL, VK_MENU, VK_CAPITAL, VK_NUMLOCK,
+    VK_SCROLL, VK_LWIN, VK_RWIN, VK_APPS: Exit;
+  end;
+
+  { Function keys F1..F12 }
+  if (VK >= VK_F1) and (VK <= VK_F12) then
+  begin
+    DecodeWinKey := MakeFKey(VK - VK_F1 + 1, IsShift, IsCtrl, IsAlt);
+    Exit;
+  end;
+
+  case VK of
+    VK_UP:
+      if IsAlt then DecodeWinKey := $9800
+      else if IsCtrl then DecodeWinKey := $8D00
+      else DecodeWinKey := $4800;
+    VK_DOWN:
+      if IsAlt then DecodeWinKey := $A000
+      else if IsCtrl then DecodeWinKey := $9100
+      else DecodeWinKey := $5000;
+    VK_LEFT:
+      if IsAlt then DecodeWinKey := $9B00
+      else if IsCtrl then DecodeWinKey := $7300
+      else DecodeWinKey := $4B00;
+    VK_RIGHT:
+      if IsAlt then DecodeWinKey := $9D00
+      else if IsCtrl then DecodeWinKey := $7400
+      else DecodeWinKey := $4D00;
+    VK_HOME:
+      if IsAlt then DecodeWinKey := $9700
+      else if IsCtrl then DecodeWinKey := $7700
+      else DecodeWinKey := $4700;
+    VK_END:
+      if IsAlt then DecodeWinKey := $9F00
+      else if IsCtrl then DecodeWinKey := $7500
+      else DecodeWinKey := $4F00;
+    VK_PRIOR: { PgUp }
+      if IsAlt then DecodeWinKey := $9900
+      else if IsCtrl then DecodeWinKey := $8400
+      else DecodeWinKey := $4900;
+    VK_NEXT: { PgDn }
+      if IsAlt then DecodeWinKey := $A100
+      else if IsCtrl then DecodeWinKey := $7600
+      else DecodeWinKey := $5100;
+    VK_INSERT:
+      if IsAlt then DecodeWinKey := $A200
+      else if IsCtrl then DecodeWinKey := $9200
+      else if IsShift then DecodeWinKey := $0500 { kbShiftIns }
+      else DecodeWinKey := $5200;
+    VK_DELETE:
+      if IsAlt then DecodeWinKey := $A300
+      else if IsCtrl then DecodeWinKey := $9300
+      else if IsShift then DecodeWinKey := $0700 { kbShiftDel }
+      else DecodeWinKey := $5300;
+    VK_RETURN:
+      if IsAlt then DecodeWinKey := $1C00
+      else if IsCtrl then DecodeWinKey := $1C0A
+      else DecodeWinKey := $1C0D;
+    VK_ESCAPE:
+      if IsAlt then DecodeWinKey := $0100
+      else DecodeWinKey := $011B;
+    VK_BACK:
+      if IsAlt then DecodeWinKey := $0E00
+      else if IsCtrl then DecodeWinKey := $0E7F
+      else DecodeWinKey := $0E08;
+    VK_TAB:
+      if IsCtrl then DecodeWinKey := $9400
+      else if IsShift then DecodeWinKey := $0F00
+      else DecodeWinKey := $0F09;
+    VK_ADD:      DecodeWinKey := $4E2B; { Gray + }
+    VK_SUBTRACT: DecodeWinKey := $4A2D; { Gray - }
+    VK_MULTIPLY: DecodeWinKey := $372A; { Gray * }
+    else
+    begin
+      if IsAlt and (not IsCtrl) then
+      begin
+        if (VK >= Ord('A')) and (VK <= Ord('Z')) then
+          DecodeWinKey := MakeAltCharKey(Chr(VK))
+        else if (VK >= Ord('0')) and (VK <= Ord('9')) then
+          DecodeWinKey := MakeAltCharKey(Chr(VK))
+        else if Ch <> #0 then
+          DecodeWinKey := MakeAltCharKey(Ch)
+        else if Scan <> 0 then
+          DecodeWinKey := (Scan and $FF) shl 8;
+      end
+      else if IsCtrl and (not IsAlt) then
+      begin
+        if (VK >= Ord('A')) and (VK <= Ord('Z')) then
+          DecodeWinKey := (Word(AltLetterScan[VK - Ord('A')]) shl 8) or Word(VK - Ord('A') + 1)
+        else if Ch <> #0 then
+          DecodeWinKey := ((Scan and $FF) shl 8) or Ord(Ch);
+      end
+      else if Ch <> #0 then
+      begin
+        DecodeWinKey := ((Scan and $FF) shl 8) or Ord(Ch);
+      end;
+    end;
+  end;
+end;
+
+procedure WinPumpInput;
+var
+  HIn, HOut: THandle;
+  NumWaiting, NumRead: DWORD;
+  Rec: TInputRecord;
+  KC: Word;
+  Sh: Byte;
+  NewBtns: Byte;
+  MX, MY, WinLeft, WinTop: Integer;
+  CSBI: TConsoleScreenBufferInfo;
+  NowMs: QWord;
+  IsDbl: Boolean;
+begin
+  HIn := EnsureConIn;
+  if (HIn = 0) or (HIn = INVALID_HANDLE_VALUE) then Exit;
+
+  while True do
+  begin
+    if (KeyCount >= EventQueueCap - 2) or (MouseCount >= EventQueueCap - 2) then Break;
+    NumWaiting := 0;
+    if (not GetNumberOfConsoleInputEvents(HIn, NumWaiting)) or (NumWaiting = 0) then Break;
+    NumRead := 0;
+    if (not ReadConsoleInputA(HIn, Rec, 1, NumRead)) or (NumRead = 0) then Break;
+
+    case Rec.EventType of
+      KEY_EVENT:
+        begin
+          if Rec.Event.KeyEvent.bKeyDown then
+          begin
+            Sh := 0;
+            KC := DecodeWinKey(Rec.Event.KeyEvent, Sh);
+            CurShiftState := Sh;
+            if KC <> 0 then EnqueueKey(KC, Sh);
+          end
+          else
+            CurShiftState := WinQueryShift;
+        end;
+      _MOUSE_EVENT:
+        begin
+          WinLeft := 0;
+          WinTop := 0;
+          HOut := EnsureConOut;
+          if (HOut <> 0) and (HOut <> INVALID_HANDLE_VALUE) and
+             GetConsoleScreenBufferInfo(HOut, CSBI) then
+          begin
+            WinLeft := CSBI.srWindow.Left;
+            WinTop := CSBI.srWindow.Top;
+          end;
+          MX := Rec.Event.MouseEvent.dwMousePosition.X - WinLeft;
+          MY := Rec.Event.MouseEvent.dwMousePosition.Y - WinTop;
+          if MX < 0 then MX := 0;
+          if MY < 0 then MY := 0;
+          if MX >= Integer(CurScreenW) then MX := Integer(CurScreenW) - 1;
+          if MY >= Integer(CurScreenH) then MY := Integer(CurScreenH) - 1;
+
+          NewBtns := 0;
+          if (Rec.Event.MouseEvent.dwButtonState and FROM_LEFT_1ST_BUTTON_PRESSED) <> 0 then
+            NewBtns := NewBtns or platMbLeft;
+          if (Rec.Event.MouseEvent.dwButtonState and RIGHTMOST_BUTTON_PRESSED) <> 0 then
+            NewBtns := NewBtns or platMbRight;
+          if (Rec.Event.MouseEvent.dwButtonState and FROM_LEFT_2ND_BUTTON_PRESSED) <> 0 then
+            NewBtns := NewBtns or platMbMiddle;
+
+          if (Rec.Event.MouseEvent.dwEventFlags and MOUSE_WHEELED) <> 0 then
+          begin
+            if SmallInt(HiWord(Rec.Event.MouseEvent.dwButtonState)) > 0 then
+              EnqueueKey($4800, 0)  { Up }
+            else
+              EnqueueKey($5000, 0); { Down }
+          end
+          else if NewBtns <> CurMouseBtns then
+          begin
+            if (NewBtns and (not CurMouseBtns)) <> 0 then
+            begin
+              NowMs := PlatGetTickMs;
+              IsDbl := ((Rec.Event.MouseEvent.dwEventFlags and DOUBLE_CLICK) <> 0) or
+                       ((NewBtns = LastClickBtn) and (MX = LastClickX) and (MY = LastClickY) and
+                        (NowMs >= LastClickMs) and (NowMs - LastClickMs <= 400));
+              LastClickMs := NowMs;
+              LastClickX := MX;
+              LastClickY := MY;
+              LastClickBtn := NewBtns;
+              EnqueueMouse(platEvMouseDown, NewBtns, IsDbl, MX, MY);
+            end
+            else
+              EnqueueMouse(platEvMouseUp, CurMouseBtns, False, MX, MY);
+            CurMouseBtns := NewBtns;
+            CurMouseX := MX;
+            CurMouseY := MY;
+          end
+          else if ((Rec.Event.MouseEvent.dwEventFlags and MOUSE_MOVED) <> 0) and
+                  ((MX <> CurMouseX) or (MY <> CurMouseY)) then
+          begin
+            CurMouseX := MX;
+            CurMouseY := MY;
+            EnqueueMouse(platEvMouseMove, NewBtns, False, MX, MY);
+          end;
+        end;
+      WINDOW_BUFFER_SIZE_EVENT:
+        ResizeFlag := True;
+    end;
+  end;
+end;
+
+procedure PlatInitEvents;
+begin
+  KeyHead := 0; KeyTail := 0; KeyCount := 0;
+  MouseHead := 0; MouseTail := 0; MouseCount := 0;
+  CurMouseBtns := 0;
+  LastClickMs := 0;
+  LastClickX := -1;
+  LastClickY := -1;
+  LastClickBtn := 0;
+  hConIn := 0;
+  EnsureConIn;
+  EventsActive := True;
+end;
+
+procedure PlatDoneEvents;
+begin
+  if not EventsActive then Exit;
+  EventsActive := False;
+  if HaveOrigInMode and (hConIn <> 0) and (hConIn <> INVALID_HANDLE_VALUE) then
+    SetConsoleMode(hConIn, OrigInMode);
+  hConIn := 0;
+end;
+
+function PlatPollKey(var KeyCode: Word; var Shift: Byte): Boolean;
+begin
+  WinPumpInput;
+  if KeyCount > 0 then
+  begin
+    KeyCode := KeyQ[KeyHead].KeyCode;
+    Shift := KeyQ[KeyHead].Shift;
+    KeyHead := (KeyHead + 1) mod EventQueueCap;
+    Dec(KeyCount);
+    PlatPollKey := True;
+  end
+  else
+  begin
+    KeyCode := 0;
+    Shift := CurShiftState;
+    PlatPollKey := False;
+  end;
+end;
+
+function PlatKeyPressed: Boolean;
+begin
+  WinPumpInput;
+  PlatKeyPressed := KeyCount > 0;
+end;
+
+function PlatPollMouse(var Ev: TPlatMouseEv): Boolean;
+begin
+  WinPumpInput;
+  if MouseCount > 0 then
+  begin
+    Ev := MouseQ[MouseHead];
+    MouseHead := (MouseHead + 1) mod EventQueueCap;
+    Dec(MouseCount);
+    PlatPollMouse := True;
+  end
+  else
+  begin
+    Ev.What := platEvNothing;
+    PlatPollMouse := False;
+  end;
+end;
+
+function PlatGetShiftState: Byte;
+begin
+  CurShiftState := WinQueryShift;
+  PlatGetShiftState := CurShiftState;
+end;
+
+function PlatHasMouse: Boolean;
+begin
+  PlatHasMouse := True;
+end;
+
+procedure PlatWaitEvent(TimeoutMs: LongWord);
+var
+  HIn: THandle;
+begin
+  if (KeyCount > 0) or (MouseCount > 0) then Exit;
+  HIn := EnsureConIn;
+  if (HIn <> 0) and (HIn <> INVALID_HANDLE_VALUE) then
+    WaitForSingleObject(HIn, TimeoutMs)
+  else
+    Windows.Sleep(TimeoutMs);
+end;
+
+function PlatGetTickMs: QWord;
+begin
+  PlatGetTickMs := QWord(Windows.GetTickCount);
+end;
+
+procedure PlatSleepMs(Ms: LongWord);
+begin
+  Windows.Sleep(Ms);
+end;
+
+procedure PlatBeep(Freq, DurMs: Word);
+begin
+  if (Freq > 0) and (DurMs > 0) then
+    Windows.Beep(Freq, DurMs);
+end;
+
+function PlatDiskFree(const Path: String): Int64;
+var
+  DirZ: array[0..260] of AnsiChar;
+  Avail, Total, TotalFree: QWord;
+  P: String;
+begin
+  P := Path;
+  if P = '' then P := '.';
+  if Length(P) > 259 then SetLength(P, 259);
+  Move(P[1], DirZ[0], Length(P));
+  DirZ[Length(P)] := #0;
+  Avail := 0; Total := 0; TotalFree := 0;
+  if WinGetDiskFreeSpaceExA(@DirZ[0], Avail, Total, TotalFree) then
+  begin
+    if Avail > QWord(High(Int64)) then PlatDiskFree := High(Int64)
+    else PlatDiskFree := Int64(Avail);
+  end
+  else
+    PlatDiskFree := -1;
+end;
+
+function PlatDiskSize(const Path: String): Int64;
+var
+  DirZ: array[0..260] of AnsiChar;
+  Avail, Total, TotalFree: QWord;
+  P: String;
+begin
+  P := Path;
+  if P = '' then P := '.';
+  if Length(P) > 259 then SetLength(P, 259);
+  Move(P[1], DirZ[0], Length(P));
+  DirZ[Length(P)] := #0;
+  Avail := 0; Total := 0; TotalFree := 0;
+  if WinGetDiskFreeSpaceExA(@DirZ[0], Avail, Total, TotalFree) then
+  begin
+    if Total > QWord(High(Int64)) then PlatDiskSize := High(Int64)
+    else PlatDiskSize := Int64(Total);
+  end
+  else
+    PlatDiskSize := -1;
+end;
+
+procedure PlatGetMemoryInfo(var TotalPhys, AvailPhys: Int64);
+var
+  MS: TWinMemStatusEx;
+begin
+  FillChar(MS, SizeOf(MS), 0);
+  MS.dwLength := SizeOf(MS);
+  if WinGlobalMemoryStatusEx(MS) then
+  begin
+    if MS.ullTotalPhys > QWord(High(Int64)) then TotalPhys := High(Int64)
+    else TotalPhys := Int64(MS.ullTotalPhys);
+    if MS.ullAvailPhys > QWord(High(Int64)) then AvailPhys := High(Int64)
+    else AvailPhys := Int64(MS.ullAvailPhys);
+  end
+  else
+  begin
+    TotalPhys := 64 * 1024 * 1024;
+    AvailPhys := 32 * 1024 * 1024;
+  end;
+end;
+
+function PlatGetDrivesMask: LongWord;
+begin
+  PlatGetDrivesMask := WinGetLogicalDrives;
+end;
+
+function PlatRunShell(const Cmd: String): Integer;
+var
+  ComSpec: AnsiString;
+  ArgStr: AnsiString;
+begin
+  ComSpec := SysUtils.GetEnvironmentVariable('COMSPEC');
+  if ComSpec = '' then ComSpec := 'cmd.exe';
+  ArgStr := '/C ' + Cmd;
+  try
+    PlatRunShell := SysUtils.ExecuteProcess(ComSpec, ArgStr);
+  except
+    PlatRunShell := -1;
+  end;
+end;
+
+function PlatClipboardAvailable: Boolean;
+begin
+  PlatClipboardAvailable := True;
+end;
+
+function PlatClipboardSet(const Data: AnsiString): Boolean;
+var
+  HMem: HGLOBAL;
+  Ptr: Pointer;
+  Len: SizeUInt;
+begin
+  FallbackClip := Data;
+  PlatClipboardSet := False;
+  if not OpenClipboard(0) then Exit;
+  try
+    EmptyClipboard;
+    Len := Length(Data);
+    HMem := GlobalAlloc(GMEM_MOVEABLE, Len + 1);
+    if HMem <> 0 then
+    begin
+      Ptr := GlobalLock(HMem);
+      if Ptr <> nil then
+      begin
+        if Len > 0 then Move(Data[1], Ptr^, Len);
+        PByte(Ptr)[Len] := 0;
+        GlobalUnlock(HMem);
+        if SetClipboardData(CF_TEXT, HMem) <> 0 then
+          PlatClipboardSet := True
+        else
+          GlobalFree(HMem);
+      end
+      else
+        GlobalFree(HMem);
+    end;
+  finally
+    CloseClipboard;
+  end;
+end;
+
+function PlatClipboardGet: AnsiString;
+var
+  HMem: HGLOBAL;
+  Ptr: PAnsiChar;
+  Len: SizeUInt;
+  Res: AnsiString;
+begin
+  Res := FallbackClip;
+  if not OpenClipboard(0) then
+  begin
+    PlatClipboardGet := Res;
+    Exit;
+  end;
+  try
+    HMem := GetClipboardData(CF_TEXT);
+    if HMem <> 0 then
+    begin
+      Ptr := PAnsiChar(GlobalLock(HMem));
+      if Ptr <> nil then
+      begin
+        Len := StrLen(Ptr);
+        SetLength(Res, Len);
+        if Len > 0 then Move(Ptr^, Res[1], Len);
+        GlobalUnlock(HMem);
+      end;
+    end;
+  finally
+    CloseClipboard;
+  end;
+  PlatClipboardGet := Res;
+end;
+
+function PlatIsUnix: Boolean;
+begin
+  PlatIsUnix := False;
+end;
+
+{$ENDIF MSWINDOWS}
+
+{ =========================================================================
+  POSIX / UNIX BACKEND (Linux / macOS / FreeBSD on x86_64, ARM64, RISC-V...)
+  Pure termios + UTF-8 ANSI/VT100 + SGR 1006 mouse + SIGWINCH. Zero ncurses.
+  ========================================================================= }
+
+{$IFDEF UNIX}
+var
+  OrigTermios: TermIO.Termios;
+  HaveOrigTermios: Boolean = False;
+  SigWinchReceived: Boolean = False;
+  UnixInBuf: array[0..511] of Byte;
+  UnixInLen: Integer = 0;
+
+procedure HandleSigWinch(Sig: cInt); cdecl;
+begin
+  if Sig = SIGWINCH then
+    SigWinchReceived := True;
+end;
+
+procedure UnixWriteAll(const S: AnsiString);
+var
+  Off, Rem, W: SizeInt;
+begin
+  if Length(S) = 0 then Exit;
+  Off := 1;
+  Rem := Length(S);
+  while Rem > 0 do
+  begin
+    W := fpWrite(1, S[Off], Rem);
+    if W > 0 then
+    begin
+      Inc(Off, W);
+      Dec(Rem, W);
+    end
+    else if (W < 0) and (fpGetErrno = ESysEINTR) then
+      Continue
+    else
+      Break;
+  end;
+end;
+
+procedure WideCharToUTF8Append(W: WideChar; var Dest: AnsiString; var Pos: Integer);
+var
+  Code: Word;
+begin
+  Code := Word(W);
+  if Code < $80 then
+  begin
+    Dest[Pos] := Chr(Code);
+    Inc(Pos);
+  end
+  else if Code < $800 then
+  begin
+    Dest[Pos] := Chr($C0 or (Code shr 6));
+    Dest[Pos + 1] := Chr($80 or (Code and $3F));
+    Inc(Pos, 2);
+  end
+  else
+  begin
+    Dest[Pos] := Chr($E0 or (Code shr 12));
+    Dest[Pos + 1] := Chr($80 or ((Code shr 6) and $3F));
+    Dest[Pos + 2] := Chr($80 or (Code and $3F));
+    Inc(Pos, 3);
+  end;
+end;
+
+procedure AppendStr(const S: ShortString; var Dest: AnsiString; var Pos: Integer);
+var
+  L: Integer;
+begin
+  L := Length(S);
+  if L = 0 then Exit;
+  if Pos + L + 32 > Length(Dest) then
+    SetLength(Dest, Length(Dest) * 2 + L + 256);
+  Move(S[1], Dest[Pos], L);
+  Inc(Pos, L);
+end;
+
+function IntToShort(V: Integer): ShortString;
+var
+  S: ShortString;
+begin
+  Str(V, S);
+  IntToShort := S;
+end;
+
+{ DOS color index (0..7) -> ANSI color offset (0..7): swap red/blue bits }
+const
+  DosToAnsiColor: array[0..7] of Byte = (0, 4, 2, 6, 1, 5, 3, 7);
+
+procedure AppendAttrSGR(Attr: Byte; var Dest: AnsiString; var Pos: Integer);
+var
+  FG, BG: Byte;
+  FgCode, BgCode: Integer;
+begin
+  FG := Attr and $0F;
+  BG := (Attr shr 4) and $0F;
+  if FG < 8 then FgCode := 30 + DosToAnsiColor[FG]
+  else FgCode := 90 + DosToAnsiColor[FG - 8];
+  if BG < 8 then BgCode := 40 + DosToAnsiColor[BG]
+  else BgCode := 100 + DosToAnsiColor[BG - 8];
+  AppendStr(#27'[' + IntToShort(FgCode) + ';' + IntToShort(BgCode) + 'm', Dest, Pos);
+end;
+
+procedure PlatGetScreenSize(var W, H: Word);
+var
+  WS: TWinSize;
+  Cols, Rows: Integer;
+begin
+  W := 80;
+  H := 25;
+  FillChar(WS, SizeOf(WS), 0);
+  if (fpIOCtl(1, TIOCGWINSZ, @WS) = 0) or (fpIOCtl(0, TIOCGWINSZ, @WS) = 0) then
+  begin
+    Cols := WS.ws_col;
+    Rows := WS.ws_row;
+    if Cols >= 40 then
+    begin
+      if Cols > 255 then Cols := 255;
+      W := Word(Cols);
+    end;
+    if Rows >= 12 then
+    begin
+      if Rows > 120 then Rows := 120;
+      H := Word(Rows);
+    end;
+  end;
+end;
+
+procedure PlatInitVideo(var W, H: Word);
+var
+  SA: SigActionRec;
+begin
+  FillChar(SA, SizeOf(SA), 0);
+  SA.sa_handler := SigActionHandler(@HandleSigWinch);
+  fpSigAction(SIGWINCH, @SA, nil);
+
+  PlatGetScreenSize(W, H);
+  CurScreenW := W;
+  CurScreenH := H;
+  EnsureShadow(W, H);
+  { Enter alternate screen buffer, reset attributes, clear, hide cursor }
+  UnixWriteAll(#27'[?1049h'#27'[0m'#27'[2J'#27'[H'#27'[?25l');
+  VideoActive := True;
+end;
+
+procedure PlatDoneVideo;
+begin
+  if not VideoActive then Exit;
+  VideoActive := False;
+  { Disable mouse, show cursor, reset SGR, leave alternate screen }
+  UnixWriteAll(#27'[?1006l'#27'[?1002l'#27'[?1000l'#27'[0m'#27'[?25h'#27'[?1049l');
+  if ShadowBuf <> nil then
+  begin
+    FreeMem(ShadowBuf, ShadowCells * SizeOf(Word));
+    ShadowBuf := nil;
+    ShadowCells := 0;
+  end;
+end;
+
+procedure PlatClearNativeScreen;
+begin
+  UnixWriteAll(#27'[0m'#27'[2J'#27'[H');
+end;
+
+procedure PlatFlushScreen(Buf: PPlatWordArray; W, H: Word;
+                          CurX, CurY: Integer; CurLines: Word;
+                          ForceFull: Boolean);
+var
+  OutStr: AnsiString;
+  OutPos: Integer;
+  Row, Col, Idx: LongInt;
+  Cell: Word;
+  Attr, LastAttr: Byte;
+  HaveAttr, CurVis: Boolean;
+  InRun: Boolean;
+begin
+  if (Buf = nil) or (W = 0) or (H = 0) then Exit;
+  EnsureShadow(W, H);
+
+  SetLength(OutStr, LongInt(W) * LongInt(H) * 6 + 256);
+  OutPos := 1;
+  HaveAttr := False;
+  LastAttr := 0;
+
+  for Row := 0 to Integer(H) - 1 do
+  begin
+    Idx := Row * LongInt(W);
+    InRun := False;
+    for Col := 0 to Integer(W) - 1 do
+    begin
+      Cell := Buf^[Idx + Col];
+      if ForceFull or (Cell <> ShadowBuf^[Idx + Col]) then
+      begin
+        ShadowBuf^[Idx + Col] := Cell;
+        if not InRun then
+        begin
+          if OutPos = 1 then
+            AppendStr(#27'[?25l', OutStr, OutPos); { Hide cursor during repaint }
+          AppendStr(#27'[' + IntToShort(Row + 1) + ';' + IntToShort(Col + 1) + 'H', OutStr, OutPos);
+          InRun := True;
+        end;
+        Attr := Hi(Cell);
+        if (not HaveAttr) or (Attr <> LastAttr) then
+        begin
+          AppendAttrSGR(Attr, OutStr, OutPos);
+          LastAttr := Attr;
+          HaveAttr := True;
+        end;
+        if OutPos + 16 > Length(OutStr) then
+          SetLength(OutStr, Length(OutStr) * 2 + 256);
+        WideCharToUTF8Append(DosByteToWideChar(Lo(Cell)), OutStr, OutPos);
+      end
+      else
+        InRun := False;
+    end;
+  end;
+
+  CurVis := (CurLines <> $2000) and (CurLines <> $2020) and (Hi(CurLines) < $20) and
+            (CurX >= 0) and (CurY >= 0) and (CurX < Integer(W)) and (CurY < Integer(H));
+
+  if (OutPos > 1) or (CurX <> ShadowCurX) or (CurY <> ShadowCurY) or
+     (CurLines <> ShadowCurLines) or ForceFull then
+  begin
+    if CurVis then
+    begin
+      AppendStr(#27'[' + IntToShort(CurY + 1) + ';' + IntToShort(CurX + 1) + 'H'#27'[?25h', OutStr, OutPos);
+    end
+    else if (OutPos > 1) or (CurLines <> ShadowCurLines) or ForceFull then
+    begin
+      AppendStr(#27'[?25l', OutStr, OutPos);
+    end;
+    ShadowCurX := CurX;
+    ShadowCurY := CurY;
+    ShadowCurLines := CurLines;
+  end;
+
+  if OutPos > 1 then
+  begin
+    SetLength(OutStr, OutPos - 1);
+    UnixWriteAll(OutStr);
+  end;
+end;
+
+function PlatCheckResize(var NewW, NewH: Word): Boolean;
+var
+  W, H: Word;
+begin
+  if SigWinchReceived then
+  begin
+    SigWinchReceived := False;
+    PlatGetScreenSize(W, H);
+    CurScreenW := W;
+    CurScreenH := H;
+    NewW := W;
+    NewH := H;
+    PlatCheckResize := True;
+  end
+  else
+  begin
+    NewW := CurScreenW;
+    NewH := CurScreenH;
+    PlatCheckResize := False;
+  end;
+end;
+
+function UnixStdinReadable(TimeoutMs: LongInt): Boolean;
+var
+  Fds: TFDSet;
+  TV: TTimeVal;
+  Res: cInt;
+begin
+  fpFD_ZERO(Fds);
+  fpFD_SET(0, Fds);
+  TV.tv_sec := TimeoutMs div 1000;
+  TV.tv_usec := (TimeoutMs mod 1000) * 1000;
+  Res := fpSelect(1, @Fds, nil, nil, @TV);
+  UnixStdinReadable := (Res > 0) and (fpFD_ISSET(0, Fds) <> 0);
+end;
+
+procedure UnixFillInput(WaitMs: LongInt);
+var
+  N: SizeInt;
+begin
+  if UnixInLen >= SizeOf(UnixInBuf) then Exit;
+  if not UnixStdinReadable(WaitMs) then Exit;
+  N := fpRead(0, UnixInBuf[UnixInLen], SizeOf(UnixInBuf) - UnixInLen);
+  if N > 0 then Inc(UnixInLen, N);
+end;
+
+procedure UnixConsume(Count: Integer);
+begin
+  if Count <= 0 then Exit;
+  if Count >= UnixInLen then
+    UnixInLen := 0
+  else
+  begin
+    Move(UnixInBuf[Count], UnixInBuf[0], UnixInLen - Count);
+    Dec(UnixInLen, Count);
+  end;
+end;
+
+procedure DecodeXtermMods(ModParam: Integer; var IsShift, IsCtrl, IsAlt: Boolean; var Sh: Byte);
+var
+  M: Integer;
+begin
+  M := ModParam - 1;
+  if M < 0 then M := 0;
+  IsShift := (M and 1) <> 0;
+  IsAlt := (M and 2) <> 0;
+  IsCtrl := (M and 4) <> 0;
+  Sh := 0;
+  if IsShift then Sh := Sh or platLeftShift;
+  if IsCtrl then Sh := Sh or platCtrlShift;
+  if IsAlt then Sh := Sh or platAltShift;
+end;
+
+procedure DecodeCsiTilde(Code, ModParam: Integer);
+var
+  IsShift, IsCtrl, IsAlt: Boolean;
+  Sh: Byte;
+  KC: Word;
+begin
+  DecodeXtermMods(ModParam, IsShift, IsCtrl, IsAlt, Sh);
+  KC := 0;
+  case Code of
+    1, 7: if IsCtrl then KC := $7700 else if IsAlt then KC := $9700 else KC := $4700; { Home }
+    2:    if IsCtrl then KC := $9200 else if IsShift then KC := $0500 else if IsAlt then KC := $A200 else KC := $5200; { Ins }
+    3:    if IsCtrl then KC := $9300 else if IsShift then KC := $0700 else if IsAlt then KC := $A300 else KC := $5300; { Del }
+    4, 8: if IsCtrl then KC := $7500 else if IsAlt then KC := $9F00 else KC := $4F00; { End }
+    5:    if IsCtrl then KC := $8400 else if IsAlt then KC := $9900 else KC := $4900; { PgUp }
+    6:    if IsCtrl then KC := $7600 else if IsAlt then KC := $A100 else KC := $5100; { PgDn }
+    11:   KC := MakeFKey(1, IsShift, IsCtrl, IsAlt);
+    12:   KC := MakeFKey(2, IsShift, IsCtrl, IsAlt);
+    13:   KC := MakeFKey(3, IsShift, IsCtrl, IsAlt);
+    14:   KC := MakeFKey(4, IsShift, IsCtrl, IsAlt);
+    15:   KC := MakeFKey(5, IsShift, IsCtrl, IsAlt);
+    17:   KC := MakeFKey(6, IsShift, IsCtrl, IsAlt);
+    18:   KC := MakeFKey(7, IsShift, IsCtrl, IsAlt);
+    19:   KC := MakeFKey(8, IsShift, IsCtrl, IsAlt);
+    20:   KC := MakeFKey(9, IsShift, IsCtrl, IsAlt);
+    21:   KC := MakeFKey(10, IsShift, IsCtrl, IsAlt);
+    23:   KC := MakeFKey(11, IsShift, IsCtrl, IsAlt);
+    24:   KC := MakeFKey(12, IsShift, IsCtrl, IsAlt);
+  end;
+  if KC <> 0 then
+  begin
+    CurShiftState := Sh;
+    EnqueueKey(KC, Sh);
+  end;
+end;
+
+procedure DecodeCsiFinal(FinalCh: Char; ModParam: Integer);
+var
+  IsShift, IsCtrl, IsAlt: Boolean;
+  Sh: Byte;
+  KC: Word;
+begin
+  DecodeXtermMods(ModParam, IsShift, IsCtrl, IsAlt, Sh);
+  KC := 0;
+  case FinalCh of
+    'A': if IsAlt then KC := $9800 else if IsCtrl then KC := $8D00 else KC := $4800; { Up }
+    'B': if IsAlt then KC := $A000 else if IsCtrl then KC := $9100 else KC := $5000; { Down }
+    'C': if IsAlt then KC := $9D00 else if IsCtrl then KC := $7400 else KC := $4D00; { Right }
+    'D': if IsAlt then KC := $9B00 else if IsCtrl then KC := $7300 else KC := $4B00; { Left }
+    'H': if IsAlt then KC := $9700 else if IsCtrl then KC := $7700 else KC := $4700; { Home }
+    'F': if IsAlt then KC := $9F00 else if IsCtrl then KC := $7500 else KC := $4F00; { End }
+    'Z': begin KC := $0F00; Sh := platLeftShift; end; { Shift+Tab }
+    'P': KC := MakeFKey(1, IsShift, IsCtrl, IsAlt);
+    'Q': KC := MakeFKey(2, IsShift, IsCtrl, IsAlt);
+    'R': KC := MakeFKey(3, IsShift, IsCtrl, IsAlt);
+    'S': KC := MakeFKey(4, IsShift, IsCtrl, IsAlt);
+  end;
+  if KC <> 0 then
+  begin
+    CurShiftState := Sh;
+    EnqueueKey(KC, Sh);
+  end;
+end;
+
+procedure HandleSgrMouse(BtnCode, MX, MY: Integer; IsPress: Boolean);
+var
+  Btn: Byte;
+  NowMs: QWord;
+  IsDbl: Boolean;
+begin
+  Dec(MX); Dec(MY);
+  if MX < 0 then MX := 0;
+  if MY < 0 then MY := 0;
+  if MX >= Integer(CurScreenW) then MX := Integer(CurScreenW) - 1;
+  if MY >= Integer(CurScreenH) then MY := Integer(CurScreenH) - 1;
+
+  { Wheel events }
+  if (BtnCode and 64) <> 0 then
+  begin
+    if (BtnCode and 3) = 0 then EnqueueKey($4800, 0)
+    else EnqueueKey($5000, 0);
+    Exit;
+  end;
+
+  { Motion event }
+  if (BtnCode and 32) <> 0 then
+  begin
+    CurMouseX := MX;
+    CurMouseY := MY;
+    EnqueueMouse(platEvMouseMove, CurMouseBtns, False, MX, MY);
+    Exit;
+  end;
+
+  case (BtnCode and 3) of
+    0: Btn := platMbLeft;
+    1: Btn := platMbMiddle;
+    2: Btn := platMbRight;
+    else Btn := 0;
+  end;
+
+  if IsPress and (Btn <> 0) then
+  begin
+    NowMs := PlatGetTickMs;
+    IsDbl := (Btn = LastClickBtn) and (MX = LastClickX) and (MY = LastClickY) and
+             (NowMs >= LastClickMs) and (NowMs - LastClickMs <= 400);
+    LastClickMs := NowMs;
+    LastClickX := MX;
+    LastClickY := MY;
+    LastClickBtn := Btn;
+    CurMouseBtns := CurMouseBtns or Btn;
+    CurMouseX := MX;
+    CurMouseY := MY;
+    EnqueueMouse(platEvMouseDown, CurMouseBtns, IsDbl, MX, MY);
+  end
+  else
+  begin
+    EnqueueMouse(platEvMouseUp, CurMouseBtns, False, MX, MY);
+    CurMouseBtns := CurMouseBtns and (not Btn);
+    CurMouseX := MX;
+    CurMouseY := MY;
+  end;
+end;
+
+procedure UnixPumpInput;
+var
+  B, B2: Byte;
+  I, P1, P2, P3, FieldIdx: Integer;
+  FinalCh: Char;
+  KC: Word;
+begin
+  UnixFillInput(0);
+
+  while UnixInLen > 0 do
+  begin
+    B := UnixInBuf[0];
+
+    if B = 27 then { ESC or escape sequence }
+    begin
+      if UnixInLen = 1 then
+        UnixFillInput(25); { Wait briefly to distinguish Alt/CSI from lone ESC }
+      if UnixInLen = 1 then
+      begin
+        UnixConsume(1);
+        CurShiftState := 0;
+        EnqueueKey($011B, 0); { kbEsc }
+        Continue;
+      end;
+
+      B2 := UnixInBuf[1];
+
+      { CSI: ESC [ ... }
+      if B2 = Ord('[') then
+      begin
+        if UnixInLen < 3 then UnixFillInput(20);
+        { Linux console F1..F5: ESC [ [ A..E }
+        if (UnixInLen >= 4) and (UnixInBuf[2] = Ord('[')) then
+        begin
+          FinalCh := Chr(UnixInBuf[3]);
+          UnixConsume(4);
+          if (FinalCh >= 'A') and (FinalCh <= 'E') then
+            EnqueueKey(MakeFKey(Ord(FinalCh) - Ord('A') + 1, False, False, False), 0);
+          Continue;
+        end;
+
+        { SGR 1006 mouse: ESC [ < b ; x ; y M/m }
+        if (UnixInLen >= 3) and (UnixInBuf[2] = Ord('<')) then
+        begin
+          I := 3;
+          P1 := 0; P2 := 0; P3 := 0; FieldIdx := 0;
+          while (I < UnixInLen) and (UnixInBuf[I] <> Ord('M')) and (UnixInBuf[I] <> Ord('m')) do
+          begin
+            if UnixInBuf[I] = Ord(';') then Inc(FieldIdx)
+            else if (UnixInBuf[I] >= Ord('0')) and (UnixInBuf[I] <= Ord('9')) then
+            begin
+              case FieldIdx of
+                0: P1 := P1 * 10 + (UnixInBuf[I] - Ord('0'));
+                1: P2 := P2 * 10 + (UnixInBuf[I] - Ord('0'));
+                2: P3 := P3 * 10 + (UnixInBuf[I] - Ord('0'));
+              end;
+            end;
+            Inc(I);
+          end;
+          if I >= UnixInLen then
+          begin
+            UnixFillInput(20);
+            if I >= UnixInLen then begin UnixConsume(UnixInLen); Break; end;
+            Continue;
+          end;
+          FinalCh := Chr(UnixInBuf[I]);
+          UnixConsume(I + 1);
+          HandleSgrMouse(P1, P2, P3, FinalCh = 'M');
+          Continue;
+        end;
+
+        { Standard CSI params: digits and semicolons terminated by $40..$7E }
+        I := 2;
+        P1 := 0; P2 := 0; FieldIdx := 0;
+        while (I < UnixInLen) and not ((UnixInBuf[I] >= $40) and (UnixInBuf[I] <= $7E)) do
+        begin
+          if UnixInBuf[I] = Ord(';') then Inc(FieldIdx)
+          else if (UnixInBuf[I] >= Ord('0')) and (UnixInBuf[I] <= Ord('9')) then
+          begin
+            if FieldIdx = 0 then P1 := P1 * 10 + (UnixInBuf[I] - Ord('0'))
+            else if FieldIdx = 1 then P2 := P2 * 10 + (UnixInBuf[I] - Ord('0'));
+          end;
+          Inc(I);
+        end;
+        if I >= UnixInLen then
+        begin
+          UnixFillInput(20);
+          if I >= UnixInLen then begin UnixConsume(UnixInLen); Break; end;
+          Continue;
+        end;
+        FinalCh := Chr(UnixInBuf[I]);
+        UnixConsume(I + 1);
+        if FinalCh = '~' then
+          DecodeCsiTilde(P1, P2)
+        else
+          DecodeCsiFinal(FinalCh, P2);
+        Continue;
+      end;
+
+      { SS3: ESC O P/Q/R/S/H/F/A..D }
+      if B2 = Ord('O') then
+      begin
+        if UnixInLen < 3 then UnixFillInput(20);
+        if UnixInLen >= 3 then
+        begin
+          FinalCh := Chr(UnixInBuf[2]);
+          UnixConsume(3);
+          DecodeCsiFinal(FinalCh, 1);
+          Continue;
+        end;
+      end;
+
+      { Alt + key: ESC + byte }
+      UnixConsume(2);
+      if B2 = 27 then
+      begin
+        CurShiftState := 0;
+        EnqueueKey($011B, 0);
+      end
+      else if (B2 = 13) or (B2 = 10) then
+      begin
+        CurShiftState := platAltShift;
+        EnqueueKey($1C00, platAltShift);
+      end
+      else if (B2 = 127) or (B2 = 8) then
+      begin
+        CurShiftState := platAltShift;
+        EnqueueKey($0E00, platAltShift);
+      end
+      else
+      begin
+        KC := MakeAltCharKey(Chr(B2));
+        if KC <> 0 then
+        begin
+          CurShiftState := platAltShift;
+          EnqueueKey(KC, platAltShift);
+        end;
+      end;
+      Continue;
+    end;
+
+    { Single byte keys }
+    UnixConsume(1);
+    CurShiftState := 0;
+    case B of
+      13, 10: EnqueueKey($1C0D, 0); { Enter }
+      9:      EnqueueKey($0F09, 0); { Tab }
+      127, 8: EnqueueKey($0E08, 0); { BackSpace }
+      1..7, 11..12, 14..26:
+        begin
+          CurShiftState := platCtrlShift;
+          EnqueueKey((Word(AltLetterScan[B - 1]) shl 8) or Word(B), platCtrlShift);
+        end;
+      else
+      begin
+        if B >= 32 then
+          EnqueueKey(Word(B), 0);
+      end;
+    end;
+  end;
+end;
+
+procedure PlatInitEvents;
+var
+  Raw: TermIO.Termios;
+begin
+  KeyHead := 0; KeyTail := 0; KeyCount := 0;
+  MouseHead := 0; MouseTail := 0; MouseCount := 0;
+  UnixInLen := 0;
+  CurMouseBtns := 0;
+  LastClickMs := 0;
+  LastClickX := -1;
+  LastClickY := -1;
+  LastClickBtn := 0;
+
+  if TCGetAttr(0, OrigTermios) = 0 then
+  begin
+    HaveOrigTermios := True;
+    Raw := OrigTermios;
+    CFMakeRaw(Raw);
+    Raw.c_cc[VMIN] := 0;
+    Raw.c_cc[VTIME] := 0;
+    TCSetAttr(0, TCSANOW, Raw);
+  end;
+  { Enable SGR 1006 mouse tracking }
+  UnixWriteAll(#27'[?1000h'#27'[?1002h'#27'[?1006h');
+  EventsActive := True;
+end;
+
+procedure PlatDoneEvents;
+begin
+  if not EventsActive then Exit;
+  EventsActive := False;
+  UnixWriteAll(#27'[?1006l'#27'[?1002l'#27'[?1000l');
+  if HaveOrigTermios then
+    TCSetAttr(0, TCSANOW, OrigTermios);
+end;
+
+function PlatPollKey(var KeyCode: Word; var Shift: Byte): Boolean;
+begin
+  UnixPumpInput;
+  if KeyCount > 0 then
+  begin
+    KeyCode := KeyQ[KeyHead].KeyCode;
+    Shift := KeyQ[KeyHead].Shift;
+    KeyHead := (KeyHead + 1) mod EventQueueCap;
+    Dec(KeyCount);
+    PlatPollKey := True;
+  end
+  else
+  begin
+    KeyCode := 0;
+    Shift := CurShiftState;
+    PlatPollKey := False;
+  end;
+end;
+
+function PlatKeyPressed: Boolean;
+begin
+  UnixPumpInput;
+  PlatKeyPressed := KeyCount > 0;
+end;
+
+function PlatPollMouse(var Ev: TPlatMouseEv): Boolean;
+begin
+  UnixPumpInput;
+  if MouseCount > 0 then
+  begin
+    Ev := MouseQ[MouseHead];
+    MouseHead := (MouseHead + 1) mod EventQueueCap;
+    Dec(MouseCount);
+    PlatPollMouse := True;
+  end
+  else
+  begin
+    Ev.What := platEvNothing;
+    PlatPollMouse := False;
+  end;
+end;
+
+function PlatGetShiftState: Byte;
+begin
+  PlatGetShiftState := CurShiftState;
+end;
+
+function PlatHasMouse: Boolean;
+begin
+  PlatHasMouse := True;
+end;
+
+procedure PlatWaitEvent(TimeoutMs: LongWord);
+begin
+  if (KeyCount > 0) or (MouseCount > 0) or (UnixInLen > 0) then Exit;
+  UnixStdinReadable(LongInt(TimeoutMs));
+end;
+
+function PlatGetTickMs: QWord;
+var
+  TV: TTimeVal;
+begin
+  fpGetTimeOfDay(@TV, nil);
+  PlatGetTickMs := QWord(TV.tv_sec) * 1000 + QWord(TV.tv_usec div 1000);
+end;
+
+procedure PlatSleepMs(Ms: LongWord);
+begin
+  SysUtils.Sleep(Ms);
+end;
+
+procedure PlatBeep(Freq, DurMs: Word);
+begin
+  if (Freq > 0) and (DurMs > 0) then
+    UnixWriteAll(#7);
+end;
+
+function PlatDiskFree(const Path: String): Int64;
+begin
+  if Path <> '' then { SysUtils.DiskFree(0) queries current mount on Unix }
+    PlatDiskFree := SysUtils.DiskFree(0)
+  else
+    PlatDiskFree := SysUtils.DiskFree(0);
+end;
+
+function PlatDiskSize(const Path: String): Int64;
+begin
+  if Path <> '' then
+    PlatDiskSize := SysUtils.DiskSize(0)
+  else
+    PlatDiskSize := SysUtils.DiskSize(0);
+end;
+
+procedure PlatGetMemoryInfo(var TotalPhys, AvailPhys: Int64);
+var
+  F: Text;
+  Line, NumStr: String;
+  I: Integer;
+  ValKB: Int64;
+  Code: Integer;
+begin
+  TotalPhys := 512 * 1024 * 1024;
+  AvailPhys := 256 * 1024 * 1024;
+  {$IFDEF LINUX}
+  Assign(F, '/proc/meminfo');
+  {$I-}
+  Reset(F);
+  {$I+}
+  if IOResult = 0 then
+  begin
+    while not Eof(F) do
+    begin
+      ReadLn(F, Line);
+      if (Copy(Line, 1, 9) = 'MemTotal:') or (Copy(Line, 1, 13) = 'MemAvailable:') then
+      begin
+        NumStr := '';
+        for I := 1 to Length(Line) do
+          if (Line[I] >= '0') and (Line[I] <= '9') then
+            NumStr := NumStr + Line[I]
+          else if NumStr <> '' then
+            Break;
+        Val(NumStr, ValKB, Code);
+        if Code = 0 then
+        begin
+          if Copy(Line, 1, 9) = 'MemTotal:' then
+            TotalPhys := ValKB * 1024
+          else
+            AvailPhys := ValKB * 1024;
+        end;
+      end;
+    end;
+    Close(F);
+  end;
+  {$ENDIF}
+end;
+
+function PlatGetDrivesMask: LongWord;
+begin
+  { Expose drive C: bit so legacy drive selector maps cleanly to Unix root }
+  PlatGetDrivesMask := $04;
+end;
+
+function PlatRunShell(const Cmd: String): Integer;
+begin
+  PlatRunShell := fpSystem(Cmd);
+end;
+
+function PlatClipboardAvailable: Boolean;
+begin
+  PlatClipboardAvailable := True;
+end;
+
+function PlatClipboardSet(const Data: AnsiString): Boolean;
+begin
+  FallbackClip := Data;
+  PlatClipboardSet := True;
+end;
+
+function PlatClipboardGet: AnsiString;
+begin
+  PlatClipboardGet := FallbackClip;
+end;
+
+function PlatIsUnix: Boolean;
+begin
+  PlatIsUnix := True;
+end;
+{$ENDIF UNIX}
+
+function PlatExpandPath(const P: String): String;
+var
+  S: AnsiString;
+begin
+  S := ExpandFileName(P);
+  if Length(S) > 255 then SetLength(S, 255);
+  PlatExpandPath := S;
+end;
+
+function PlatGetBiosTicks: LongInt;
+begin
+  { 18.2065 Hz DOS BIOS tick counter, wrapped to 24h }
+  PlatGetBiosTicks := LongInt((PlatGetTickMs * 182 div 10000) mod 1573040);
+end;
+
+end.

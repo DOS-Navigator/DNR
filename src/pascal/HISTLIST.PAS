@@ -102,12 +102,12 @@ var
   Buf: PByteArray;
   Pos: Word;
 begin
-  if CurString = nil then Exit;
+  if (CurString = nil) or (HistoryBlock = nil) then Exit;
   Buf := PByteArray(HistoryBlock);
-  Pos := Word(LongInt(CurString) - LongInt(HistoryBlock));
+  Pos := Word(PtrUInt(CurString) - PtrUInt(HistoryBlock));
   repeat
     Pos := Pos + 1 + Buf^[Pos];
-    if Pos >= HistoryUsed then
+    if Pos + 2 >= HistoryUsed then
     begin
       CurString := nil;
       Exit;
@@ -157,11 +157,18 @@ var
   Buf: PByteArray;
   EntryStart, NextStart, Tail: Word;
 begin
+  if (CurString = nil) or (HistoryBlock = nil) then Exit;
   Buf := PByteArray(HistoryBlock);
-  EntryStart := Word(LongInt(CurString) - LongInt(HistoryBlock)) - 2;
+  if PtrUInt(CurString) < PtrUInt(HistoryBlock) + 2 then Exit;
+  EntryStart := Word(PtrUInt(CurString) - PtrUInt(HistoryBlock)) - 2;
   NextStart := EntryStart + 3 + Buf^[EntryStart + 2];
-  Tail := HistoryUsed - NextStart;
-  Move(Buf^[NextStart], Buf^[EntryStart], Tail);
+  if NextStart < HistoryUsed then
+  begin
+    Tail := HistoryUsed - NextStart;
+    Move(Buf^[NextStart], Buf^[EntryStart], Tail);
+  end
+  else
+    Tail := 0;
   HistoryUsed := EntryStart + Tail;
 end;
 {$ELSE}
@@ -193,21 +200,34 @@ end;
 procedure InsertString(Id: Byte; const Str: String);
 var
   Buf: PByteArray;
-  EntrySize, DataEnd, Marker: Word;
+  EntrySize, DataEnd, Pos, NextPos: Word;
   StrLen: Byte;
 begin
+  if HistoryBlock = nil then Exit;
   Buf := PByteArray(HistoryBlock);
   StrLen := Length(Str);
   EntrySize := StrLen + 3;
+  if HistoryUsed < 1 then HistoryUsed := 1;
   DataEnd := HistoryUsed;
-  while DataEnd + EntrySize >= HistorySize do
+  while (DataEnd + EntrySize > HistorySize) and (DataEnd > 1) do
   begin
-    Marker := DataEnd - 1;
-    while (Marker > 0) and (Buf^[Marker] <> 0) do Dec(Marker);
-    DataEnd := Marker;
+    Pos := 1;
+    while Pos < DataEnd do
+    begin
+      NextPos := Pos + 3 + Buf^[Pos + 2];
+      if NextPos >= DataEnd then
+      begin
+        DataEnd := Pos;
+        Break;
+      end;
+      Pos := NextPos;
+    end;
   end;
-  Move(Buf^[0], Buf^[EntrySize], DataEnd);
+  if DataEnd + EntrySize > HistorySize then Exit;
+  if DataEnd > 1 then
+    Move(Buf^[1], Buf^[1 + EntrySize], DataEnd - 1);
   HistoryUsed := DataEnd + EntrySize;
+  Buf^[0] := 0;
   Buf^[1] := 0;
   Buf^[2] := Id;
   Buf^[3] := StrLen;

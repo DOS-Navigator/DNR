@@ -260,9 +260,17 @@ USES Advance, DnMessages, Commands, RStrings, DNHelp, DOS, DnApp, Startup,
   confirm actual playback with. Declared directly rather than
   `uses MMSystem`/`Windows`, matching this session's established
   discipline after a real namespace collision elsewhere. }
+{$IFDEF MSWINDOWS}
 function WcMciSendStringA(lpstrCommand: PChar; lpstrReturnString: PChar;
   uReturnLength: LongWord; hwndCallback: LongWord): LongWord; stdcall;
   external 'winmm' name 'mciSendStringA';
+{$ELSE}
+function WcMciSendStringA(lpstrCommand: PChar; lpstrReturnString: PChar;
+  uReturnLength: LongWord; hwndCallback: THandle): LongWord;
+begin
+  WcMciSendStringA := 1;
+end;
+{$ENDIF}
 
 const WcCdAlias = 'ntsdncda';
 
@@ -477,12 +485,16 @@ begin
   move( Buf, reqHdr[ 14 ], sizeOf( Buf ));
   reqHdr[ 18 ]:= lo( size );
   reqHdr[ 19 ]:= hi( size );
+{$IFDEF CPUI8086}
+  {$IFDEF CPUI8086}
   asm
     les bx, reqHdr
     mov cx, drv
     mov ax, $1510
     int $2f
   end;
+  {$ENDIF}
+{$ENDIF}
 
   CD_req := reqHdr[ 4 ] and $80 = $80;
   (*
@@ -635,6 +647,8 @@ begin
   reqHdr[ 2 ]:=133;
   reqHdr[ 0 ]:=$5;
 
+ {$IFDEF CPUI8086}
+
  asm
   les bx, reqHdr
   mov cx, drv
@@ -642,6 +656,8 @@ begin
   clc
   int $2f
  end;
+
+ {$ENDIF}
 
  Move( reqHdr[ 3 ], CC, 2 );
 
@@ -767,6 +783,8 @@ var
  TL := Longint( Longint( DM ) * 4500 + Longint( DS ) * 75 + DF - 150 );
  move( TL, reqHdr[ $12 ] , 4 );
 
+  {$IFDEF CPUI8086}
+
   asm
   les bx, reqHdr
   mov cx, drv
@@ -774,17 +792,26 @@ var
   int $2f
   end;
 
+  {$ENDIF}
+
  end;
 
 
 
 
+{$IFDEF CPUI8086}
 FUNCTION CD_GetDriverVersion:integer;assembler;
  asm
   mov ax, $150C
   int $2f
   mov ax, bx
  end;
+{$ELSE}
+FUNCTION CD_GetDriverVersion:integer;
+begin
+  CD_GetDriverVersion := 0;
+end;
+{$ENDIF}
 
 
 PROCEDURE  TimeSub( var M1, S1: integer; M2, S2: byte );

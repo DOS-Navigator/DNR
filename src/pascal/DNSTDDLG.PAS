@@ -801,7 +801,14 @@ var
   Time: DateTime;
   Path: PathStr;
   FmtId: String;
-  Params: array[0..7] of LongInt;
+  DirParams: packed record
+    P0, P1, P2: PString;
+  end;
+  FileParams: packed record
+    P0: PString;
+    Size: LongInt;
+    P2: PString;
+  end;
   Str: String[80];
 const
   sDirectoryLine = ' %-12s %-10s  %sm';
@@ -815,35 +822,27 @@ begin
   WriteLine(0, 0, Size.X, 1, B);
 
   { Display file }
-  Params[0] := LongInt(@S.Name);
   MoveChar(B, ' ', Color, Size.X);
-  Params[0] := LongInt(@S.Name);
+  UnpackTime(S.Time, Time);
+  with Time do
+    MakeDate(0, Day, Month, Year mod 100, Hour, Min, M);
   if S.Attr and Directory <> 0 then
   begin
     FmtId := sDirectoryLine;
     if S.Name[1] <> '[' then D := GetString(dlDirectory)
                         else D := GetString(dlDrive);
-    Params[1] := LongInt(@D);
+    DirParams.P0 := @S.Name;
+    DirParams.P1 := @D;
+    DirParams.P2 := @M;
+    FormatStr(Str, FmtId, DirParams);
   end else
   begin
     FmtId := sFileLine;
-    Params[1] := S.Size;
+    FileParams.P0 := @S.Name;
+    FileParams.Size := S.Size;
+    FileParams.P2 := @M;
+    FormatStr(Str, FmtId, FileParams);
   end;
-  UnpackTime(S.Time, Time);
-  with Time do
-    MakeDate(0, Day, Month, Year mod 100, Hour, Min, M);
-{  M := GetString( TStrIdx( Integer( dlJanuary ) + Time.Month - 1 ));}
-  Params[2] := LongInt(@M);
-{  Params[3] := Time.Day;
-  Params[4] := Time.Year;}
-{  PM := Time.Hour >= 12;
-  Time.Hour := Time.Hour mod 12;
-  if Time.Hour = 0 then Time.Hour := 12;
-  Params[5] := Time.Hour;
-  Params[6] := Time.Min;
-  if PM then Params[7] := Byte('p')
-  else Params[7] := Byte('a');}
-  FormatStr(Str, FmtId, Params);
   if CountryInfo.TimeFmt = 1 then Dec(Str[0]);
   MoveStr(B, Str, Color);
   WriteLine(0, 1, Size.X, 1, B);

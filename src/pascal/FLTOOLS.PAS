@@ -81,6 +81,20 @@ uses Advance, Dos, Objects, Dialogs, FilesCol, Views, DnApp,
      Archiver, Startup, SWE, Validate, DnMessages, Menus, DnHelp, FileFind,
      Tree, FBB, DnUtil;
 
+{$IFNDEF CPUI8086}
+function RenameFilePortable(const OldName, NewName: String): Word;
+var
+  RF: File;
+begin
+  Assign(RF, OldName);
+  {$I-}
+  Rename(RF, NewName);
+  RenameFilePortable := IOResult;
+  {$I+}
+end;
+{$ENDIF}
+
+
 type
     PSelectList = ^TSelectList;
     TSelectList = object(TListBox)
@@ -333,7 +347,7 @@ begin
   if P^.Files^.Count = 0 then Exit;
   if (P^.SelNum = 0) or Single then
   begin
-   if PFileRec(P^.Files^.At(P^.ScrollBar^.Value))^.Name[1] = '.' then Exit;
+   if IsParentDirRec(PFileRec(P^.Files^.At(P^.ScrollBar^.Value))) then Exit;
    New(FC, Init(1,1));
    FC^.Insert(P^.Files^.At(P^.ScrollBar^.Value));
   end else
@@ -366,7 +380,7 @@ begin
    if ((PF^.Attr and Directory = 0) or not Select) and
       (InMask(UpStrg(SN), S) xor XORs)
       then PF^.Selected := Select;
-   if PF^.Name[1] = '.' then PF^.Selected := Off;
+   if IsParentDirRec(PF) then PF^.Selected := Off;
    if PF^.Selected then
    begin
      P^.PackedLen := P^.PackedLen + PF^.PSize;
@@ -402,7 +416,7 @@ begin
   begin
    PF := PFileRec(P^.Files^.At(I-1));
    if Dr or (PF^.Attr and Directory = 0) then PF^.Selected := not PF^.Selected;
-   if PF^.Name[1] = '.' then PF^.Selected := Off;
+   if IsParentDirRec(PF) then PF^.Selected := Off;
    if PF^.Selected then
    begin
      P^.SelectedLen := P^.SelectedLen + PF^.Size;
@@ -550,7 +564,7 @@ begin
     else for I := 1 to P^.Files^.Count do
           begin PF := P^.Files^.At(I-1); if PF^.Selected then Break; end;
    If PF^.Name[ 1 ] = '.' then Exit;
-   S := MakeNormName(PF^.Owner^, MakeFileName(PF^.Name));
+   S := MakeNormName(PF^.Owner^, FileRecName(PF));
    AddStr(S, #0); Dec(S[0]);
    D.C := GetFileAttr(S);
    Dlg := PDialog( LoadResource( dlgFileAttr ));
@@ -624,7 +638,7 @@ begin
    PF := P^.Files^.At(I-1);
    if PF^.Selected or Single then
     begin
-     S := MakeFileName(PF^.Name);
+     S := FileRecName(PF);
      PInfo^.Write(1, S);
      S := MakeNormName(PF^.Owner^, S);
      Assign(F, S);
@@ -850,13 +864,13 @@ begin
  if (PFileRec(P^.Files^.At(CurPos))^.Selected) or
     (typeof(P^) <> typeof(TFilePanel))
   then FC := GetSelection(P, Off)
-    else if PFileRec(P^.Files^.At(CurPos))^.Name[1] <> '.' then
+    else if not IsParentDirRec(PFileRec(P^.Files^.At(CurPos))) then
          begin
           New(FC, Init(10,10));
           FC^.Insert(P^.Files^.At(CurPos));
          end else Exit;
  for I := 1 to FC^.Count do FC^.AtPut(I-1, CopyFileRec(FC^.At(I-1)));
- if FC^.Count = 1 then S := MakeFileName(PFileRec(FC^.At(0))^.Name)
+ if FC^.Count = 1 then S := FileRecName(PFileRec(FC^.At(0)))
                   else S := ItoS(FC^.Count)+GetString(dlSelectedFiles);
  DragMover(@TEvent(Ev^).Where, S, FC, @C);
 end;
@@ -898,7 +912,7 @@ begin
     begin
      S := P^.DirectoryName;
      if (MPos.Y > 0) and (PFileRec(P^.Files^.At(I))^.Attr and Directory <> 0)
-          then S := MakeNormName(S, MakeFileName(PFileRec(P^.Files^.At(I))^.Name));
+          then S := MakeNormName(S, FileRecName(PFileRec(P^.Files^.At(I))));
      CopyDirName := S;
     end;
    SkipCopyDialog := Confirms and cfMouseConfirm = 0;
@@ -935,7 +949,7 @@ procedure CM_RenameSingle;
         S: String;
         N: String[20];
   begin
-    N := MakeFileName(PF^.Name); UpStr(N);
+    N := FileRecName(PF); UpStr(N);
     Assign(F, PF^.DIZ^.Owner^); ClrIO;
     Reset(F);
     if IOResult <> 0 then Exit;
@@ -968,20 +982,24 @@ begin
   ScrollBarValue := P^.ScrollBar^.Value;
   if ScrollBarValue >= P^.Files^.Count then Exit;
   PF := P^.Files^.At(ScrollBarValue);
-  if (PF^.Name[1] = '.') or
+  if IsParentDirRec(PF) or
      not (P^.Drive^.DriveType in [dtDisk, dtTemp, dtFind, dtList]) then Exit;
-  Nm := MakeFileName(PF^.Name); UpStr(Nm);
+  Nm := FileRecName(PF); UpStr(Nm);
   R.Assign(0,0,12,1);
   R.Move(P^.LastCurPos.X, P^.LastCurPos.Y);
   R.Move(P^.Origin.X, 0);
-  S := MakeFileName(PF^.Name); S2 := S;
-  New(PIF, Init(R, 12)); PIF^.DrawShift := 0; P^.Owner^.Insert(PIF); S := PF^.Name; S[9] := '.';
+  S := FileRecName(PF); S2 := S;
+  New(PIF, Init(R, 255)); PIF^.DrawShift := 0; P^.Owner^.Insert(PIF);
   PIF^.SetData(S); PIF^.State := PIF^.State xor sfCursorIns;
   PIF^.SetValidator(New(PFilterValidator, Init([#32..#255]-
                                               ['+','|','>','<',']','[','*','?'])));
   R.A.X := P^.Owner^.ExecView(PIF); PIF^.GetData(S);
-  if UpStrg(MakeFileName(S)) = UpStrg(S2) then R.A.X := cmCancel;
-  S := MakeFileName(S);
+  DelLeft(S); DelRight(S);
+{$IFDEF UNIX}
+  if (S = '') or (S = S2) then R.A.X := cmCancel;
+{$ELSE}
+  if (S = '') or (UpStrg(S) = UpStrg(S2)) then R.A.X := cmCancel;
+{$ENDIF}
   if R.A.X <> cmCancel then
     begin
       GetDir(0, SSS);
@@ -990,6 +1008,7 @@ begin
       FillChar(N2, SizeOf(N2), 0);
       Move(S[1], N2, Length(S));
       Move(S2[1], N1, Length(S2));
+{$IFDEF CPUI8086}
       asm
        push ds
        push bp
@@ -1009,6 +1028,9 @@ begin
        pop  bp
        pop  ds
       end;
+{$ELSE}
+      DOSE := RenameFilePortable(S2, S);
+{$ENDIF}
       if DOSE <> 0 then
           MessageBox(GetString(dlFCNoRename1)+GetString(dlDIFile)+^M^C+S2
                      +GetString(dlFCNoRename2)+S, nil, mfError+mfOKButton)
@@ -1100,11 +1122,11 @@ procedure CM_MakeDir;
 begin
  P^.Drive^.MakeDir; if CreatedDir = '' then Exit;
  FSplit(CreatedDir, Dr, Nm, Xt);
- if (Dr[0] > #3) and (Dr[Length(Dr)] = '\') then Dec(Dr[0]);
+ if ({$IFDEF UNIX}Length(Dr) > 1{$ELSE}Length(Dr) > 3{$ENDIF}) and ((Dr[Length(Dr)] = '\') or (Dr[Length(Dr)] = '/')) then Dec(Dr[0]);
  if Dr <> P^.DirectoryName then Exit; J := -1;
  for I := 1 to P^.Files^.Count do
   begin PF := P^.Files^.At(I-1);
-        if UpStrg(MakeFileName(PF^.Name)) = UpStrg(DelSpaces(Nm+Xt)) then
+        if UpStrg(FileRecName(PF)) = UpStrg(DelSpaces(Nm+Xt)) then
            begin J := I - 1; Break end;
   end;
  if J >= 0 then P^.ScrollBar^.SetValue(J);
@@ -1120,7 +1142,7 @@ begin
  if (P^.Files^.Count = 0) or (P^.Drive^.DriveType >= dtArc) then Exit;
  PF := P^.Files^.At(P^.ScrollBar^.Value);
  if PF^.Attr and Directory <> 0 then Exit;
- S := MakeNormName(PF^.Owner^, MakeFileName(PF^.Name));
+ S := MakeNormName(PF^.Owner^, FileRecName(PF));
  LongCopy(S);
  if (ActivePanel = P) and (P^.Drive^.DriveType = dtDisk)
    then CurrentDirectory := P^.DirectoryName;

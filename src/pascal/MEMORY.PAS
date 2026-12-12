@@ -169,47 +169,89 @@ begin
   GetMem(Result, Size);
 end;
 
+type
+  PModernCacheHdr = ^TModernCacheHdr;
+  TModernCacheHdr = record
+    Master: ^Pointer;
+    Size: Word;
+    Magic: LongWord;
+  end;
+
+const
+  MODERN_CACHE_MAGIC = $444E4348; { 'DNCH' }
+
 procedure NewCache(var P: Pointer; Size: Word);
+var
+  Hdr: PModernCacheHdr;
 begin
-  // Simplified for modern port, direct allocation
-  GetMem(P, Size);
+  GetMem(Hdr, SizeOf(TModernCacheHdr) + Size);
+  Hdr^.Master := @P;
+  Hdr^.Size := Size;
+  Hdr^.Magic := MODERN_CACHE_MAGIC;
+  P := Pointer(PtrUInt(Hdr) + SizeOf(TModernCacheHdr));
 end;
 
 procedure DisposeCache(P: Pointer);
 var
-  BlockSize: PtrInt;
+  Hdr: PModernCacheHdr;
+  MasterPtr: ^Pointer;
 begin
   if P = nil then Exit;
-  // FPC's memory manager knows the block size
-  FreeMem(P);
+  Hdr := PModernCacheHdr(PtrUInt(P) - SizeOf(TModernCacheHdr));
+  if Hdr^.Magic = MODERN_CACHE_MAGIC then
+  begin
+    Hdr^.Magic := 0;
+    MasterPtr := Hdr^.Master;
+    if (MasterPtr <> nil) and (MasterPtr^ = P) then
+      MasterPtr^ := nil;
+    FreeMem(Hdr);
+  end
+  else
+    FreeMem(P);
 end;
 
 procedure NewBuffer(var P: Pointer; Size: Word);
 begin
-  // Simplified for modern port
-  GetMem(P, Size);
+  NewCache(P, Size);
 end;
 
 procedure DisposeBuffer(P: Pointer);
 begin
-  if P = nil then Exit;
-  FreeMem(P);
+  DisposeCache(P);
 end;
 
 function GetBufferSize(P: Pointer): Word;
+var
+  Hdr: PModernCacheHdr;
 begin
-  // This is tricky without the original block structure.
-  // For now, we can't know the original size.
-  // This will need to be refactored where it's used.
-  Result := 0;
+  if P = nil then begin Result := 0; Exit; end;
+  Hdr := PModernCacheHdr(PtrUInt(P) - SizeOf(TModernCacheHdr));
+  if Hdr^.Magic = MODERN_CACHE_MAGIC then
+    Result := Hdr^.Size
+  else
+    Result := 0;
 end;
 
 function SetBufferSize(P: Pointer; Size: Word): Boolean;
+var
+  Hdr, NewHdr: PModernCacheHdr;
+  MasterPtr: ^Pointer;
 begin
-  // ReallocMem might be an option, but it's not a direct equivalent.
-  // This function might need to be deprecated.
-  ReallocMem(P, Size);
-  Result := (P <> nil);
+  if P = nil then begin Result := False; Exit; end;
+  Hdr := PModernCacheHdr(PtrUInt(P) - SizeOf(TModernCacheHdr));
+  if Hdr^.Magic = MODERN_CACHE_MAGIC then
+  begin
+    MasterPtr := Hdr^.Master;
+    NewHdr := Hdr;
+    ReallocMem(NewHdr, SizeOf(TModernCacheHdr) + Size);
+    if NewHdr = nil then begin Result := False; Exit; end;
+    NewHdr^.Size := Size;
+    if MasterPtr <> nil then
+      MasterPtr^ := Pointer(PtrUInt(NewHdr) + SizeOf(TModernCacheHdr));
+    Result := True;
+  end
+  else
+    Result := False;
 end;
 
 {$ELSE}

@@ -403,7 +403,7 @@ var  ReadStream:  File;
      for I := 0 to Files^.Count - 1 do
        begin
          P := Files^.At(I);
-         FreeStr := MakeNormName(P^.Owner^, MakeFileName(P^.Name));
+         FreeStr := MakeNormName(P^.Owner^, FileRecName(P));
          if P^.Attr and Directory = 0 then CopyFile(FreeStr,'',P)
                                       else CopyDirectory(FreeStr,MkName(P^.Name));
          if Abort or CopyCancel then Exit;

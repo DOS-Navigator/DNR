@@ -454,6 +454,7 @@ begin
   HideMouse;
   if ButtonCount > 0 then
   if StdMouse then
+{$IFDEF CPUI8086}
       asm
         mov ax, 4
         mov cx, MX
@@ -461,7 +462,13 @@ begin
         push bp
         int 33h
         pop bp
-       end else
+       end
+{$ELSE}
+       begin
+         MouseX := MX; MouseY := MY;
+       end
+{$ENDIF}
+       else
        begin
          MouseX := MX; MouseY := MY;
        end;

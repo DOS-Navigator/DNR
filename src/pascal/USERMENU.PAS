@@ -323,13 +323,13 @@ begin
 
  S := Advance.FExpand('dn.mnu');
  I := Length(S); if Abort then Goto 2;
- While (I > 0) and (S[I] <> '\') do Dec(I);
+ While (I > 0) and (S[I] <> '\') and (S[I] <> '/') do Dec(I);
  if I = 0 then Goto 2;
  repeat
    F := New(PTextReader, Init(S));
    if F <> nil then Goto 1;
 
-   While (I > 2) and (S[I-1] <> '\') do
+   While (I > 2) and (S[I-1] <> '\') and (S[I-1] <> '/') do
      begin Delete(S,I-1,1); Dec(I); end;
    Delete(S,I-1,1); Dec(I);
  until I < 3;
@@ -339,12 +339,29 @@ begin
  if F = nil then F := New(PTextReader, Init(StartupDir+'dn.mnu'));
  if F = nil then
   begin
-    Assign(F1, StartupDir+'dn.mnu');
+    S := StartupDir + 'dn.mnu';
+    Assign(F1, S);
     {$I-}
     Rewrite(F1);
+    if IOResult <> 0 then
+    begin
+      S := SwpDir + 'dn.mnu';
+      Assign(F1, S);
+      Rewrite(F1);
+    end;
     if IOResult = 0 then
     begin
       WriteLn(F1, '; DOS Navigator Default User Menu');
+{$IFDEF UNIX}
+      WriteLn(F1, '>1 ~S~hell');
+      WriteLn(F1, '   ${SHELL:-/bin/sh}');
+      WriteLn(F1, '>1 ~D~irectory Listing');
+      WriteLn(F1, '   ls -la');
+      WriteLn(F1, '>1 Disk ~U~sage');
+      WriteLn(F1, '   df -h');
+      WriteLn(F1, '>1 System ~I~nfo');
+      WriteLn(F1, '   uname -a');
+{$ELSE}
       WriteLn(F1, '>1 ~C~ommand Prompt');
       WriteLn(F1, '   cmd.exe');
       WriteLn(F1, '>1 ~P~owerShell');
@@ -355,8 +372,9 @@ begin
       WriteLn(F1, '   notepad.exe !.!');
       WriteLn(F1, '>1 ~D~irectory Listing');
       WriteLn(F1, '   dir /p');
+{$ENDIF}
       Close(F1);
-      F := New(PTextReader, Init(StartupDir+'dn.mnu'));
+      F := New(PTextReader, Init(S));
     end;
     {$I+}
   end;

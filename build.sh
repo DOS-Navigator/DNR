@@ -1,0 +1,63 @@
+#!/usr/bin/env sh
+# DOS Navigator Revived (DNR) - Zero-dependency POSIX FLOSS build script
+# Requires ONLY Free Pascal Compiler (fpc >= 3.2.2).
+set -eu
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+cd "$ROOT"
+
+if [ "${1:-}" = "clean" ]; then
+    rm -rf build dist src/pascal/embedded_resources.inc
+    echo "Cleaned build/, dist/, and src/pascal/embedded_resources.inc"
+    exit 0
+fi
+
+FPC="${FPC:-fpc}"
+if ! command -v "$FPC" >/dev/null 2>&1; then
+    echo "ERROR: Free Pascal Compiler (fpc) not found in PATH." >&2
+    exit 1
+fi
+
+HOST_OS="$("$FPC" -iSO)"
+HOST_CPU="$("$FPC" -iSP)"
+TARGET_OS="${TARGET_OS:-$("$FPC" -iTO)}"
+TARGET_CPU="${TARGET_CPU:-$("$FPC" -iTP)}"
+EXTRA_FPCFLAGS="${EXTRA_FPCFLAGS:-}"
+
+HOST_EXT=""
+case "$HOST_OS" in win32|win64) HOST_EXT=".exe" ;; esac
+EXE_EXT=""
+case "$TARGET_OS" in win32|win64) EXE_EXT=".exe" ;; esac
+
+HOST_DIR="build/host-${HOST_OS}-${HOST_CPU}"
+UNIT_DIR="build/units-${TARGET_OS}-${TARGET_CPU}"
+OUT_BIN="dist/dn-${TARGET_OS}-${TARGET_CPU}${EXE_EXT}"
+
+mkdir -p "$HOST_DIR" "$UNIT_DIR" dist
+
+FPC_COMMON="-Mtp -Ci- -Sg -Si -O2 -Xs -dDN -dFPC -Fisrc/pascal -Fusrc/pascal"
+
+echo "=== Host: ${HOST_OS}-${HOST_CPU} | Target: ${TARGET_OS}-${TARGET_CPU} | FPC $("$FPC" -iV) ==="
+
+echo "=== [1/4] Building host resource & help compilers (RCP, TVHC, MKRES) ==="
+"$FPC" $FPC_COMMON -FU"$HOST_DIR" -o"${HOST_DIR}/rcp${HOST_EXT}" src/pascal/RCP.PAS
+"$FPC" $FPC_COMMON -FU"$HOST_DIR" -o"${HOST_DIR}/tvhc${HOST_EXT}" src/pascal/TVHC.PAS
+"$FPC" -O2 -Xs -FU"$HOST_DIR" -o"${HOST_DIR}/mkres${HOST_EXT}" src/pascal/MKRES.PAS
+
+echo "=== [2/4] Compiling English & Russian resources (.DLG, .LNG, .HLP) ==="
+"./${HOST_DIR}/rcp${HOST_EXT}"
+"./${HOST_DIR}/tvhc${HOST_EXT}" RESOURCE/ENGLISH/DNHELP.HTX build/DN.HLP build/DNHELP.PAS
+"./${HOST_DIR}/tvhc${HOST_EXT}" RESOURCE/RUSSIAN/DNHELP.HTX build/DNRUS.HLP build/DNRUSHELP.PAS
+
+echo "=== [3/4] Embedding resources into monolithic Pascal include ==="
+"./${HOST_DIR}/mkres${HOST_EXT}" build src/pascal/embedded_resources.inc
+
+echo "=== [4/4] Compiling monolithic DOS Navigator (${OUT_BIN}) ==="
+"$FPC" -T"$TARGET_OS" -P"$TARGET_CPU" $FPC_COMMON $EXTRA_FPCFLAGS -FU"$UNIT_DIR" -o"$OUT_BIN" src/pascal/DN.PAS
+cp -f "$OUT_BIN" "build/dn${EXE_EXT}"
+
+echo "=== Build succeeded ==="
+ls -lh "$OUT_BIN"
+if [ "$TARGET_OS" = "$HOST_OS" ] && [ "$TARGET_CPU" = "$HOST_CPU" ]; then
+    "./$OUT_BIN" --version
+fi

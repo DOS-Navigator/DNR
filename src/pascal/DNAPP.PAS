@@ -317,7 +317,7 @@ const SkyVisible: Boolean = False;
 
 implementation
 
-uses Dos, DNHelp, Advance, Startup, Idlers, ExtraMemory;
+uses Dos, DNHelp, Advance, Startup, Idlers, ExtraMemory{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}, DNPlat{$ENDIF};
 
 var
 
@@ -504,17 +504,15 @@ begin
   New(Background, Init(R, #176));
 end;
 
-function ISqr(X: Integer): Integer; assembler;
-asm
-        MOV     CX,X
-        MOV     BX,0
-@@1:    INC     BX
-        MOV     AX,BX
-        IMUL    AX
-        CMP     AX,CX
-        JLE     @@1
-        MOV     AX,BX
-        DEC     AX
+function ISqr(X: Integer): Integer;
+var
+  B: LongInt;
+begin
+  B := 0;
+  repeat
+    Inc(B);
+  until B * B > X;
+  ISqr := Integer(B - 1);
 end;
 
 procedure MostEqualDivisors(N: Integer; var X, Y: Integer; FavorY: Boolean);
@@ -1188,7 +1186,11 @@ procedure OpenResource;
 begin
  if Resource <> nil then Exit;
  S := GetEnv('DNDLG'); if S = '' then S := SourceDir;
- if S[Byte(S[0])] <> '\' then S := S + '\';
+ if (S <> '') and (S[Length(S)] <> '\') and (S[Length(S)] <> '/') then
+   S := S + {$IFDEF FPC}DirectorySeparator{$ELSE}'\'{$ENDIF};
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+ DNPlat.PlatUseCP866 := (UpStrg(LngId) = 'RUS');
+{$ENDIF}
  ResourceStream := New(PBufStream, Init(S + 'DN' + LngId + '.DLG', stOpenRead, 1024));
  if ResourceStream^.Status <> stOK then
    begin
@@ -1358,7 +1360,11 @@ var PS,XS: PStream;
 
 begin
    S := GetEnv('DNDLG'); if S = '' then S := SourceDir;
-   if S[Byte(S[0])] <> '\' then S := S + '\';
+   if (S <> '') and (S[Length(S)] <> '\') and (S[Length(S)] <> '/') then
+     S := S + {$IFDEF FPC}DirectorySeparator{$ELSE}'\'{$ENDIF};
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+   DNPlat.PlatUseCP866 := (UpStrg(LngId) = 'RUS');
+{$ENDIF}
 
    PS := New(PBufStream, Init(S + 'dn' + LngId + '.lng', stOpenRead, 4096));
    if PS^.Status <> stOK then

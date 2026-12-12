@@ -232,7 +232,9 @@ var
                DBT          :   DiskBaseTable;
                OldDbt       :   Pointer;
 {               Old15        :   Pointer; }
+               {$IFDEF CPUI8086}
                regs         :   registers  ;
+               {$ENDIF}
 
                c_Terminate  :   boolean ;
 
@@ -396,8 +398,9 @@ var
               function    drvtype(drv:byte) : byte;
 
 {$IFnDEF FMTDBG}
-   implementation uses xTime, Memory;
+implementation
 {$ENDIF}
+{$IFDEF CPUI8086}
 
      (*
 procedure  INT8;interrupt;
@@ -899,7 +902,9 @@ label
   function  GetDrv(Drv:Byte):boolean;
     var
          Attr : byte ;
+         {$IFDEF CPUI8086}
          regs : registers;
+         {$ENDIF}
 
     begin
 
@@ -3253,5 +3258,51 @@ var FM : PFMT;
     fm^.run;
     dispose(fm,done);
   {$ENDIF}
- end.
+ 
+{$ELSE}
 
+function drvtype(drv: byte): byte;
+begin
+  drvtype := 0;
+end;
+
+constructor Tfmt.init; begin end;
+destructor  Tfmt.done; begin end;
+procedure   Tfmt.SetStatus(Status: integer); begin end;
+procedure   Tfmt.UpdateParams; begin end;
+function    Tfmt.ScanEvents: boolean; begin ScanEvents := False; end;
+function    Tfmt.UserInterrupt: boolean; begin UserInterrupt := True; end;
+function    Tfmt.FormatDialog(Code: integer): integer; begin FormatDialog := 0; end;
+procedure   Tfmt.SetData; begin end;
+procedure   Tfmt.SetAdditionalData; begin end;
+procedure   Tfmt.set28m; begin end;
+function    Tfmt.CheckIOError: byte; begin CheckIOError := 1; end;
+function    Tfmt.CheckErrors: boolean; begin CheckErrors := False; end;
+function    Tfmt.GetErrorString(Code: byte): String; begin GetErrorString := 'Raw floppy format requires 16-bit DOS'; end;
+function    Tfmt.GetStatusString(Code: byte): String; begin GetStatusString := 'Unsupported on modern OS'; end;
+function    Tfmt.GetLimit: longint; begin GetLimit := 0; end;
+procedure   Tfmt.initBoot(var Data); begin end;
+procedure   Tfmt.initDBT(var Data); begin end;
+procedure   Tfmt.Interleave(trk, head: byte); begin end;
+function    Tfmt.Cluster(Sector: Word): Word; begin Cluster := 0; end;
+procedure   Tfmt.InitFAT; begin end;
+procedure   Tfmt.DoneFAT; begin end;
+procedure   Tfmt.SetupHardware; begin end;
+function    Tfmt.SameType: boolean; begin SameType := False; end;
+function    Tfmt.IsDos: boolean; begin IsDos := False; end;
+procedure   Tfmt.CopyQuickBoot; begin end;
+procedure   Tfmt.AddFile(Name: string); begin end;
+function    Tfmt.CheckFilesOnDisk: boolean; begin CheckFilesOnDisk := False; end;
+function    Tfmt.formatTrack(trk, head: byte): byte; begin formatTrack := 1; end;
+function    Tfmt.VerifyTrack(trk, head, sec, secnum: byte): byte; begin VerifyTrack := 1; end;
+function    Tfmt.ReadTrack(trk, head, sec, secnum: byte; var Buf): byte; begin ReadTrack := 1; end;
+function    Tfmt.MarkBadSectors(trk, head: byte): word; begin MarkBadSectors := 0; end;
+function    Tfmt.FormatMedia: boolean; begin FormatMedia := False; end;
+function    Tfmt.WriteBootFatRoot: boolean; begin WriteBootFatRoot := False; end;
+procedure   Tfmt.CalculateBootFatRoot; begin end;
+function    Tfmt.FindSystemFiles: boolean; begin FindSystemFiles := False; end;
+procedure   Tfmt.TransferSystem; begin end;
+function    Tfmt.runFormat: integer; begin runFormat := -1; end;
+
+{$ENDIF}
+end.

@@ -590,10 +590,10 @@ function TArcDrive.Exec;
 
 procedure StdMsg8;
 var
-  L: array[0..1] of LongInt;
+  L: array[0..1] of PtrInt;
 begin
   Application^.Redraw;
-  Pointer(L[0]) := @S; L[1] := DE;
+  L[0] := PtrInt(@S); L[1] := DE;
   Msg(dlArcMsg8, @L, mfOkButton or mfError);
 end;
 
@@ -613,7 +613,9 @@ begin
   ScreenSaved := Off;
   DoneDOSMem;
   DoneMemory;
+{$IFDEF CPUI8086}
   asm cld; mov ax,3; int $10; end;
+{$ENDIF}
   S := GetEnv('PATH');
   S := FSearch(Prg,S);
   SwapVectors;

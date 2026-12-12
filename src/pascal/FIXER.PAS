@@ -1114,40 +1114,24 @@ var
   L: LongInt;
   S: String;
 
-procedure MoveStr(var B, S; C: Byte);
+procedure MoveStr(var B; const S: String; C: Byte);
+var
+  PB: PWordArray;
+  Idx, Bx: Integer;
 begin
- asm
-  push ds
-  lds  si,B
-  les  di,S
-  mov  cl, es:[di]
-  xor ch,ch
-  jcxz @@Exit
-  mov bx, 0
-  mov ah, C
-@@1:
-  mov al, es:[di+1]
-  cmp al, 9
-  jne @@3
-  mov al, ' '
-@@2:
-  mov ds:[si], ax
-  add si,2
-  inc bx
-  mov dx, bx
-  and dx, 7
-  jnz @@2
-  jmp @@4
-@@3:
-  mov ds:[si], ax
-  add si,2
-  inc bx
-@@4:
-  inc di
-  loop @@1
-@@Exit:
-  pop  ds
- end;
+  PB := PWordArray(@B);
+  Bx := 0;
+  for Idx := 1 to Length(S) do
+    if S[Idx] = #9 then
+      repeat
+        PB^[Bx] := (Word(C) shl 8) or Ord(' ');
+        Inc(Bx);
+      until (Bx and 7) = 0
+    else
+    begin
+      PB^[Bx] := (Word(C) shl 8) or Ord(S[Idx]);
+      Inc(Bx);
+    end;
 end;
 
 var W: Integer;

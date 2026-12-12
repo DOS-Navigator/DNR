@@ -68,6 +68,7 @@ type
      PSize: LongInt;
      Owner: PString;
      Diz: PDIZ;
+     FlName: PString;
      Name: Str12;
      Yr: Word;
      TType: Byte;
@@ -118,6 +119,8 @@ const
 function SelectDrive(X, Y: Integer; Default: Char; IncludeTemp: Boolean): String;
 function CopyFileRec(FR: PFileRec): PFileRec;
 function NewFileRec(const Name: String; Size, Date: LongInt; Attr: Byte; AOwner: PString): PFileRec;
+function FileRecName(P: PFileRec): String;
+function IsParentDirRec(P: PFileRec): Boolean;
 function PackedDate(P: PFileRec): LongInt;
 
  const Archives = #0'arc'#0'bsa'#0'bs2'#0'zip'#0'arj'#0'lzh'#0'hyp'#0'chz'#0+
@@ -146,11 +149,27 @@ type
     end;
 
 
+function FileRecName(P: PFileRec): String;
+begin
+ if P = nil then begin FileRecName := ''; Exit; end;
+ if P^.FlName <> nil then FileRecName := P^.FlName^
+ else FileRecName := MakeFileName(P^.Name);
+end;
+
+function IsParentDirRec(P: PFileRec): Boolean;
+begin
+ if P = nil then begin IsParentDirRec := False; Exit; end;
+ if P^.FlName <> nil then IsParentDirRec := (P^.FlName^ = '..')
+ else IsParentDirRec := (P^.Name = '..          ') or (P^.Name = '..');
+end;
+
 function CopyFileRec;
  var P: PFileRec;
 begin
  New(P);
  P^ := FR^;
+ if FR^.FlName <> nil then P^.FlName := NewStr(FR^.FlName^)
+ else P^.FlName := nil;
  CopyFileRec := P;
  if P^.DIZ <> nil then P^.DIZ^.isDisposable := Off;
 end;
@@ -206,7 +225,7 @@ begin
    P := At(I-1);
    R.Time := PackedDate(P);
    R.Attr := P^.Attr;
-   SS := MakeFileName(P^.Name);
+   SS := Copy(FileRecName(P), 1, 12);
    R.NLen := SL;
    if P^.PSize <> P^.Size then R.NLen := R.NLen or pfrPacked;
    if P^.Selected then R.NLen := R.NLen or pfrSelect;
@@ -229,6 +248,7 @@ begin
         DisposeStr(P^.DIZ^.DIZ);
         Dispose(P^.DIZ);
       end;
+     DisposeStr(P^.FlName);
      Dispose(P);
    end;
 end;
@@ -247,8 +267,8 @@ begin
  C := 0;
  with P2^ do
    begin
-     P1P := T1.Name[1] = '.';
-     P2P := Name[1] = '.';
+     P1P := IsParentDirRec(@T1);
+     P2P := IsParentDirRec(P2);
 
      if P1P and not P2P then begin Compare := -1; Exit; end;
      if P2P and not P1P then begin Compare := +1; Exit; end;
@@ -262,8 +282,8 @@ begin
            ((T1.Yr = Yr) and (T1.FDate = FDate) and (T1.Second < Second))) and
           (((SM-5) and 4 = 0) or (T1.Attr = Attr)) and
           (((SM-5) and 8 = 0) or
-                  CompareFiles(MakeNormName(T1.Owner^, MakeFileName(T1.Name)),
-                               MakeNormName(Owner^, MakeFileName(Name))) )
+                  CompareFiles(MakeNormName(T1.Owner^, FileRecName(@T1)),
+                               MakeNormName(Owner^, FileRecName(P2))) )
            then C := 0 else if (T1.Name < Name) then C := -1
                                                  else C := 1;
        Compare := C;
@@ -309,8 +329,10 @@ begin
           if T1.Attr and Directory <> 0 then C := -1 else C := 1 else
            if T1.Name < Name then C := -1
             else if T1.Name > Name then C := 1
-             else if T1.Owner^ < Owner^ then C := -1
-               else if T1.Owner^ > Owner^ then C := 1;
+             else if FileRecName(@T1) < FileRecName(P2) then C := -1
+              else if FileRecName(@T1) > FileRecName(P2) then C := 1
+               else if T1.Owner^ < Owner^ then C := -1
+                else if T1.Owner^ > Owner^ then C := 1;
      141: if (T1.Attr xor Attr) and Directory <> 0 then
           if T1.Attr and Directory <> 0 then C := -1 else C := 1 else
            if T1.Name < Name then C := -1
@@ -459,18 +481,42 @@ function NewFileRec;
   var PR: PFileRec;
       T: TFileRec;
       D: DateTime;
-      I: Integer;
+      I, DotPos: Integer;
+      BasePart, ExtPart: String;
 begin
-  if Name[1] <> '.' then
+  FillChar(T, SizeOf(T), 0);
+  T.FlName := NewStr(Name);
+  if (Name = '.') or (Name = '..') then
+    T.Name := '..          '
+  else if (Length(Name) > 0) and (Name[1] = '.') then
+    T.Name := AddSpace(Copy(Name, 1, 12), 12)
+  else
     begin
-      I := PosChar('.', Name);
-      T.Name := AddSpace(Name, 12);
-      if I > 0 then Insert(Strg(' ', 9 - I), T.Name, I);
-    end else T.Name := '..          ';
-  T.Name[9] := ' ';
+      DotPos := 0;
+      for I := Length(Name) downto 2 do
+        if Name[I] = '.' then begin DotPos := I; Break; end;
+      if DotPos > 1 then
+        begin
+          BasePart := Copy(Name, 1, DotPos - 1);
+          ExtPart := Copy(Name, DotPos + 1, 3);
+          if Length(BasePart) > 8 then
+            BasePart := Copy(BasePart, 1, 7) + '~';
+          T.Name := AddSpace(BasePart, 8) + ' ' + AddSpace(ExtPart, 3);
+        end
+      else
+        begin
+          if Length(Name) > 12 then
+            T.Name := Copy(Name, 1, 11) + '~'
+          else
+            T.Name := AddSpace(Name, 12);
+        end;
+    end;
   if Attr and Directory <> 0 then UpStr(T.Name) else LowStr(T.Name);
-  if Attr and Hidden <> 0 then T.Name[9] := '±';
-  if Attr and SysFile <> 0 then begin T.Name[9] := '²'; T.Name[1] := Upcase(T.Name[1]); end;
+  if (Length(Name) <= 12) and ((Length(Name) = 0) or (Name[1] <> '.')) then
+  begin
+    if Attr and Hidden <> 0 then T.Name[9] := '±';
+    if Attr and SysFile <> 0 then begin T.Name[9] := '²'; T.Name[1] := Upcase(T.Name[1]); end;
+  end;
   T.Size := Size; T.PSize := Size;
   if Date = 0 then
   begin

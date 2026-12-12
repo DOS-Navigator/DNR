@@ -590,8 +590,10 @@ end;
 const
   HSenseY = 3;
 
-FUNCTION TMouseBar.DataSize; assembler;
-asm mov ax,2 end;
+FUNCTION TMouseBar.DataSize;
+begin
+  DataSize := SizeOf(Integer);
+end;
 
 PROCEDURE TMouseBar.SetData;
 begin SetValue( Integer( Rec )) end;

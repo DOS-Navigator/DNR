@@ -1,105 +1,89 @@
 @echo off
-setlocal
+setlocal EnableExtensions
 
 set "ROOT=%~dp0"
-set "BUILD_DIR=%ROOT%build"
-set "DIST_DIR=%ROOT%dist"
+cd /d "%ROOT%"
 
 if /I "%~1"=="clean" (
-    echo Cleaning build directory...
-    if exist "%BUILD_DIR%" rmdir /s /q "%BUILD_DIR%"
-    if exist "%DIST_DIR%" rmdir /s /q "%DIST_DIR%"
-    echo Cleaned build and dist directories.
+    if exist build rmdir /s /q build
+    if exist dist rmdir /s /q dist
+    if exist src\pascal\embedded_resources.inc del /f /q src\pascal\embedded_resources.inc
+    echo Cleaned build, dist, and embedded_resources.inc.
     exit /b 0
 )
 
-echo Creating build directories...
-if not exist "%BUILD_DIR%" mkdir "%BUILD_DIR%"
-if not exist "%BUILD_DIR%\units" mkdir "%BUILD_DIR%\units"
-if not exist "%BUILD_DIR%\asm" mkdir "%BUILD_DIR%\asm"
-if not exist "%DIST_DIR%" mkdir "%DIST_DIR%"
-
-echo.
-echo === Step 1: Compiling Resource Compiler (RCP.PAS) ===
-echo.
-if not exist "%BUILD_DIR%\RCP.exe" (
-    fpc -Twin32 -Pi386 -WC -Mtp -O2 -Xs -dWINDOWS -dDN -Fisrc/pascal -Fusrc/pascal -FEbuild -FUbuild/units "%ROOT%src\pascal\RCP.PAS" -o"%BUILD_DIR%\RCP.exe"
-    if errorlevel 1 (
-        echo ERROR: RCP compilation failed.
-        exit /b 1
-    )
-)
-
-echo.
-echo === Step 2: Compiling English and Russian Resource Files ===
-echo.
-if not exist "%BUILD_DIR%\DN.DLG" (
-    "%BUILD_DIR%\RCP.exe" "%ROOT%rcp.ini"
-    if errorlevel 1 (
-        echo ERROR: RCP compilation failed.
-        exit /b 1
-    )
-)
-
-echo.
-echo === Step 3: Compiling Help Compiler (TVHC.PAS) and Building Help Files ===
-echo.
-if not exist "%BUILD_DIR%\TVHC.exe" (
-    fpc -Twin32 -Pi386 -WC -Mtp -O2 -Xs -dWINDOWS -Fisrc/pascal -Fusrc/pascal -FEbuild -FUbuild/units "%ROOT%src\pascal\TVHC.PAS"
-    if errorlevel 1 (
-        echo ERROR: TVHC compilation failed.
-        exit /b 1
-    )
-)
-if not exist "%BUILD_DIR%\DN.HLP" (
-    cmd.exe /c ""%BUILD_DIR%\TVHC.exe" "%ROOT%RESOURCE\ENGLISH\DNHELP.HTX" "%BUILD_DIR%\DN.HLP""
-    if errorlevel 1 (
-        echo ERROR: DN.HLP compilation failed.
-        exit /b 1
-    )
-)
-if not exist "%BUILD_DIR%\DNRUS.HLP" (
-    cmd.exe /c ""%BUILD_DIR%\TVHC.exe" "%ROOT%RESOURCE\RUSSIAN\DNHELP.HTX" "%BUILD_DIR%\DNRUS.HLP""
-    if errorlevel 1 (
-        echo ERROR: DNRUS.HLP compilation failed.
-        exit /b 1
-    )
-)
-
-echo.
-echo === Step 4: Generating Embedded Pascal Resource Include ===
-echo.
-python "%ROOT%generate_embedded_resources.py"
+where fpc >nul 2>&1
 if errorlevel 1 (
-    echo ERROR: Failed to generate embedded_resources.inc.
+    echo ERROR: Free Pascal Compiler fpc.exe not found on PATH.
+    echo Install via: scoop install freepascal  OR  choco install freepascal
     exit /b 1
 )
 
-echo.
-echo === Step 5: Building DOS Navigator (DN.PAS) Monolithic Binary ===
-echo.
-fpc -Twin32 -Pi386 -WC -Mtp -O2 -Xs -dWINDOWS -dDN -Fisrc/pascal -Fisrc/asm -Fusrc/pascal -Fubuild -Fubuild/units -Fubuild/asm -FEbuild -FUbuild/units "%ROOT%src\pascal\DN.PAS" -o"%BUILD_DIR%\dn.exe"
-if errorlevel 1 (
-    echo.
-    echo ERROR: FPC compilation failed.
-    exit /b 1
+for /f "delims=" %%V in ('fpc -iV') do set "FPC_VER=%%V"
+for /f "delims=" %%O in ('fpc -iSO') do set "HOST_OS=%%O"
+for /f "delims=" %%P in ('fpc -iSP') do set "HOST_CPU=%%P"
+for /f "delims=" %%O in ('fpc -iTO') do set "DEFAULT_OS=%%O"
+for /f "delims=" %%P in ('fpc -iTP') do set "DEFAULT_CPU=%%P"
+
+set "TARGET_OS=%DEFAULT_OS%"
+set "TARGET_CPU=%DEFAULT_CPU%"
+if /I "%~1"=="win64" (
+    set "TARGET_OS=win64"
+    set "TARGET_CPU=x86_64"
+) else if /I "%~1"=="win32" (
+    set "TARGET_OS=win32"
+    set "TARGET_CPU=i386"
 )
 
-copy /y "%BUILD_DIR%\dn.exe" "%DIST_DIR%\dn.exe" >nul
-copy /y "%BUILD_DIR%\DN.HLP" "%DIST_DIR%\DN.HLP" >nul
-copy /y "%BUILD_DIR%\DNRUS.HLP" "%DIST_DIR%\DNRUS.HLP" >nul
-copy /y "%ROOT%RESOURCE\DN.MNU" "%DIST_DIR%\DN.MNU" >nul
+set "HOST_DIR=build\host-%HOST_OS%-%HOST_CPU%"
+set "UNIT_DIR=build\units-%TARGET_OS%-%TARGET_CPU%"
+set "OUT_BIN=dist\dn-%TARGET_OS%-%TARGET_CPU%.exe"
+set "FPC_COMMON=-Mtp -Ci- -Sg -Si -O2 -Xs -dDN -dFPC -Fisrc/pascal -Fusrc/pascal"
+
+if not exist "%HOST_DIR%" mkdir "%HOST_DIR%"
+if not exist "%UNIT_DIR%" mkdir "%UNIT_DIR%"
+if not exist dist mkdir dist
+
+echo === DOS Navigator Revived (DNR) Build ===
+echo Compiler: FPC %FPC_VER% ^| Target: %TARGET_OS%-%TARGET_CPU%
+echo.
+
+echo [1/4] Compiling host resource and help compilers (RCP, TVHC, MKRES)...
+if not exist "%HOST_DIR%\rcp.exe" (
+    fpc %FPC_COMMON% -FU"%HOST_DIR%" -o"%HOST_DIR%\rcp.exe" src\pascal\RCP.PAS
+    if errorlevel 1 exit /b 1
+)
+if not exist "%HOST_DIR%\tvhc.exe" (
+    fpc %FPC_COMMON% -FU"%HOST_DIR%" -o"%HOST_DIR%\tvhc.exe" src\pascal\TVHC.PAS
+    if errorlevel 1 exit /b 1
+)
+if not exist "%HOST_DIR%\mkres.exe" (
+    fpc -O2 -Xs -FU"%HOST_DIR%" -o"%HOST_DIR%\mkres.exe" src\pascal\MKRES.PAS
+    if errorlevel 1 exit /b 1
+)
+
+echo [2/4] Compiling English and Russian resources (.DLG, .LNG, .HLP)...
+"%HOST_DIR%\rcp.exe"
+if errorlevel 1 exit /b 1
+"%HOST_DIR%\tvhc.exe" RESOURCE\ENGLISH\DNHELP.HTX build\DN.HLP build\DNHELP.PAS
+if errorlevel 1 exit /b 1
+"%HOST_DIR%\tvhc.exe" RESOURCE\RUSSIAN\DNHELP.HTX build\DNRUS.HLP build\DNRUSHELP.PAS
+if errorlevel 1 exit /b 1
+
+echo [3/4] Embedding resources into monolithic Pascal include...
+"%HOST_DIR%\mkres.exe" build src/pascal/embedded_resources.inc
+if errorlevel 1 exit /b 1
+
+echo [4/4] Compiling monolithic binary (%OUT_BIN%)...
+fpc -T%TARGET_OS% -P%TARGET_CPU% %FPC_COMMON% %EXTRA_FPCFLAGS% -FU"%UNIT_DIR%" -o"%OUT_BIN%" src\pascal\DN.PAS
+if errorlevel 1 exit /b 1
+
+copy /y "%OUT_BIN%" build\dn.exe >nul
+copy /y "%OUT_BIN%" dist\dn.exe >nul
 
 echo.
 echo === Build succeeded ===
-for %%F in ("%BUILD_DIR%\dn.exe") do (
-    echo Build Output: %%~dpnxF
-    echo Size:         %%~zF bytes
-)
-for %%F in ("%DIST_DIR%\dn.exe") do (
-    echo Dist Output:  %%~dpnxF
-    echo Size:         %%~zF bytes
-)
-
+for %%F in ("%OUT_BIN%") do echo Output: %%~dpnxF (%%~zF bytes)
+"%OUT_BIN%" --version
 endlocal
 exit /b 0

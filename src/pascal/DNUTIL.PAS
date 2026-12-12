@@ -177,9 +177,9 @@ type
         procedure InitCommandLine; virtual;
         procedure InitDesktop; virtual;
         procedure InitStatusLine; virtual;
-        procedure ViewFile(Intern: Boolean; const FileName: PathStr);
+        procedure ViewFile(Intern: Boolean; const FileName: String);
         procedure AddFormat;
-        procedure EditFile(Intern: Boolean; const FileName: PathStr);
+        procedure EditFile(Intern: Boolean; const FileName: String);
         procedure OutOfMemory; virtual;
         procedure RetrieveDesktop(const FileName: PathStr; LS: PStream; LoadColors: Boolean);
         procedure SaveDesktop(FileName: PathStr);
@@ -259,15 +259,15 @@ const
 implementation
 
 uses
-  HelpKernel,
+  DNPlat, HelpKernel,
   DNHelp,
   {$ifdef modem}
   modemio,
   {$endif}
   ColorSel;
 
-{$I RunCmd.INC}
-{$I Version.INC}
+{$I RUNCMD.INC}
+{$I VERSION.INC}
 
 { Load and Store Palette routines }
 
@@ -1166,7 +1166,7 @@ begin
  StoreBlock(cfgMakeListFile, MakeListFileOptions, SizeOf(MakeListFileOptions));
  StoreBlock(cfgTermDefaults, TerminalDefaults, SizeOf(TerminalDefaults));
  StoreBlock(cfgFMSetup, Startup.FMSetup, SizeOf(Startup.FMSetup));
- StoreBlock(cfgCDParams, CDPlace, LongInt(@CD_Player)-LongInt(@CDPlace));
+ StoreBlock(cfgCDParams, CDPlace, PtrInt(@CD_Player)-PtrInt(@CDPlace));
  StoreBlock(cfgVGApalette, VGA_palette , SizeOf(VGA_palette)) ;
  StoreBlock(cfgBlink, CurrentBlink, SizeOf(CurrentBlink)) ;
  StoreBlock(cfgFFindOptions, FileFind.FindRec.Options, SizeOf(Word) * 2);
@@ -1852,10 +1852,18 @@ PROCEDURE TDNApplication.HandleCommand;
   ExecCommandLine := On;
   if TryRunOS2(S) then Exit;
   Message(Desktop, evBroadcast, cmGetCurrentPosFiles, nil);
+{$IFDEF CPUI8086}
   SaveDsk;
   Application^.Done;
   DosWrite(#13 + ActiveDir+'>' + S +#13#10);
   ExecString(S);
+{$ELSE}
+  ExecString(S);
+  S := '';
+  if CommandLine <> nil then CommandLine^.SetData(S);
+  Event.What := evNothing;
+  Event.InfoPtr := @Self;
+{$ENDIF}
  end;
 
  procedure ExecDOSCmd;
@@ -1869,8 +1877,10 @@ PROCEDURE TDNApplication.HandleCommand;
    if InputBox(GetString(dlExecDOScmdHdr), GetString(dlExecDOScmdLine), ST, 128, hsExecDOSCmd) <> cmOK then Exit;
     if not TryRunOS2(ST) and CheckExit then
                       begin
+{$IFDEF CPUI8086}
                         SaveDsk; Done;
                         WriteLn(#13#10 + ActiveDir+'>' + ST +#13#10);
+{$ENDIF}
                         ExecString(St);
                       end;
    DisposeStr(CurFileActive); CurFileActive := nil;
@@ -2054,7 +2064,9 @@ PROCEDURE TDNApplication.HandleCommand;
     begin
       if not TryRunOS2(PString(Event.InfoPtr)^) and CheckExit then
                       begin
+{$IFDEF CPUI8086}
                         SaveDsk; Done;
+{$ENDIF}
                         ExecString(PString(Event.InfoPtr)^);
                       end;
       CE;

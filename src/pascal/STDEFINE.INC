@@ -30,8 +30,10 @@
 
 { ---------------------------------------------------------------- target }
 
-{$IFNDEF DPMI}
-  {$DEFINE REALMODE}
+{$IFDEF CPUI8086}
+  {$IFNDEF DPMI}
+    {$DEFINE REALMODE}
+  {$ENDIF}
 {$ENDIF}
 
 { FPC accepts most Turbo Pascal syntax under -Mtp, but not TP's

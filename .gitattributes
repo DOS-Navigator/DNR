@@ -1,0 +1,7 @@
+# Enforce cross-platform line endings for build scripts and CI workflows
+*.sh      text eol=lf
+Makefile  text eol=lf
+*.yml     text eol=lf
+*.yaml    text eol=lf
+*.bat     text eol=crlf
+*.cmd     text eol=crlf

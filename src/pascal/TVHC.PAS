@@ -258,17 +258,30 @@ const
   Blank: String[1] = '';
 var
   S: String;
-  L: array[0..3] of LongInt;
+  L1: packed record
+    P0, P1: PString;
+    Cnt: LongInt;
+    P3: PString;
+  end;
+  L2: packed record
+    P0, P1, P2: PString;
+  end;
 begin
-  L[0] := LongInt(@Pref);
-  if HelpStrm <> nil then
-    L[1] := LongInt(@HelpStrm^.FileName)
+  if Count > 0 then
+  begin
+    L1.P0 := @Pref;
+    if HelpStrm <> nil then L1.P1 := @HelpStrm^.FileName else L1.P1 := @Blank;
+    L1.Cnt := Count;
+    L1.P3 := @Text;
+    FormatStr(S, '%s: %s(%d): %s'#13#10, L1);
+  end
   else
-    L[1] := LongInt(@Blank);
-  L[2] := Count;
-  L[3] := LongInt(@Text);
-  if Count > 0 then FormatStr(S, '%s: %s(%d): %s'#13#10, L)
-  else FormatStr(S, '%s: %s %3#%s', L);
+  begin
+    L2.P0 := @Pref;
+    if HelpStrm <> nil then L2.P1 := @HelpStrm^.FileName else L2.P1 := @Blank;
+    L2.P2 := @Text;
+    FormatStr(S, '%s: %s %s', L2);
+  end;
   PrintStr(S);
 end;
 
@@ -1077,7 +1090,10 @@ var
 
 procedure DoWriteSymbol(P: PReference); far;
 var
-  L: array[0..1] of LongInt;
+  L: packed record
+    Topic: PString;
+    Val: LongInt;
+  end;
   Line: String;
   I: Word;
 begin
@@ -1085,8 +1101,8 @@ begin
   begin
     if not IsBuiltInContext(P^.Topic^, I) then
     begin
-      L[0] := LongInt(P^.Topic);
-      L[1] := P^.Value;
+      L.Topic := P^.Topic;
+      L.Val := P^.Value;
       FormatStr(Line, '  hc%-20s = %d;'#13#10, L);
       SymbFile.Write(Line[1], Length(Line));
     end

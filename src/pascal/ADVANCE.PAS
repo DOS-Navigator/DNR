@@ -88,6 +88,9 @@ type
   end;
 
 
+  {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+  PathStr = String;
+  {$ENDIF}
   TSize = Comp;
   CharSet = set of Char;
   Str2 = string[2];
@@ -292,7 +295,11 @@ const
       N_O_E_M_S  : string[5] = 'NOEMS';
          cTEMP_  : string[5] = 'TEMP:';
          cLINK_  : string[5] = 'LINK:';
+{$IFDEF UNIX}
+         x_x     : string[3] = '*';
+{$ELSE}
          x_x     : string[3] = '*.*';
+{$ENDIF}
 
 var
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
@@ -399,7 +406,7 @@ procedure FlushKbdBuffer;
 IMPLEMENTATION
 
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
-uses xTime, Windows, Memory;
+uses xTime, DNPlat, Memory;
 {$ELSE}
 uses xTime;
 {$ENDIF}
@@ -407,43 +414,21 @@ uses xTime;
 
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
 function QueryShiftState: Byte;
-var
-  S: Byte;
 begin
-  S := 0;
-  if GetKeyState(VK_RSHIFT) and $8000 <> 0 then S := S or kbRightShift;
-  if GetKeyState(VK_LSHIFT) and $8000 <> 0 then S := S or kbLeftShift;
-  if GetKeyState(VK_CONTROL) and $8000 <> 0 then S := S or kbCtrlShift;
-  if GetKeyState(VK_MENU) and $8000 <> 0 then S := S or kbAltShift;
-  if GetKeyState(VK_SCROLL) and $0001 <> 0 then S := S or kbScrollState;
-  if GetKeyState(VK_NUMLOCK) and $0001 <> 0 then S := S or kbNumState;
-  if GetKeyState(VK_CAPITAL) and $0001 <> 0 then S := S or kbCapsState;
-  QueryShiftState := S;
+  QueryShiftState := PlatGetShiftState;
 end;
-{$ENDIF}
 
-{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
 function QueryExtendedShiftState: Byte;
-var
-  S: Byte;
 begin
-  S := 0;
-  if GetKeyState(VK_LCONTROL) and $8000 <> 0 then S := S or 1;
-  if GetKeyState(VK_LMENU) and $8000 <> 0 then S := S or 2;
-  if GetKeyState(VK_RCONTROL) and $8000 <> 0 then S := S or 4;
-  if GetKeyState(VK_RMENU) and $8000 <> 0 then S := S or 8;
-  if GetKeyState(VK_SCROLL) and $8000 <> 0 then S := S or $10;
-  if GetKeyState(VK_NUMLOCK) and $8000 <> 0 then S := S or $20;
-  if GetKeyState(VK_CAPITAL) and $8000 <> 0 then S := S or $40;
-  if GetKeyState(VK_INSERT) and $8000 <> 0 then S := S or $80;
-  QueryExtendedShiftState := S;
+  QueryExtendedShiftState := 0;
 end;
-{$ENDIF}
 
-{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
 procedure FlushKbdBuffer;
+var
+  KC: Word;
+  Sh: Byte;
 begin
-  FlushConsoleInputBuffer(GetStdHandle(STD_INPUT_HANDLE));
+  while PlatPollKey(KC, Sh) do ;
 end;
 {$ENDIF}
 
@@ -648,7 +633,7 @@ end;
 FUNCTION GetPath;
 var B: Byte;
 begin
-  B := Length(S); while (B > 0) and (S[B] <> '\') do Dec(B);
+  B := Length(S); while (B > 0) and (S[B] <> '\') and (S[B] <> '/') do Dec(B);
   If B=0 then GetPath:=S else GetPath:=Copy(S, 1, B)
 end;
 
@@ -656,7 +641,7 @@ FUNCTION GetName;
 var B: Byte;
 begin
   B:=Length(S);
-  For B:=length(S) downto 1 do If S[B]='\'
+  For B:=length(S) downto 1 do If (S[B]='\') or (S[B]='/')
     then begin GetName:=Copy(S, B+1, 255); Exit end;
   GetName:=S;
 end;
@@ -795,7 +780,11 @@ Function  FStr(a:TSize):string;
      i, count : Integer;
      C: Char;
 begin
+{$IFDEF FPC_COMP_IS_INT64}
+ Str(A, S);
+{$ELSE}
  Str(A:0:0, S);
+{$ENDIF}
  if (CountryInfo.ThouSep[0] > #0) and (Length(S) > 0) then
    begin
       C := CountryInfo.ThouSep[1];
@@ -1104,7 +1093,7 @@ begin
   dr := UpCase(dr);
   if not (dr in ['A'..'Z']) then Exit;
   Shift := Ord(dr) - Ord('A');
-  Drives := Windows.GetLogicalDrives;
+  Drives := PlatGetDrivesMask;
   ValidDrive := (Drives and (1 shl Shift)) <> 0;
 end;
 {$ELSE}
@@ -1450,32 +1439,8 @@ begin
 end;
 
 function KeyPressed: Boolean;
-var
-  H: Windows.THandle;
-  NumEvents: Windows.DWORD;
-  Recs: array[0..15] of Windows.TInputRecord;
-  NumRead: Windows.DWORD;
-  I: Integer;
 begin
-  KeyPressed := False;
-  H := Windows.GetStdHandle(Windows.STD_INPUT_HANDLE);
-  if not Windows.GetConsoleMode(H, NumEvents) then
-    H := Windows.CreateFileA('CONIN$', Windows.GENERIC_READ or Windows.GENERIC_WRITE,
-      Windows.FILE_SHARE_READ or Windows.FILE_SHARE_WRITE, nil, Windows.OPEN_EXISTING, 0, 0);
-  if (H = 0) or (H = Windows.INVALID_HANDLE_VALUE) then Exit;
-  NumEvents := 0;
-  if not Windows.GetNumberOfConsoleInputEvents(H, NumEvents) then Exit;
-  if NumEvents = 0 then Exit;
-  if NumEvents > 16 then NumEvents := 16;
-  if not Windows.PeekConsoleInputA(H, Recs[0], NumEvents, NumRead) then Exit;
-  for I := 0 to Integer(NumRead) - 1 do
-  begin
-    if (Recs[I].EventType = Windows.KEY_EVENT) and (Recs[I].Event.KeyEvent.bKeyDown) then
-    begin
-      KeyPressed := True;
-      Exit;
-    end;
-  end;
+  KeyPressed := PlatKeyPressed;
 end;
 
 function GetCurDrive: Char;
@@ -1559,12 +1524,12 @@ end;
 
 FUNCTION MakeNormName(S, S1: string): string;
 begin
- While S[Length(S)] = ' ' do Dec(S1[0]);
- While S1[Length(S1)] = ' ' do Dec(S1[0]);
+ While (S <> '') and (S[Length(S)] = ' ') do Dec(S[0]);
+ While (S1 <> '') and (S1[Length(S1)] = ' ') do Dec(S1[0]);
  if S <> '' then
  begin
-   if S[Length(S)]='\' then MakeNormName := S + S1
-                       else MakeNormName := S + '\' + S1;
+   if (S[Length(S)] = '\') or (S[Length(S)] = '/') then MakeNormName := S + S1
+                       else MakeNormName := S + {$IFDEF FPC}DirectorySeparator{$ELSE}'\'{$ENDIF} + S1;
  end else MakeNormName := S1;
 end;
 
@@ -1655,11 +1620,8 @@ asm
         INT     10H
 end;
 {$ELSE}
-var Coord: Windows.TCoord;
 begin
-  Coord.X := X;
-  Coord.Y := Y;
-  Windows.SetConsoleCursorPosition(Windows.GetStdHandle(STD_OUTPUT_HANDLE), Coord);
+  { Cursor positioning handled via DNPlat in VIEWS/DRIVERS }
 end;
 {$ENDIF}
 
@@ -2026,6 +1988,7 @@ begin
 end;
 
 function IsDriveCDROM(Drive : Char) : Boolean;
+{$IFDEF CPUI8086}
 var
   R : Registers;
 begin
@@ -2037,6 +2000,11 @@ begin
     IsDriveCDRom := (AX <> 0) and (BX = $ADAD);
   end;
 end;
+{$ELSE}
+begin
+  IsDriveCDROM := False;
+end;
+{$ENDIF}
 
 function HotKey(const S: String): Char;
 var
@@ -2293,7 +2261,11 @@ end;
 function FExpand (Path: PathStr): PathStr;
 begin
   if Copy(Path, 1, 2) = '\\' then FExpand := Path else
-                                  FExpand := DOS.FExpand(Path);
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+    FExpand := DNPlat.PlatExpandPath(Path);
+{$ELSE}
+    FExpand := DOS.FExpand(Path);
+{$ENDIF}
 end;
 
 BEGIN

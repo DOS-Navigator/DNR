@@ -498,27 +498,15 @@ procedure TDBViewer.HandleEvent;
    begin
     MemoStream^.Seek(4);
     MemoStream^.Read(ML, 4);
-    asm
-     mov ax, word ptr ML
-     mov bx, word ptr ML+2
-     xchg al, ah
-     xchg bl, bh
-     mov word ptr ML, bx
-     mov word ptr ML+2, ax
-    end;
+    ML := ((ML and $FF) shl 24) or ((ML and $FF00) shl 8) or
+          ((ML shr 8) and $FF00) or ((ML shr 24) and $FF);
     L := L * ML;
     MemoStream^.Seek(L+4);
     ML := MemoStream^.GetPos;
     ML := 0;
     MemoStream^.Read(ML, 4);
-    asm
-     mov ax, word ptr ML
-     mov bx, word ptr ML+2
-     xchg al, ah
-     xchg bl, bh
-     mov word ptr ML, bx
-     mov word ptr ML+2, ax
-    end;
+    ML := ((ML and $FF) shl 24) or ((ML and $FF00) shl 8) or
+          ((ML shr 8) and $FF00) or ((ML shr 24) and $FF);
     Inc(L, 8);
    end;
   MemoStream := New(PMemoStream, Init(MemoStream, L, ML));
@@ -821,24 +809,9 @@ begin
        MoveStr(B[I], DateToHuman(S), C);
        Inc(I, 9);
      end else
-     asm
-      les di, PFR
-      mov cx, es:[di].FieldRec.Len
-      mov dx, es:[di].FieldRec.Ln
-      mov bx, es:[di].FieldRec.Pos
-      lea si, B
-      add si, I
-      add si, I
-      les di, P
-      mov ah, byte ptr C
-@@1:  mov al, es:[bx][di]
-      mov ss:[si], ax
-      inc si
-      inc si
-      inc di
-      loop @@1
-      inc dx
-      add I, dx
+     begin
+      MoveBuf(B[I], P^[PFR^.Pos], Byte(C), PFR^.Len);
+      Inc(I, PFR^.Ln + 1);
      end;
     end;
 

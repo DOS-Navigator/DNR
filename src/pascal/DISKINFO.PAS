@@ -126,54 +126,24 @@ var
 
 implementation
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
-uses Startup, ExtraMemory, DNApp, Commands, DNHelp, Tree, xTime, Memory;
+uses Startup, ExtraMemory, DNApp, Commands, DNHelp, Tree, xTime, Memory, DNPlat;
+function GetPlatTotalMem32: LongInt;
+var T, A: Int64;
+begin
+  PlatGetMemoryInfo(T, A);
+  if T > High(LongInt) then GetPlatTotalMem32 := High(LongInt) else GetPlatTotalMem32 := LongInt(T);
+end;
+function GetPlatAvailMem32: LongInt;
+var T, A: Int64;
+begin
+  PlatGetMemoryInfo(T, A);
+  if A > High(LongInt) then GetPlatAvailMem32 := High(LongInt) else GetPlatAvailMem32 := LongInt(A);
+end;
 {$ELSE}
 uses Startup, ExtraMemory, DNApp, Commands, DNHelp, Tree, xTime;
 {$ENDIF}
 
-{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
-{ FPC 3.2.2 win32 Windows unit (-Mtp) does not expose
-  GlobalMemoryStatusEx/TMemoryStatusEx (verified: "Identifier not
-  found") - declared directly against the stable WINAPI
-  MEMORYSTATUSEX layout instead of the older GlobalMemoryStatus,
-  which IS exposed but is documented (and verified live on this
-  machine) to cap its DWord fields at 0x7FFFFFFF once physical RAM
-  exceeds 4GB, making it uninformative on any modern PC. NOT adding
-  `Windows` to the uses clause deliberately - it exports its own
-  GetPath, colliding with this unit is own GetPath and breaking
-  three unrelated call sites, found the hard way. LongBool (a
-  plain System type) needs no such import. }
-type
-  TMemoryStatusEx = record
-    dwLength: DWord;
-    dwMemoryLoad: DWord;
-    ullTotalPhys: QWord;
-    ullAvailPhys: QWord;
-    ullTotalPageFile: QWord;
-    ullAvailPageFile: QWord;
-    ullTotalVirtual: QWord;
-    ullAvailVirtual: QWord;
-    ullAvailExtendedVirtual: QWord;
-  end;
 
-function GlobalMemoryStatusEx(var Buffer: TMemoryStatusEx): LongBool; stdcall;
-  external 'kernel32' name 'GlobalMemoryStatusEx';
-
-function GetDiskFreeSpaceA(
-  lpRootPathName: PChar;
-  var lpSectorsPerCluster: DWord;
-  var lpBytesPerSector: DWord;
-  var lpNumberOfFreeClusters: DWord;
-  var lpTotalNumberOfClusters: DWord
-): LongBool; stdcall; external 'kernel32' name 'GetDiskFreeSpaceA';
-  { stdcall is mandatory here - verified live: without it the call
-    compiles but fails at runtime with GetLastError=87
-    (ERROR_INVALID_PARAMETER), a calling-convention mismatch under
-    -Mtp's default convention. }
-
-var
-  FpcMemStatus: TMemoryStatusEx;
-{$ENDIF}
 
 const MaxTeam = 93;
 
@@ -295,24 +265,8 @@ begin
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
  Abort:=Off;
  begin
-   FillChar(FpcMemStatus, SizeOf(FpcMemStatus), 0);
-   FpcMemStatus.dwLength := SizeOf(FpcMemStatus);
-   if GlobalMemoryStatusEx(FpcMemStatus) then
-   begin
-     if FpcMemStatus.ullTotalPhys > QWord(High(LongInt)) then
-       TotalMemory := High(LongInt)
-     else
-       TotalMemory := LongInt(FpcMemStatus.ullTotalPhys);
-     if FpcMemStatus.ullAvailPhys > QWord(High(LongInt)) then
-       FreeMemory := High(LongInt)
-     else
-       FreeMemory := LongInt(FpcMemStatus.ullAvailPhys);
-   end
-   else
-   begin
-     TotalMemory := High(LongInt);
-     FreeMemory := High(LongInt);
-   end;
+   TotalMemory := GetPlatTotalMem32;
+   FreeMemory := GetPlatAvailMem32;
  end;
 {$ELSE}
  Abort:=Off;
@@ -569,30 +523,38 @@ asm
 @ex:
 end;
 {$ELSE}
-var
-  RootPath: array[0..4] of Char;
-  _spc, _bps, _fc, _tc: DWord;
 begin
-  BytPerSec := 0;
-  SecPerClu := 0;
+  BytPerSec := 512;
+  SecPerClu := 8;
   TotClu := 0;
   FreeClu := 0;
-  RootPath[0] := Drive;
-  RootPath[1] := ':';
-  RootPath[2] := '\';
-  RootPath[3] := #0;
-  if GetDiskFreeSpaceA(@RootPath[0], _spc, _bps, _fc, _tc) then
-  begin
-    SecPerClu := Word(_spc);
-    BytPerSec := Word(_bps);
-    if _fc > $FFFF then FreeClu := $FFFF else FreeClu := Word(_fc);
-    if _tc > $FFFF then TotClu := $FFFF else TotClu := Word(_tc);
-  end;
 end;
 {$ENDIF}
 
 procedure GetDrInfo(Drv: Byte);
  var Dr : Char;
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+     Path: String;
+     F64, T64: Int64;
+begin
+ if PlatIsUnix then
+   Path := '/'
+ else
+ begin
+   if Drv = 0 then Dr := GetCurDrive else Dr := Char(Drv+64);
+   Path := Dr + ':';
+ end;
+ BytPerSec := 512;
+ SecPerClu := 8;
+ BytePerClu := 4096;
+ F64 := PlatDiskFree(Path);
+ T64 := PlatDiskSize(Path);
+ if F64 < 0 then F64 := 0;
+ if T64 < 0 then T64 := 0;
+ FreeSpc := F64;
+ TotalSpc := T64;
+end;
+{$ELSE}
 begin
  if Drv = 0 then Dr := GetCurDrive else Dr := Char(Drv+64);
  GetSpace(Dr);
@@ -600,6 +562,7 @@ begin
  FreeSpc:=BytePerClu;FreeSpc:=FreeSpc*FreeClu;
  TotalSpc:=BytePerClu;TotalSpc:=TotalSpc*TotClu;
 end;
+{$ENDIF}
 
 function Disk_Free(Drive: Byte): TSize;
 begin

@@ -55,7 +55,7 @@ interface
 
 uses Objects, xTime;
 
-{$I Version.INC}
+{$I VERSION.INC}
 
 var
   LSliceTimer: TEventTimer;
@@ -64,6 +64,7 @@ var
 
 procedure SliceAwake;
 procedure FlushScreenBuffer;
+procedure SetPlatCursor(AX, AY: Integer; ALines: Word);
 procedure SliceYield;
 function CheckScreenResize: Boolean;
 function ConsumeScreenResize: Boolean;
@@ -309,7 +310,7 @@ implementation
 
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
 uses
-  Windows,
+  DNPlat,
   Dos,
   Advance,
   Commands,
@@ -336,19 +337,23 @@ const
   HeapEnd: Pointer = nil;
   HeapPtr: Pointer = nil;
   StackLimit: Word = 0;
-  ConsoleInputHandle: THandle = 0;
-  ConsoleOutputHandle: THandle = 0;
-  AllocatedScreenCells: Integer = 0;
+  AllocatedScreenCells: LongInt = 0;
   ScreenResized: Boolean = False;
-  CharInfoBuf: Windows.PCharInfo = nil;
-  CharInfoBufCap: Integer = 0;
+  PlatCurX: Integer = -1;
+  PlatCurY: Integer = -1;
+  PlatCurLines: Word = $2000;
 
-type
-  TCharInfoArray = array[0..$FFFFFF] of Windows.TCharInfo;
-  PCharInfoArray = ^TCharInfoArray;
+procedure SetPlatCursor(AX, AY: Integer; ALines: Word);
+begin
+  PlatCurX := AX;
+  PlatCurY := AY;
+  PlatCurLines := ALines;
+end;
 
 function MemAvail: LongInt; begin MemAvail := $7FFFFFFF; end;
 function MaxAvail: LongInt; begin MaxAvail := $7FFFFFFF; end;
+{$ELSE}
+procedure SetPlatCursor(AX, AY: Integer; ALines: Word); begin end;
 {$ENDIF}
 
 
@@ -417,11 +422,16 @@ var
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
 procedure DetectMouse;
 begin
-  { No mouse driver detection on win32 - a console mouse is
-    enabled, not probed for. Real support is deferred (see
-    TOOLCHAIN.md session 10); this correctly runs DN keyboard-only
-    in the meantime, matching a real supported DOS configuration. }
-  ButtonCount := 0;
+  if PlatHasMouse then
+  begin
+    ButtonCount := 2;
+    MouseEvents := True;
+  end
+  else
+  begin
+    ButtonCount := 0;
+    MouseEvents := False;
+  end;
 end;
 {$ELSE}
 procedure DetectMouse; near; assembler;
@@ -457,6 +467,7 @@ end;}
 
 { Store event in GetMouseEvent and GetKeyEvent }
 
+{$IFDEF CPUI8086}
 procedure StoreEvent; near; assembler;
 asm
 {$IFDEF CPUI8086}
@@ -477,6 +488,7 @@ asm
 {$ENDIF}
 end;
 
+{$ENDIF}
 { Get mouse state }
 { Out   BL = Button mask }
 {       CX = X coordinate }
@@ -616,13 +628,22 @@ end;
 
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
 procedure GetMouseEvent(var Event: TEvent);
+var
+  ME: TPlatMouseEv;
 begin
-  { Mouse input deferred (MouseEvents is always False here - see
-    DetectMouse's win32 scaffold above). Real Win32 Console API
-    mouse support (ENABLE_MOUSE_INPUT + MOUSE_EVENT_RECORD) is the
-    natural next piece after keyboard's own real port - see
-    TOOLCHAIN.md session 10. }
   Event.What := evNothing;
+  if not MouseEvents then Exit;
+  if PlatPollMouse(ME) then
+  begin
+    Event.What := ME.What;
+    Event.Buttons := ME.Buttons;
+    Event.Double := ME.Double;
+    Event.Where.X := ME.X;
+    Event.Where.Y := ME.Y;
+    MouseWhere.X := ME.X;
+    MouseWhere.Y := ME.Y;
+    MouseButtons := ME.Buttons;
+  end;
 end;
 {$ELSE}
 procedure GetMouseEvent(var Event: TEvent); assembler;
@@ -726,140 +747,19 @@ asm
 end;
 {$ELSE}
 var
-  Rec: TInputRecord;
-  NumWaiting, NumRead: LongWord;
-  Ok: LongBool;
-  H: THandle;
-  VK, Scan: Word;
-  Ch: Char;
-  CtrlState: LongWord;
-  IsAlt, IsCtrl, IsShift: Boolean;
+  KC: Word;
+  Sh: Byte;
 begin
   Event.What := evNothing;
   Event.KeyCode := 0;
-  if (ConsoleInputHandle = 0) or (ConsoleInputHandle = INVALID_HANDLE_VALUE) then
+  if PlatPollKey(KC, Sh) then
   begin
-    H := GetStdHandle(STD_INPUT_HANDLE);
-    if not GetConsoleMode(H, NumWaiting) then
-      H := CreateFileA('CONIN$', GENERIC_READ or GENERIC_WRITE,
-        FILE_SHARE_READ or FILE_SHARE_WRITE, nil, OPEN_EXISTING, 0, 0);
-    ConsoleInputHandle := H;
-  end;
-  H := ConsoleInputHandle;
-  if (H = 0) or (H = INVALID_HANDLE_VALUE) then Exit;
-  while True do
-  begin
-    Ok := GetNumberOfConsoleInputEvents(H, NumWaiting);
-    if (not Ok) or (NumWaiting = 0) then Exit;
-    Ok := ReadConsoleInputA(H, Rec, 1, NumRead);
-    if (not Ok) or (NumRead = 0) then Exit;
-    if (Rec.EventType <> KEY_EVENT) or (not Rec.Event.KeyEvent.bKeyDown) then
-    begin
-      if Rec.EventType = 4 then CheckScreenResize;
-      Continue;
-    end;
-
-    VK := Rec.Event.KeyEvent.wVirtualKeyCode;
-    Scan := Rec.Event.KeyEvent.wVirtualScanCode;
-    Ch := Rec.Event.KeyEvent.AsciiChar;
-    CtrlState := Rec.Event.KeyEvent.dwControlKeyState;
-
-    { Skip modifier keys alone }
-    if (VK = $10) or (VK = $11) or (VK = $12) or
-       (VK = $14) or (VK = $90) or (VK = $91) then Continue;
-
-    IsAlt := (CtrlState and ($0001 or $0002)) <> 0;
-    IsCtrl := (CtrlState and ($0004 or $0008)) <> 0;
-    IsShift := (CtrlState and $0010) <> 0;
-
-    if IsAlt then
-    begin
-      if (VK >= $70) and (VK <= $79) then
-        Event.KeyCode := ($68 + (VK - $70)) shl 8
-      else if VK = $7A then Event.KeyCode := $8B00
-      else if VK = $7B then Event.KeyCode := $8C00
-      else if (VK >= Ord('1')) and (VK <= Ord('9')) then
-        Event.KeyCode := ($78 + (VK - Ord('1'))) shl 8
-      else if (VK = Ord('0')) or (VK = $30) then Event.KeyCode := $8100
-      else if VK = $BD then Event.KeyCode := $8200
-      else if VK = $BB then Event.KeyCode := $8300
-      else if VK = $08 then Event.KeyCode := $0E00
-      else if VK = $0D then Event.KeyCode := $1C00
-      else if VK = $09 then Event.KeyCode := $A500
-      else if VK = $20 then Event.KeyCode := $C200
-      else if VK = $1B then Event.KeyCode := $011B
-      else
-        Event.KeyCode := Scan shl 8;
-    end
-    else if IsCtrl then
-    begin
-      if (VK >= $70) and (VK <= $79) then
-        Event.KeyCode := ($5E + (VK - $70)) shl 8
-      else if VK = $7A then Event.KeyCode := $8900
-      else if VK = $7B then Event.KeyCode := $8A00
-      else if VK = $09 then Event.KeyCode := $9400
-      else if VK = $0D then Event.KeyCode := $1C0A
-      else if VK = $08 then Event.KeyCode := $0E7F
-      else if VK = $25 then Event.KeyCode := $7300
-      else if VK = $27 then Event.KeyCode := $7400
-      else if VK = $26 then Event.KeyCode := $8D00
-      else if VK = $28 then Event.KeyCode := $9100
-      else if VK = $24 then Event.KeyCode := $7700
-      else if VK = $23 then Event.KeyCode := $7500
-      else if VK = $21 then Event.KeyCode := $8400
-      else if VK = $22 then Event.KeyCode := $7600
-      else if VK = $2D then Event.KeyCode := $9200
-      else if VK = $2E then Event.KeyCode := $9300
-      else if (VK >= Ord('A')) and (VK <= Ord('Z')) then
-        Event.KeyCode := (Scan shl 8) or (VK - Ord('A') + 1)
-      else if Ch <> #0 then
-        Event.KeyCode := (Scan shl 8) or Byte(Ch)
-      else
-        Event.KeyCode := Scan shl 8;
-    end
-    else if IsShift then
-    begin
-      if (VK >= $70) and (VK <= $79) then
-        Event.KeyCode := ($54 + (VK - $70)) shl 8
-      else if VK = $7A then Event.KeyCode := $8700
-      else if VK = $7B then Event.KeyCode := $8800
-      else if VK = $09 then Event.KeyCode := $0F00
-      else if VK = $2D then Event.KeyCode := $C300
-      else if VK = $2E then Event.KeyCode := $C400
-      else if Ch <> #0 then
-        Event.KeyCode := (Scan shl 8) or Byte(Ch)
-      else
-        Event.KeyCode := Scan shl 8;
-    end
-    else
-    begin
-      if (VK >= $70) and (VK <= $79) then
-        Event.KeyCode := ($3B + (VK - $70)) shl 8
-      else if VK = $7A then Event.KeyCode := $8500
-      else if VK = $7B then Event.KeyCode := $8600
-      else if VK = $26 then Event.KeyCode := $4800
-      else if VK = $28 then Event.KeyCode := $5000
-      else if VK = $25 then Event.KeyCode := $4B00
-      else if VK = $27 then Event.KeyCode := $4D00
-      else if VK = $24 then Event.KeyCode := $4700
-      else if VK = $23 then Event.KeyCode := $4F00
-      else if VK = $21 then Event.KeyCode := $4900
-      else if VK = $22 then Event.KeyCode := $5100
-      else if VK = $2D then Event.KeyCode := $5200
-      else if VK = $2E then Event.KeyCode := $5300
-      else if VK = $1B then Event.KeyCode := $011B
-      else if VK = $0D then Event.KeyCode := $1C0D
-      else if VK = $09 then Event.KeyCode := $0F09
-      else if VK = $08 then Event.KeyCode := $0E08
-      else if Ch <> #0 then
-        Event.KeyCode := (Scan shl 8) or Byte(Ch)
-      else
-        Event.KeyCode := Scan shl 8;
-    end;
-
     Event.What := evKeyDown;
-    Exit;
-  end;
+    Event.KeyCode := KC;
+    ShiftState := Sh;
+  end
+  else
+    ShiftState := PlatGetShiftState;
 end;
 {$ENDIF}
 
@@ -917,6 +817,7 @@ var
 
 { Save registers and call video interrupt }
 
+{$IFDEF CPUI8086}
 procedure VideoInt; near; assembler;
 asm
         PUSH    BP
@@ -1066,6 +967,13 @@ asm
 end;
 { Set CRT mode to value in AX }
 
+{$ELSE}
+procedure GetCrtMode;
+begin
+  ScreenMode := smCO80;
+end;
+{$ENDIF}
+
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
 procedure SetCrtMode;
 begin
@@ -1123,6 +1031,7 @@ end;
 
 { Fix CRT mode in AX if required }
 
+{$IFDEF CPUI8086}
 procedure FixXGAmode; near;
   var R: Array [0..255] of Byte;
       P: Pointer;
@@ -1202,6 +1111,8 @@ asm
 @@1:
 end;
 
+{$ENDIF}
+
 { Set CRT data areas and mouse range }
 
 procedure SetCrtData; near;
@@ -1280,48 +1191,22 @@ asm
 end;
 {$ELSE}
 var
-  H: Windows.THandle;
-  CSBI: Windows.TConsoleScreenBufferInfo;
-  DummyMode: Windows.DWORD;
-  Cols, Rows: Integer;
+  W, H: Word;
 begin
-  ScreenMode := smCO80;
-  Cols := 80;
-  Rows := 25;
-  if (ConsoleOutputHandle = 0) or (ConsoleOutputHandle = Windows.INVALID_HANDLE_VALUE) then
-  begin
-    H := Windows.GetStdHandle(Windows.STD_OUTPUT_HANDLE);
-    if not Windows.GetConsoleMode(H, DummyMode) then
-      H := Windows.CreateFileA('CONOUT$', Windows.GENERIC_READ or Windows.GENERIC_WRITE,
-        Windows.FILE_SHARE_READ or Windows.FILE_SHARE_WRITE, nil, Windows.OPEN_EXISTING, 0, 0);
-    ConsoleOutputHandle := H;
-  end;
-  H := ConsoleOutputHandle;
-  if (H <> 0) and (H <> Windows.INVALID_HANDLE_VALUE) then
-  begin
-    if Windows.GetConsoleScreenBufferInfo(H, CSBI) then
-    begin
-      Cols := CSBI.srWindow.Right - CSBI.srWindow.Left + 1;
-      Rows := CSBI.srWindow.Bottom - CSBI.srWindow.Top + 1;
-    end;
-  end;
-  if Cols < 80 then Cols := 80;
-  if Rows < 25 then Rows := 25;
-  if Cols > 300 then Cols := 300;
-  if Rows > 150 then Rows := 150;
-  ScreenWidth := Cols;
-  ScreenHeight := Rows;
-  HiResScreen := True;
-  CheckSnow := False;
+  PlatGetScreenSize(W, H);
+  ScreenWidth := W;
+  ScreenHeight := H;
+  HiResScreen := ScreenHeight > 25;
   CursorLines := $0607;
-  if (ScreenBuffer = nil) or (AllocatedScreenCells <> ScreenWidth * ScreenHeight) then
+  if (ScreenBuffer = nil) or (AllocatedScreenCells < LongInt(ScreenWidth) * LongInt(ScreenHeight)) then
   begin
     if ScreenBuffer <> nil then
       FreeMem(ScreenBuffer, AllocatedScreenCells * 2);
-    AllocatedScreenCells := ScreenWidth * ScreenHeight;
+    AllocatedScreenCells := LongInt(ScreenWidth) * LongInt(ScreenHeight);
     GetMem(ScreenBuffer, AllocatedScreenCells * 2);
     FillWord(ScreenBuffer^, AllocatedScreenCells, $0720);
   end;
+  CheckSnow := False;
 end;
 {$ENDIF}
 
@@ -1335,6 +1220,7 @@ asm
 end;
 }
 
+{$IFDEF CPUI8086}
 procedure CheckVESA;
   var  R: record
             Id: Array [1..4] of char;
@@ -1373,6 +1259,13 @@ end;
 end;
 
 
+
+{$ELSE}
+procedure CheckVESA;
+begin
+  VESA_Found := 0;
+end;
+{$ENDIF}
 
 procedure InitVideo;
 begin
@@ -1413,10 +1306,9 @@ begin
     end;
    if WordRec(CursorLines).Hi > $10 then CursorLines := $607;
 {$ELSE}
-  if Windows.GetConsoleWindow = 0 then
-    Windows.AllocConsole;
-  Windows.SetConsoleOutputCP(866);
-  Windows.SetConsoleCP(866);
+  PlatInitVideo(ScreenWidth, ScreenHeight);
+  StartupMode := smCO80;
+  ScreenMode := smCO80;
   SetCrtData;
 {$ENDIF}
    if not ScreenSaved then
@@ -1519,23 +1411,19 @@ end;
 
 {$ELSE}
 begin
+  PlatDoneVideo;
   if ScreenBuffer <> nil then
   begin
     FreeMem(ScreenBuffer, AllocatedScreenCells * 2);
     ScreenBuffer := nil;
     AllocatedScreenCells := 0;
   end;
-  if CharInfoBuf <> nil then
-  begin
-    FreeMem(CharInfoBuf, CharInfoBufCap * SizeOf(Windows.TCharInfo));
-    CharInfoBuf := nil;
-    CharInfoBufCap := 0;
-  end;
 end;
 {$ENDIF}
 
 const ModeChanged: Boolean = False;
 
+{$IFDEF CPUI8086}
 procedure SetXGAMode; near;
   var R: Array[0..255] of Byte;
       M: Word;
@@ -1604,6 +1492,8 @@ end;
 end;
 
 
+
+{$ENDIF}
 
 procedure SetVideoMode(Mode: Word);
 begin
@@ -1738,7 +1628,8 @@ begin
 end;
 {$ENDIF}
 
-     Procedure Set_palette(slot:Word; sred,sgreen,sblue : Byte);
+     {$IFDEF CPUI8086}
+Procedure Set_palette(slot:Word; sred,sgreen,sblue : Byte);
      Var
        regs : Registers;
      begin
@@ -1772,6 +1663,17 @@ end;
          gblue:=CL;
        end;
      end;
+
+{$ELSE}
+     Procedure Set_palette(slot:Word; sred,sgreen,sblue : Byte);
+     begin
+     end;
+
+     Procedure Get_palette(Var slot,gred,ggreen,gblue : Byte);
+     begin
+       gred := 0; ggreen := 0; gblue := 0;
+     end;
+{$ENDIF}
 
  Procedure GetPalette;
  var PAL : VGA_pal absolute Buf ;
@@ -1907,6 +1809,7 @@ procedure DoneSysError; begin end;
 {$ENDIF}
 
 {$V-}
+{$IFDEF CPUI8086}
 procedure SwapStatusLine(var Buffer; ShadowAttr: Byte); near; assembler;
 asm
 {$IFDEF CPUI8086}
@@ -1971,6 +1874,32 @@ asm
   xor eax, eax;
 {$ENDIF}
 end;
+
+{$ELSE}
+procedure SwapStatusLine(var Buffer; ShadowAttr: Byte);
+var
+  I, J, TopY, LeftX: Integer;
+  Src, Dst: PWordArray;
+  Offs: LongInt;
+begin
+  if ScreenBuffer = nil then Exit;
+  Src := PWordArray(@Buffer);
+  Dst := PWordArray(ScreenBuffer);
+  TopY := (ScreenHeight - 6) div 2;
+  LeftX := (ScreenWidth - 40) div 2;
+  for I := 0 to 5 do
+  begin
+    if (TopY + I >= 0) and (TopY + I < ScreenHeight) then
+      for J := 0 to 39 do
+        if (LeftX + J >= 0) and (LeftX + J < ScreenWidth) then
+        begin
+          Offs := LongInt(TopY + I) * ScreenWidth + (LeftX + J);
+          Dst^[Offs] := Src^[I * 42 + J];
+        end;
+  end;
+  FlushScreenBuffer;
+end;
+{$ENDIF}
 
 function SystemError(ErrorCode: Integer; Drive: Byte): Integer;
 var
@@ -2037,6 +1966,7 @@ if Abort then
    Exit ;
  end;
 
+{$IFDEF CPUI8086}
  asm    MOV     AH,3
         MOV     BH,0
         CALL    VideoInt
@@ -2050,6 +1980,9 @@ if Abort then
         INT     21h
         mov     WW, AX
  end;
+{$ELSE}
+ WW := 0;
+{$ENDIF}
  if (WW = 32) or (WW = 33) then ErrorCode := 16;
   if Lo(ScreenMode) = smMono then
     begin C := SysMonoAttr; AC := $0F07 end else
@@ -2119,12 +2052,14 @@ if Abort then
   ShowMouse;
   FreeMem(B, 42*7*2);
   FreeMem(SW, 42*7*2);
+{$IFDEF CPUI8086}
   asm   POP     CX
         PUSH    DX
         MOV     AH,1
         CALL    VideoInt
         POP     AX
  end;
+{$ENDIF}
  I := XErrTable[PExit];
  Abort := I = 3;
  SystemError := I;
@@ -2216,11 +2151,14 @@ procedure Format_Str(var Result: String; const Format: String; var Params); far;
 {$ELSE}
 procedure Format_Str(var Result: String; const Format: String; var Params);
 type
-  PParamArray = ^TParamArray;
-  TParamArray = array[0..63] of LongWord;
+  PByteBuf = ^TByteBuf;
+  TByteBuf = array[0..4095] of Byte;
+  PLongWord = ^LongWord;
+  PLongInt = ^LongInt;
+  PPString = ^PString;
 var
-  ParamPtr: PParamArray;
-  ParamIdx: Integer;
+  ParamBase: PByteBuf;
+  ByteOffs: PtrUInt;
   FPos, FLen: Integer;
   Ch, PadChar: Char;
   LeftJust: Boolean;
@@ -2251,8 +2189,8 @@ var
 
 begin
   Result := '';
-  ParamPtr := @Params;
-  ParamIdx := 0;
+  ParamBase := @Params;
+  ByteOffs := 0;
   FPos := 1;
   FLen := Length(Format);
   while FPos <= FLen do
@@ -2308,7 +2246,7 @@ begin
         end;
         if Ch = '#' then
         begin
-          ParamIdx := Width;
+          ByteOffs := PtrUInt(Width) * SizeOf(LongInt);
           Width := 0;
           if FPos <= FLen then
           begin
@@ -2320,37 +2258,37 @@ begin
         case UpCase(Ch) of
           'C':
             begin
-              if ParamPtr <> nil then
+              if ParamBase <> nil then
               begin
-                StrVal := Char(ParamPtr^[ParamIdx] and $FF);
-                Inc(ParamIdx);
+                StrVal := Char(PLongWord(@ParamBase^[ByteOffs])^ and $FF);
+                Inc(ByteOffs, SizeOf(LongInt));
               end;
             end;
           'S':
             begin
-              if ParamPtr <> nil then
+              if ParamBase <> nil then
               begin
-                PStr := PString(Pointer(ParamPtr^[ParamIdx]));
-                Inc(ParamIdx);
+                PStr := PPString(@ParamBase^[ByteOffs])^;
+                Inc(ByteOffs, SizeOf(Pointer));
                 if PStr <> nil then
                   StrVal := PStr^;
               end;
             end;
           'D':
             begin
-              if ParamPtr <> nil then
+              if ParamBase <> nil then
               begin
-                NumVal := LongInt(ParamPtr^[ParamIdx]);
-                Inc(ParamIdx);
+                NumVal := PLongInt(@ParamBase^[ByteOffs])^;
+                Inc(ByteOffs, SizeOf(LongInt));
                 Str(NumVal, StrVal);
               end;
             end;
           'X':
             begin
-              if ParamPtr <> nil then
+              if ParamBase <> nil then
               begin
-                StrVal := IntToHex(ParamPtr^[ParamIdx]);
-                Inc(ParamIdx);
+                StrVal := IntToHex(PLongWord(@ParamBase^[ByteOffs])^);
+                Inc(ByteOffs, SizeOf(LongInt));
               end;
             end;
         end;
@@ -2701,6 +2639,7 @@ var
 {$ENDIF}
   ErrAdd  : Longint ;
 
+{$IFDEF CPUI8086}
 Procedure FatalError ;
 
 var
@@ -2933,6 +2872,14 @@ begin
 end;
 
 
+{$ELSE}
+procedure FatalError;
+begin
+  DoneVideo;
+  WriteLn(StdErr, 'DOS Navigator fatal runtime error ', ExitCode, ' at address $', Hex8(ErrAdd));
+end;
+{$ENDIF}
+
 procedure ExitDrivers; far;
 begin
   DoneSysError;
@@ -2943,7 +2890,7 @@ begin
       {$endif}*)
       if ErrorAddr <> Nil then
           begin
-           ErrAdd := Longint(ErrorAddr);
+           ErrAdd := Longint(PtrUInt(ErrorAddr));
            ErrorAddr := Nil;
            FatalError;
            DoneVideo;
@@ -2986,6 +2933,7 @@ begin
 end;
 {$ENDIF}
 
+{$IFDEF CPUI8086}
 procedure MakeCoords; near; assembler;
 asm
 {$IFDEF CPUI8086}
@@ -3010,6 +2958,7 @@ asm
 {$ENDIF}
 end;
 
+{$ENDIF}
 {$IFDEF CPUI8086}
 procedure HideGraphCursor; far; assembler;
 asm
@@ -3670,11 +3619,15 @@ procedure StdMouseHide; begin end;
 procedure StdMouseShow; begin end;
 procedure InstallMouseHandler; begin end;
 procedure UninstallMouseHandler; begin end;
-procedure StdInitEvents; begin end;
-procedure InitEvents; begin end;
+procedure StdInitEvents; begin PlatInitEvents; end;
+procedure InitEvents;
+begin
+  PlatInitEvents;
+  DetectMouse;
+end;
 procedure SetMouseSpeed(XS, YS: Byte); begin end;
-procedure StdDoneEvents; begin end;
-procedure DoneEvents; begin end;
+procedure StdDoneEvents; begin PlatDoneEvents; end;
+procedure DoneEvents; begin PlatDoneEvents; end;
 {$ENDIF}
 
 const
@@ -3706,98 +3659,36 @@ begin
   InitSysError;
 end;
 
+
 procedure FlushScreenBuffer;
-var
-  H: Windows.THandle;
-  DummyMode: Windows.DWORD;
-  BufferSize, BufferCoord: Windows.TCoord;
-  WriteRegion: Windows.TSmallRect;
-  CSBI: Windows.TConsoleScreenBufferInfo;
-  I, TotalCells: Integer;
-  Src: PWordArray;
 begin
 {$IFNDEF CPUI8086}
-  if ScreenBuffer = nil then Exit;
-  if (ConsoleOutputHandle = 0) or (ConsoleOutputHandle = Windows.INVALID_HANDLE_VALUE) then
-  begin
-    H := Windows.GetStdHandle(Windows.STD_OUTPUT_HANDLE);
-    if not Windows.GetConsoleMode(H, DummyMode) then
-      H := Windows.CreateFileA('CONOUT$', Windows.GENERIC_READ or Windows.GENERIC_WRITE,
-        Windows.FILE_SHARE_READ or Windows.FILE_SHARE_WRITE, nil, Windows.OPEN_EXISTING, 0, 0);
-    ConsoleOutputHandle := H;
-  end;
-  H := ConsoleOutputHandle;
-  if (H = 0) or (H = Windows.INVALID_HANDLE_VALUE) then Exit;
-  TotalCells := ScreenWidth * ScreenHeight;
-  if TotalCells <= 0 then Exit;
-  if TotalCells > CharInfoBufCap then
-  begin
-    if CharInfoBuf <> nil then FreeMem(CharInfoBuf, CharInfoBufCap * SizeOf(Windows.TCharInfo));
-    CharInfoBufCap := TotalCells + 1024;
-    GetMem(CharInfoBuf, CharInfoBufCap * SizeOf(Windows.TCharInfo));
-  end;
-  Src := PWordArray(ScreenBuffer);
-  for I := 0 to TotalCells - 1 do
-  begin
-    PCharInfoArray(CharInfoBuf)^[I].AsciiChar := Char(Lo(Src^[I]));
-    PCharInfoArray(CharInfoBuf)^[I].Attributes := Hi(Src^[I]);
-  end;
-  BufferSize.X := ScreenWidth;
-  BufferSize.Y := ScreenHeight;
-  BufferCoord.X := 0;
-  BufferCoord.Y := 0;
-  WriteRegion.Left := 0;
-  WriteRegion.Top := 0;
-  WriteRegion.Right := ScreenWidth - 1;
-  WriteRegion.Bottom := ScreenHeight - 1;
-  if Windows.GetConsoleScreenBufferInfo(H, CSBI) then
-  begin
-    WriteRegion.Left := CSBI.srWindow.Left;
-    WriteRegion.Top := CSBI.srWindow.Top;
-    WriteRegion.Right := CSBI.srWindow.Left + ScreenWidth - 1;
-    WriteRegion.Bottom := CSBI.srWindow.Top + ScreenHeight - 1;
-  end;
-  Windows.WriteConsoleOutputA(H, CharInfoBuf, BufferSize, BufferCoord, WriteRegion);
+  if (ScreenBuffer <> nil) and (ScreenWidth > 0) and (ScreenHeight > 0) then
+    PlatFlushScreen(PPlatWordArray(ScreenBuffer), ScreenWidth, ScreenHeight,
+                    PlatCurX, PlatCurY, PlatCurLines, False);
 {$ENDIF}
 end;
 
 function CheckScreenResize: Boolean;
 var
-  H: Windows.THandle;
-  CSBI: Windows.TConsoleScreenBufferInfo;
-  DummyMode: Windows.DWORD;
-  NewCols, NewRows: Integer;
+  NewW, NewH: Word;
 begin
   CheckScreenResize := False;
 {$IFNDEF CPUI8086}
-  if (ConsoleOutputHandle = 0) or (ConsoleOutputHandle = Windows.INVALID_HANDLE_VALUE) then
+  if PlatCheckResize(NewW, NewH) then
   begin
-    H := Windows.GetStdHandle(Windows.STD_OUTPUT_HANDLE);
-    if not Windows.GetConsoleMode(H, DummyMode) then
-      H := Windows.CreateFileA('CONOUT$', Windows.GENERIC_READ or Windows.GENERIC_WRITE,
-        Windows.FILE_SHARE_READ or Windows.FILE_SHARE_WRITE, nil, Windows.OPEN_EXISTING, 0, 0);
-    ConsoleOutputHandle := H;
-  end;
-  H := ConsoleOutputHandle;
-  if (H = 0) or (H = Windows.INVALID_HANDLE_VALUE) then Exit;
-  if not Windows.GetConsoleScreenBufferInfo(H, CSBI) then Exit;
-  NewCols := CSBI.srWindow.Right - CSBI.srWindow.Left + 1;
-  NewRows := CSBI.srWindow.Bottom - CSBI.srWindow.Top + 1;
-  if NewCols < 80 then NewCols := 80;
-  if NewRows < 25 then NewRows := 25;
-  if NewCols > 300 then NewCols := 300;
-  if NewRows > 150 then NewRows := 150;
-  if (NewCols <> ScreenWidth) or (NewRows <> ScreenHeight) then
-  begin
-    if ScreenBuffer <> nil then
-      FreeMem(ScreenBuffer, AllocatedScreenCells * 2);
-    ScreenWidth := NewCols;
-    ScreenHeight := NewRows;
-    AllocatedScreenCells := ScreenWidth * ScreenHeight;
-    GetMem(ScreenBuffer, AllocatedScreenCells * 2);
-    FillWord(ScreenBuffer^, AllocatedScreenCells, $0720);
-    ScreenResized := True;
-    CheckScreenResize := True;
+    if (NewW <> ScreenWidth) or (NewH <> ScreenHeight) then
+    begin
+      if ScreenBuffer <> nil then
+        FreeMem(ScreenBuffer, AllocatedScreenCells * 2);
+      ScreenWidth := NewW;
+      ScreenHeight := NewH;
+      AllocatedScreenCells := LongInt(ScreenWidth) * LongInt(ScreenHeight);
+      GetMem(ScreenBuffer, AllocatedScreenCells * 2);
+      FillWord(ScreenBuffer^, AllocatedScreenCells, $0720);
+      ScreenResized := True;
+      CheckScreenResize := True;
+    end;
   end;
 {$ENDIF}
 end;
@@ -3812,7 +3703,7 @@ procedure SliceYield;
 begin
 {$IFNDEF CPUI8086}
   FlushScreenBuffer;
-  Windows.Sleep(10);
+  PlatWaitEvent(10);
 {$ENDIF}
 end;
 
@@ -3839,18 +3730,10 @@ begin
   DetectMouse;
   Vesa_Found := -1;
 {$IFDEF FPC}{$IFNDEF CPUI8086}
-   { CharHeight already defaults to 16 (DRIVERS.PAS) - the standard
-     VGA 80x25 value; no BIOS byte to refresh it from on Win32. }
+  { CharHeight defaults to 16; PlatInitEvents handles terminal setup }
 {$ELSE}
   CharHeight := Mem[$40:$85];
 {$ENDIF}{$ENDIF}
-{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
-  { Ctrl+C as an ordinary keystroke, not a termination signal;
-    QuickEdit off so a future mouse click is not a text-selection
-    drag. Mouse input stays off until GetMouseEvent is real too. }
-  SetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), ENABLE_EXTENDED_FLAGS);
-{$ENDIF}
   SaveExit := ExitProc;
   ExitProc := @ExitDrivers;
 end.
-

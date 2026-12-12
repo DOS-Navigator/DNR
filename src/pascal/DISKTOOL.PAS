@@ -196,6 +196,7 @@ begin
  end;
 end;
 
+{$IFDEF CPUI8086}
 procedure SectorRead;
  label Rep;
  var Prm : SecRec;
@@ -399,6 +400,23 @@ begin
     end;
 end;
 
+{$ELSE}
+procedure SectorRead;
+begin
+  Abort := True;
+end;
+
+procedure SectorWrite;
+begin
+  Abort := True;
+end;
+
+constructor TDiskDriver.Init;
+begin
+  Fail;
+end;
+{$ENDIF}
+
 procedure FreeMem(var p : Pointer;Size : Word);
 begin
  if p = Nil then Exit;
@@ -407,27 +425,8 @@ begin
 end;
 
 function StrEq(Var a,b;Count : Word) : Boolean;
- var f : Boolean;
 begin
- asm
-   push ds
-   les  si,a
-   lds  di,b
-   xor  dx,dx
-   mov  cx,Count
-  @Loop:
-   mov al,es:[si]
-   cmp al,ds:[di]
-   jnz @Ex
-   inc di
-   inc si
-   loop @Loop
-   inc dl
-  @Ex:
-   pop ds
-   mov f,dl
- end;
- StrEq:=f;
+  StrEq := CompareByte(a, b, Count) = 0;
 end;
 
 procedure TDiskDriver.SeekFAT;
@@ -728,6 +727,7 @@ begin
 end;
 
 
+{$IFDEF CPUI8086}
  function CheckDisk;
    var RemoteDrive: Boolean;
        Removable: Boolean;
@@ -787,6 +787,13 @@ end;
     CheckDisk := On;
  end;
 
+{$ELSE}
+ function CheckDisk;
+ begin
+   CheckDisk := Off;
+ end;
+{$ENDIF}
+
 function CompareFiles(const N1, N2: String): Boolean;
   label Finish;
   const BufSize = 2048;
@@ -812,19 +819,10 @@ begin
       if I = 0 then Break;
       S1.Read(B1^, I);
       S2.Read(B2^, I);
-      asm
-        push ds
-        les  di, B1
-        lds  si, B2
-        cld
-        mov  cx, word ptr I
-        rep  cmpsb
-        pop  ds
-        jz   @1
-        xor  ax, ax
-        mov  @Result, al
-        jmp  Finish
-       @1:
+      if CompareByte(B1^, B2^, I) <> 0 then
+      begin
+        CompareFiles := False;
+        Goto Finish;
       end;
     end;
   CompareFiles := (S1.Status = stOK) and (S2.Status = stOK);

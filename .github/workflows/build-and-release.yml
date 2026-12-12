@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - toolchain-native-windows
     tags:
       - "v*"
   pull_request:
@@ -16,79 +15,189 @@ permissions:
   contents: write
 
 jobs:
-  build:
-    name: Build Native Win32 (FPC + NASM)
+  build-unix:
+    name: Build ${{ matrix.artifact }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            artifact: dn-linux-x86_64
+            target_os: linux
+            target_cpu: x86_64
+            kind: linux
+          - os: ubuntu-24.04-arm
+            artifact: dn-linux-aarch64
+            target_os: linux
+            target_cpu: aarch64
+            kind: linux
+          - os: macos-15
+            artifact: dn-macos-aarch64
+            target_os: darwin
+            target_cpu: aarch64
+            kind: macos
+          - os: macos-15-intel
+            artifact: dn-macos-x86_64
+            target_os: darwin
+            target_cpu: x86_64
+            kind: macos
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Free Pascal (Linux)
+        if: matrix.kind == 'linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fp-compiler fp-units-rtl fp-units-base
+
+      - name: Install Free Pascal (macOS)
+        if: matrix.kind == 'macos'
+        run: |
+          brew install fpc
+
+      - name: Verify FLOSS toolchain (FPC only)
+        run: |
+          fpc -iV
+          fpc -iTO
+          fpc -iTP
+
+      - name: Build portable monolithic binary
+        run: |
+          chmod +x build.sh
+          ./build.sh
+          cp -f "dist/dn-${{ matrix.target_os }}-${{ matrix.target_cpu }}" "dist/${{ matrix.artifact }}"
+          chmod +x "dist/${{ matrix.artifact }}"
+
+      - name: Verify monolithic binary in isolated directory
+        run: |
+          file "dist/${{ matrix.artifact }}"
+          if [ "${{ matrix.kind }}" = "linux" ]; then
+            ldd "dist/${{ matrix.artifact }}" || true
+          else
+            otool -L "dist/${{ matrix.artifact }}"
+          fi
+          ISO="$(mktemp -d)"
+          cp "dist/${{ matrix.artifact }}" "$ISO/dn"
+          (cd "$ISO" && ./dn --version && ./dn --help)
+          rm -rf "$ISO"
+
+      - name: Package release archive
+        run: |
+          tar -czf "dist/${{ matrix.artifact }}.tar.gz" -C dist "${{ matrix.artifact }}" -C "$PWD" README.md
+          ls -lh "dist/${{ matrix.artifact }}" "dist/${{ matrix.artifact }}.tar.gz"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            dist/${{ matrix.artifact }}
+            dist/${{ matrix.artifact }}.tar.gz
+          retention-days: 30
+
+  build-windows:
+    name: Build Windows (x86_64 & i386)
     runs-on: windows-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
-      - name: Install Free Pascal and NASM
+      - name: Install Free Pascal 3.2.2 (Win32 + Win64 cross)
+        shell: pwsh
         run: |
-          choco install freepascal nasm -y
-          $fpc = Get-ChildItem -Path "C:\", "C:\tools", "C:\Program Files" -Filter "fpc.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($fpc) {
-            Write-Host "FPC discovered at: $($fpc.DirectoryName)"
-            echo "$($fpc.DirectoryName)" >> $env:GITHUB_PATH
+          $ProgressPreference = 'SilentlyContinue'
+          choco install freepascal -y --no-progress
+          $fpcExe = Get-ChildItem -Path "C:\FPC", "C:\tools", "C:\Program Files" -Filter "fpc.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $fpcExe) { throw "fpc.exe not found after install" }
+          $fpcBin = $fpcExe.DirectoryName
+          $fpcRoot = (Get-Item $fpcBin).Parent.Parent.FullName
+          Write-Host "FPC root: $fpcRoot | bin: $fpcBin"
+          "$fpcBin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+          # Install official FPC 3.2.2 x86_64-win64 cross-compiler into same FPC root
+          $crossUrl = "https://downloads.sourceforge.net/project/freepascal/Win32/3.2.2/fpc-3.2.2.i386-win32.cross.x86_64-win64.exe"
+          $crossExe = Join-Path $env:TEMP "fpc-cross-win64.exe"
+          Invoke-WebRequest -Uri $crossUrl -OutFile $crossExe -MaximumRedirection 10
+          $proc = Start-Process -FilePath $crossExe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=`"$fpcRoot`"" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "Win64 cross-compiler installer failed with $($proc.ExitCode)" }
+          if (-not (Test-Path (Join-Path $fpcBin "ppcrossx64.exe"))) { throw "ppcrossx64.exe not found in $fpcBin" }
+
+      - name: Build portable monolithic Win32 and Win64 binaries
+        shell: cmd
+        run: |
+          call build.bat win32 || exit /b 1
+          call build.bat win64 || exit /b 1
+          copy /y dist\dn-win32-i386.exe dist\dn-windows-i386.exe >nul
+          copy /y dist\dn-win64-x86_64.exe dist\dn-windows-x86_64.exe >nul
+
+      - name: Verify monolithic binaries in isolated directories
+        shell: pwsh
+        run: |
+          foreach ($name in @("dn-windows-x86_64.exe", "dn-windows-i386.exe")) {
+            $bin = Join-Path "dist" $name
+            Get-Item $bin | Select-Object Name, Length
+            $iso = Join-Path $env:TEMP ("iso_" + [System.IO.Path]::GetRandomFileName())
+            New-Item -ItemType Directory -Force $iso | Out-Null
+            Copy-Item $bin (Join-Path $iso "dn.exe")
+            Push-Location $iso
+            & .\dn.exe --version
+            if ($LASTEXITCODE -ne 0) { throw "$name --version failed" }
+            & .\dn.exe --help | Select-Object -First 4
+            if ($LASTEXITCODE -ne 0) { throw "$name --help failed" }
+            Pop-Location
+            Remove-Item -Recurse -Force $iso
           }
-          $nasm = Get-ChildItem -Path "C:\", "C:\tools", "C:\Program Files" -Filter "nasm.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($nasm) {
-            Write-Host "NASM discovered at: $($nasm.DirectoryName)"
-            echo "$($nasm.DirectoryName)" >> $env:GITHUB_PATH
-          }
 
-      - name: Verify Toolchain
+      - name: Package release archives
+        shell: pwsh
         run: |
-          fpc -iV
-          nasm -v
+          Compress-Archive -Path "dist\dn-windows-x86_64.exe", "README.md" -DestinationPath "dist\dn-windows-x86_64.zip" -Force
+          Compress-Archive -Path "dist\dn-windows-i386.exe", "README.md" -DestinationPath "dist\dn-windows-i386.zip" -Force
+          Get-ChildItem dist\dn-windows-* | Select-Object Name, Length
 
-      - name: Compile DOS Navigator (build.bat)
-        run: |
-          cmd.exe /c "build.bat"
-
-      - name: Verify Monolithic Binary
-        run: |
-          Get-Item build\dn.exe | Select-Object Name, Length, LastWriteTime
-          cmd.exe /c "build\dn.exe /? 2>&1"
-          New-Item -ItemType Directory -Path "$env:TEMP\isolated_test" -Force
-          Copy-Item build\dn.exe "$env:TEMP\isolated_test\dn.exe"
-          cmd.exe /c "cd /d $env:TEMP\isolated_test && dn.exe /? 2>&1"
-
-      - name: Package Monolithic Binary and Archive
-        run: |
-          New-Item -ItemType Directory -Path "dist" -Force
-          Copy-Item -Path "build\dn.exe" -Destination "dist\dn.exe"
-          Copy-Item -Path "build\DN.HLP" -Destination "dist\DN.HLP" -ErrorAction SilentlyContinue
-          Copy-Item -Path "build\DNRUS.HLP" -Destination "dist\DNRUS.HLP" -ErrorAction SilentlyContinue
-          Copy-Item -Path "RESOURCE\DN.MNU" -Destination "dist\DN.MNU" -ErrorAction SilentlyContinue
-          Compress-Archive -Path "build\dn.exe", "build\DN.HLP", "build\DNRUS.HLP", "RESOURCE\DN.MNU", "README.md", "resource" -DestinationPath "dist\dn-win32-x86.zip" -Force
-          Get-ChildItem -Path "dist" | Select-Object Name, Length
-
-      - name: Upload Build Artifacts
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: dn-win32-x86-binaries
+          name: dn-windows
           path: |
-            dist/*
+            dist/dn-windows-x86_64.exe
+            dist/dn-windows-x86_64.zip
+            dist/dn-windows-i386.exe
+            dist/dn-windows-i386.zip
           retention-days: 30
 
-      - name: Publish GitHub Release (Tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
+  release:
+    name: Publish GitHub Release
+    needs: [build-unix, build-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-assets
+          sha256sum dn-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = $env:GITHUB_REF -replace 'refs/tags/', ''
-          Write-Host "Publishing GitHub Release for tag: $tag"
-          gh release view $tag >$null 2>&1
-          if ($LASTEXITCODE -eq 0) {
-            Write-Host "Release $tag exists, uploading assets with clobber..."
-            gh release upload $tag "dist\dn.exe" "dist\dn-win32-x86.zip" --clobber
-          } else {
-            Write-Host "Creating new release $tag..."
-            gh release create $tag "dist\dn.exe" "dist\dn-win32-x86.zip" `
-              --title "DOS Navigator $tag (Native Win32)" `
+          TAG="${GITHUB_REF#refs/tags/}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "DOS Navigator Revived $TAG (Cross-Platform Monolithic Binaries)" \
               --generate-notes
-          }
+          fi
