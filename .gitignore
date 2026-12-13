@@ -387,3 +387,5 @@ test_*.log
 
 # Repomix packing outputs
 repomix-output.*
+
+!src/pascal/dn.manifest
