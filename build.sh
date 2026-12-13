@@ -35,14 +35,21 @@ OUT_BIN="dist/dn-${TARGET_OS}-${TARGET_CPU}${EXE_EXT}"
 
 mkdir -p "$HOST_DIR" "$UNIT_DIR" dist
 
-FPC_COMMON="-Mtp -Ci- -Sg -Si -O2 -Xs -dDN -dFPC -Fisrc/pascal -Fusrc/pascal"
+MACOS_FLAGS=""
+if [ "$TARGET_OS" = "darwin" ] && command -v xcrun >/dev/null 2>&1; then
+    MACOS_SDK="$(xcrun --show-sdk-path 2>/dev/null || true)"
+    if [ -n "$MACOS_SDK" ]; then
+        MACOS_FLAGS="-XR${MACOS_SDK}"
+    fi
+fi
+FPC_COMMON="-Mtp -Ci- -Sg -Si -O2 -Xs -dDN -dFPC -Fisrc/pascal -Fusrc/pascal ${MACOS_FLAGS}"
 
 echo "=== Host: ${HOST_OS}-${HOST_CPU} | Target: ${TARGET_OS}-${TARGET_CPU} | FPC $("$FPC" -iV) ==="
 
 echo "=== [1/4] Building host resource & help compilers (RCP, TVHC, MKRES) ==="
 "$FPC" $FPC_COMMON -FU"$HOST_DIR" -o"${HOST_DIR}/rcp${HOST_EXT}" src/pascal/RCP.PAS
 "$FPC" $FPC_COMMON -FU"$HOST_DIR" -o"${HOST_DIR}/tvhc${HOST_EXT}" src/pascal/TVHC.PAS
-"$FPC" -O2 -Xs -FU"$HOST_DIR" -o"${HOST_DIR}/mkres${HOST_EXT}" src/pascal/MKRES.PAS
+"$FPC" -O2 -Xs $MACOS_FLAGS -FU"$HOST_DIR" -o"${HOST_DIR}/mkres${HOST_EXT}" src/pascal/MKRES.PAS
 
 echo "=== [2/4] Compiling English & Russian resources (.DLG, .LNG, .HLP) ==="
 "./${HOST_DIR}/rcp${HOST_EXT}"
@@ -53,7 +60,7 @@ echo "=== [3/4] Embedding resources into monolithic Pascal include ==="
 "./${HOST_DIR}/mkres${HOST_EXT}" build src/pascal/embedded_resources.inc
 
 echo "=== [4/4] Compiling monolithic DOS Navigator (${OUT_BIN}) ==="
-"$FPC" -T"$TARGET_OS" -P"$TARGET_CPU" $FPC_COMMON $EXTRA_FPCFLAGS -FU"$UNIT_DIR" -o"$OUT_BIN" src/pascal/DN.PAS
+"$FPC" -T"$TARGET_OS" -P"$TARGET_CPU" $FPC_COMMON -dEMBED_RESOURCES $EXTRA_FPCFLAGS -FU"$UNIT_DIR" -o"$OUT_BIN" src/pascal/DN.PAS
 cp -f "$OUT_BIN" "build/dn${EXE_EXT}"
 
 echo "=== Build succeeded ==="

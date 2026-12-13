@@ -53,10 +53,25 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq fp-compiler fp-units-rtl fp-units-base
 
-      - name: Install Free Pascal (macOS)
-        if: matrix.kind == 'macos'
+      - name: Install Free Pascal (macOS ARM64 via Homebrew)
+        if: matrix.kind == 'macos' && matrix.target_cpu == 'aarch64'
         run: |
           brew install fpc
+
+      - name: Install Free Pascal (macOS x86_64 via official FPC 3.2.2 DMG)
+        if: matrix.kind == 'macos' && matrix.target_cpu == 'x86_64'
+        run: |
+          DMG="/tmp/fpc-3.2.2.intelarm64-macosx.dmg"
+          curl -fsSL -A "Wget/1.21" -o "$DMG" "https://downloads.sourceforge.net/project/freepascal/Mac%20OS%20X/3.2.2/fpc-3.2.2.intelarm64-macosx.dmg"
+          MNT="/tmp/fpc-dmg"
+          mkdir -p "$MNT"
+          hdiutil attach "$DMG" -mountpoint "$MNT" -nobrowse -quiet
+          PKG="$(find "$MNT" -maxdepth 2 \( -name '*.pkg' -o -name '*.mpkg' \) | head -n 1)"
+          echo "Installing $PKG"
+          sudo installer -pkg "$PKG" -target /
+          hdiutil detach "$MNT" -quiet || true
+          rm -f "$DMG"
+          echo "/usr/local/bin" >> "$GITHUB_PATH"
 
       - name: Verify FLOSS toolchain (FPC only)
         run: |
@@ -109,22 +124,32 @@ jobs:
       - name: Install Free Pascal 3.2.2 (Win32 + Win64 cross)
         shell: pwsh
         run: |
-          $ProgressPreference = 'SilentlyContinue'
-          choco install freepascal -y --no-progress
-          $fpcExe = Get-ChildItem -Path "C:\FPC", "C:\tools", "C:\Program Files" -Filter "fpc.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $fpcExe) { throw "fpc.exe not found after install" }
-          $fpcBin = $fpcExe.DirectoryName
-          $fpcRoot = (Get-Item $fpcBin).Parent.Parent.FullName
-          Write-Host "FPC root: $fpcRoot | bin: $fpcBin"
-          "$fpcBin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          $fpcRoot = "C:\FPC\3.2.2"
+          $win32Exe = Join-Path $env:TEMP "fpc-3.2.2.i386-win32.exe"
+          $crossExe = Join-Path $env:TEMP "fpc-3.2.2.cross.x86_64-win64.exe"
 
-          # Install official FPC 3.2.2 x86_64-win64 cross-compiler into same FPC root
-          $crossUrl = "https://downloads.sourceforge.net/project/freepascal/Win32/3.2.2/fpc-3.2.2.i386-win32.cross.x86_64-win64.exe"
-          $crossExe = Join-Path $env:TEMP "fpc-cross-win64.exe"
-          Invoke-WebRequest -Uri $crossUrl -OutFile $crossExe -MaximumRedirection 10
-          $proc = Start-Process -FilePath $crossExe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=`"$fpcRoot`"" -Wait -PassThru
-          if ($proc.ExitCode -ne 0) { throw "Win64 cross-compiler installer failed with $($proc.ExitCode)" }
+          Write-Host "Downloading official FPC 3.2.2 Win32 installer..."
+          & curl.exe -fsSL -A "Wget/1.21" -o $win32Exe "https://downloads.sourceforge.net/project/freepascal/Win32/3.2.2/fpc-3.2.2.i386-win32.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download FPC Win32 installer" }
+
+          Write-Host "Downloading official FPC 3.2.2 Win64 cross-compiler..."
+          & curl.exe -fsSL -A "Wget/1.21" -o $crossExe "https://downloads.sourceforge.net/project/freepascal/Win32/3.2.2/fpc-3.2.2.i386-win32.cross.x86_64-win64.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download FPC Win64 cross-compiler" }
+
+          Write-Host "Installing FPC 3.2.2 Win32 into $fpcRoot..."
+          $p1 = Start-Process -FilePath $win32Exe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=`"$fpcRoot`"" -Wait -PassThru
+          if ($p1.ExitCode -ne 0) { throw "FPC Win32 installer failed with $($p1.ExitCode)" }
+
+          Write-Host "Installing FPC 3.2.2 Win64 cross-compiler into $fpcRoot..."
+          $p2 = Start-Process -FilePath $crossExe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=`"$fpcRoot`"" -Wait -PassThru
+          if ($p2.ExitCode -ne 0) { throw "FPC Win64 cross-compiler installer failed with $($p2.ExitCode)" }
+
+          $fpcExe = Get-ChildItem -Path $fpcRoot -Filter "fpc.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $fpcExe) { throw "fpc.exe not found under $fpcRoot" }
+          $fpcBin = $fpcExe.DirectoryName
+          Write-Host "FPC root: $fpcRoot | bin: $fpcBin"
           if (-not (Test-Path (Join-Path $fpcBin "ppcrossx64.exe"))) { throw "ppcrossx64.exe not found in $fpcBin" }
+          "$fpcBin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
       - name: Build portable monolithic Win32 and Win64 binaries
         shell: cmd

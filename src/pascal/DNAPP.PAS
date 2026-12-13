@@ -1142,6 +1142,7 @@ begin
   Halt(0);
 end;
 
+{$IFDEF EMBED_RESOURCES}
 {$I embedded_resources.inc}
 
 function CreateEmbeddedStream(PData: Pointer; DataSize: LongInt): PStream;
@@ -1180,6 +1181,22 @@ begin
   else
     GetEmbeddedHelpStream := CreateEmbeddedStream(@Embedded_DNHLP, Embedded_DNHLP_Size);
 end;
+{$ELSE}
+function GetEmbeddedDlgStream: PStream;
+begin
+  GetEmbeddedDlgStream := nil;
+end;
+
+function GetEmbeddedLngStream: PStream;
+begin
+  GetEmbeddedLngStream := nil;
+end;
+
+function GetEmbeddedHelpStream: PStream;
+begin
+  GetEmbeddedHelpStream := nil;
+end;
+{$ENDIF}
 
 procedure OpenResource;
  var S: String;
