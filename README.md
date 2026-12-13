@@ -74,8 +74,13 @@ GitHub Actions (`.github/workflows/build-and-release.yml`) builds and verifies p
 | Windows i386 | `dn-windows-i386.exe` | `dn-windows-i386.zip` | Native Win32 PE |
 | Linux x86_64 | `dn-linux-x86_64` | `dn-linux-x86_64.tar.gz` | Statically linked ELF |
 | Linux ARM64 | `dn-linux-aarch64` | `dn-linux-aarch64.tar.gz` | Statically linked ELF |
+| Linux i386 | `dn-linux-i386` | `dn-linux-i386.tar.gz` | Statically linked ELF |
+| Linux ARMv7 (`armhf`) | `dn-linux-armv7` | `dn-linux-armv7.tar.gz` | Statically linked ELF |
+| Linux POWER64 (`ppc64le`) | `dn-linux-ppc64le` | `dn-linux-ppc64le.tar.gz` | Statically linked ELF |
+| macOS Universal (ARM64 + x86_64) | `dn-macos-universal` | `dn-macos-universal.tar.gz` | Fat Mach-O (`libSystem` only) |
 | macOS Apple Silicon | `dn-macos-aarch64` | `dn-macos-aarch64.tar.gz` | Native Mach-O arm64 |
 | macOS Intel | `dn-macos-x86_64` | `dn-macos-x86_64.tar.gz` | Native Mach-O x86_64 |
+| FreeBSD x86_64 | `dn-freebsd-x86_64` | `dn-freebsd-x86_64.tar.gz` | Native FreeBSD ELF |
 
 ---
 

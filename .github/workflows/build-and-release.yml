@@ -117,6 +117,150 @@ jobs:
             dist/${{ matrix.artifact }}.tar.gz
           retention-days: 30
 
+  build-linux-multiarch:
+    name: Build ${{ matrix.artifact }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/386
+            artifact: dn-linux-i386
+            target_cpu: i386
+          - platform: linux/arm/v7
+            artifact: dn-linux-armv7
+            target_cpu: arm
+          - platform: linux/ppc64le
+            artifact: dn-linux-ppc64le
+            target_cpu: powerpc64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU user-mode emulation
+        uses: docker/setup-qemu-action@v3
+
+      - name: Build and verify static ELF binary inside ${{ matrix.platform }} container
+        run: |
+          docker run --rm --platform "${{ matrix.platform }}" \
+            -v "$PWD:/work" -w /work \
+            debian:trixie sh -eu -c '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update -qq
+              apt-get install -y -qq fp-compiler fp-units-rtl fp-units-base file
+              fpc -iV
+              fpc -iTO
+              fpc -iTP
+              chmod +x build.sh
+              ./build.sh
+              SRC="dist/dn-linux-${{ matrix.target_cpu }}"
+              DST="dist/${{ matrix.artifact }}"
+              if [ "$SRC" != "$DST" ]; then
+                cp -f "$SRC" "$DST"
+              fi
+              chmod +x "$DST"
+              file "$DST"
+              ldd "$DST" || true
+              ISO="$(mktemp -d)"
+              cp "$DST" "$ISO/dn"
+              (cd "$ISO" && ./dn --version && ./dn --help)
+              rm -rf "$ISO"
+              tar -czf "dist/${{ matrix.artifact }}.tar.gz" -C dist "${{ matrix.artifact }}" -C /work README.md
+              ls -lh "$DST" "dist/${{ matrix.artifact }}.tar.gz"
+            '
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            dist/${{ matrix.artifact }}
+            dist/${{ matrix.artifact }}.tar.gz
+          retention-days: 30
+
+  build-macos-universal:
+    name: Build dn-macos-universal (arm64 + x86_64)
+    needs: [build-unix]
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download macOS arm64 and x86_64 binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dn-macos-*
+          path: dist
+          merge-multiple: true
+
+      - name: Create and verify macOS Universal Mach-O binary
+        run: |
+          chmod +x dist/dn-macos-aarch64 dist/dn-macos-x86_64
+          lipo -create -output dist/dn-macos-universal dist/dn-macos-aarch64 dist/dn-macos-x86_64
+          chmod +x dist/dn-macos-universal
+          file dist/dn-macos-universal
+          lipo -info dist/dn-macos-universal
+          otool -L dist/dn-macos-universal
+          ISO="$(mktemp -d)"
+          cp dist/dn-macos-universal "$ISO/dn"
+          (cd "$ISO" && ./dn --version && ./dn --help)
+          rm -rf "$ISO"
+          tar -czf dist/dn-macos-universal.tar.gz -C dist dn-macos-universal -C "$PWD" README.md
+          ls -lh dist/dn-macos-universal dist/dn-macos-universal.tar.gz
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dn-macos-universal
+          path: |
+            dist/dn-macos-universal
+            dist/dn-macos-universal.tar.gz
+          retention-days: 30
+
+  build-freebsd:
+    name: Build dn-freebsd-x86_64
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build and verify inside FreeBSD VM
+        uses: vmactions/freebsd-vm@v1
+        with:
+          usesh: true
+          sync: rsync
+          copyback: true
+          prepare: |
+            pkg install -y fpc
+          run: |
+            set -eu
+            fpc -iV
+            fpc -iTO
+            fpc -iTP
+            chmod +x build.sh
+            ./build.sh
+            chmod +x dist/dn-freebsd-x86_64
+            file dist/dn-freebsd-x86_64
+            ldd dist/dn-freebsd-x86_64 || true
+            ISO="$(mktemp -d)"
+            cp dist/dn-freebsd-x86_64 "$ISO/dn"
+            (cd "$ISO" && ./dn --version && ./dn --help)
+            rm -rf "$ISO"
+            tar -czf dist/dn-freebsd-x86_64.tar.gz -C dist dn-freebsd-x86_64 -C "$PWD" README.md
+            ls -lh dist/dn-freebsd-x86_64 dist/dn-freebsd-x86_64.tar.gz
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dn-freebsd-x86_64
+          path: |
+            dist/dn-freebsd-x86_64
+            dist/dn-freebsd-x86_64.tar.gz
+          retention-days: 30
+
   build-windows:
     name: Build Windows (x86_64 & i386)
     runs-on: windows-latest
@@ -201,7 +345,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [build-unix, build-windows]
+    needs: [build-unix, build-linux-multiarch, build-macos-universal, build-windows, build-freebsd]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
 
@@ -212,11 +356,37 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Generate SHA256SUMS.txt
+      - name: Generate SHA256SUMS.txt and release notes
         run: |
+          TAG="${GITHUB_REF#refs/tags/}"
           cd release-assets
           sha256sum dn-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
+          printf '## DOS Navigator Revived %s — Portable Monolithic Binaries\n\n' "$TAG" > ../RELEASE_NOTES.md
+          cat >> ../RELEASE_NOTES.md <<'EOF'
+          Hardware- and vendor-agnostic standalone single-file executables compiled purely with Free Pascal (zero NASM, zero ncurses, zero external DLL/SO runtime dependencies, and all English + Russian `.DLG`/`.LNG`/`.HLP` resources embedded monolithically inside each binary).
+
+          Drop any binary into an empty directory and run it directly. Set `DNLNG=RUS` for the embedded Russian UI and CP866 glyph table.
+
+          ### Platform & Architecture Matrix
+
+          | OS | CPU Architecture | Standalone Binary | Archive | Linkage / Portability |
+          | :--- | :--- | :--- | :--- | :--- |
+          | **Linux** | `x86_64` (AMD64) | `dn-linux-x86_64` | `dn-linux-x86_64.tar.gz` | Statically linked ELF (zero libc) |
+          | **Linux** | `aarch64` (ARM64) | `dn-linux-aarch64` | `dn-linux-aarch64.tar.gz` | Statically linked ELF (zero libc) |
+          | **Linux** | `i386` (32-bit x86) | `dn-linux-i386` | `dn-linux-i386.tar.gz` | Statically linked ELF (zero libc) |
+          | **Linux** | `armv7` (`armhf` 32-bit ARM) | `dn-linux-armv7` | `dn-linux-armv7.tar.gz` | Statically linked ELF (zero libc) |
+          | **Linux** | `ppc64le` (OpenPOWER 64-bit) | `dn-linux-ppc64le` | `dn-linux-ppc64le.tar.gz` | Statically linked ELF (zero libc) |
+          | **macOS** | `universal` (ARM64 + x86_64) | `dn-macos-universal` | `dn-macos-universal.tar.gz` | Fat Mach-O (`libSystem.B.dylib` only) |
+          | **macOS** | `aarch64` (Apple Silicon) | `dn-macos-aarch64` | `dn-macos-aarch64.tar.gz` | Mach-O arm64 (`libSystem.B.dylib` only) |
+          | **macOS** | `x86_64` (Intel) | `dn-macos-x86_64` | `dn-macos-x86_64.tar.gz` | Mach-O x86_64 (`libSystem.B.dylib` only) |
+          | **Windows** | `x86_64` (64-bit; also runs on ARM64) | `dn-windows-x86_64.exe` | `dn-windows-x86_64.zip` | Standalone Win64 PE (OS APIs only) |
+          | **Windows** | `i386` (32-bit x86) | `dn-windows-i386.exe` | `dn-windows-i386.zip` | Standalone Win32 PE (OS APIs only) |
+          | **FreeBSD** | `x86_64` (amd64) | `dn-freebsd-x86_64` | `dn-freebsd-x86_64.tar.gz` | Native FreeBSD ELF |
+
+          ### Checksums
+          Verify downloads with `sha256sum -c SHA256SUMS.txt`.
+          EOF
 
       - name: Create or update GitHub Release
         env:
@@ -225,9 +395,10 @@ jobs:
           TAG="${GITHUB_REF#refs/tags/}"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" release-assets/* --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file RELEASE_NOTES.md
           else
             gh release create "$TAG" release-assets/* \
               --repo "$GITHUB_REPOSITORY" \
-              --title "DOS Navigator Revived $TAG (Cross-Platform Monolithic Binaries)" \
-              --generate-notes
+              --title "DOS Navigator Revived $TAG (11-Target Cross-Platform Monolithic Binaries)" \
+              --notes-file RELEASE_NOTES.md
           fi
