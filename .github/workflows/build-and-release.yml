@@ -83,8 +83,12 @@ jobs:
         run: |
           chmod +x build.sh
           ./build.sh
-          cp -f "dist/dn-${{ matrix.target_os }}-${{ matrix.target_cpu }}" "dist/${{ matrix.artifact }}"
-          chmod +x "dist/${{ matrix.artifact }}"
+          SRC="dist/dn-${{ matrix.target_os }}-${{ matrix.target_cpu }}"
+          DST="dist/${{ matrix.artifact }}"
+          if [ "$SRC" != "$DST" ]; then
+            cp -f "$SRC" "$DST"
+          fi
+          chmod +x "$DST"
 
       - name: Verify monolithic binary in isolated directory
         run: |

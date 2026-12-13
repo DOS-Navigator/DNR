@@ -42,6 +42,39 @@ if [ "$TARGET_OS" = "darwin" ] && command -v xcrun >/dev/null 2>&1; then
         MACOS_FLAGS="-XR${MACOS_SDK}"
     fi
 fi
+if [ "$TARGET_OS" = "darwin" ] && [ "$TARGET_CPU" = "x86_64" ]; then
+    # Xcode 16+ Mach-O assembler rejects FPC's non-private _$UNIT$_Lj* labels inside .cfi_startproc
+    # unless preceded by Mach-O .alt_entry. Wrap clang/as via FPC's -FD directory.
+    SHIM_DIR="${ROOT}/${HOST_DIR}/darwin-x64-as"
+    mkdir -p "$SHIM_DIR"
+    for TOOL in clang as; do
+        cat > "${SHIM_DIR}/${TOOL}" <<EOF
+#!/bin/sh
+for arg in "\$@"; do
+    case "\$arg" in
+        *.s)
+            if [ -f "\$arg" ] && grep -q '^_\\\$' "\$arg" 2>/dev/null; then
+                awk '
+                    /^[[:space:]]*\\.cfi_startproc/ { incfi=1 }
+                    /^[[:space:]]*\\.cfi_endproc/   { incfi=0 }
+                    incfi && /^_\\\$[A-Za-z0-9_\$]+:\$/ {
+                        sym = substr(\$0, 1, length(\$0)-1)
+                        print "\\t.alt_entry " sym
+                    }
+                    { print }
+                ' "\$arg" > "\$arg.tmp" && mv "\$arg.tmp" "\$arg"
+            fi
+            ;;
+    esac
+done
+exec /usr/bin/${TOOL} "\$@"
+EOF
+        chmod +x "${SHIM_DIR}/${TOOL}"
+    done
+    MACOS_FLAGS="${MACOS_FLAGS} -FD${SHIM_DIR}"
+    PATH="${SHIM_DIR}:${PATH}"
+    export PATH
+fi
 FPC_COMMON="-Mtp -Ci- -Sg -Si -O2 -Xs -dDN -dFPC -Fisrc/pascal -Fusrc/pascal ${MACOS_FLAGS}"
 
 echo "=== Host: ${HOST_OS}-${HOST_CPU} | Target: ${TARGET_OS}-${TARGET_CPU} | FPC $("$FPC" -iV) ==="
