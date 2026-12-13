@@ -103,18 +103,11 @@ jobs:
           (cd "$ISO" && ./dn --version && ./dn --help)
           rm -rf "$ISO"
 
-      - name: Package release archive
-        run: |
-          tar -czf "dist/${{ matrix.artifact }}.tar.gz" -C dist "${{ matrix.artifact }}" -C "$PWD" README.md
-          ls -lh "dist/${{ matrix.artifact }}" "dist/${{ matrix.artifact }}.tar.gz"
-
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: |
-            dist/${{ matrix.artifact }}
-            dist/${{ matrix.artifact }}.tar.gz
+          path: dist/${{ matrix.artifact }}
           retention-days: 30
 
   build-linux-multiarch:
@@ -166,17 +159,14 @@ jobs:
               cp "$DST" "$ISO/dn"
               (cd "$ISO" && ./dn --version && ./dn --help)
               rm -rf "$ISO"
-              tar -czf "dist/${{ matrix.artifact }}.tar.gz" -C dist "${{ matrix.artifact }}" -C /work README.md
-              ls -lh "$DST" "dist/${{ matrix.artifact }}.tar.gz"
+              ls -lh "$DST"
             '
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: |
-            dist/${{ matrix.artifact }}
-            dist/${{ matrix.artifact }}.tar.gz
+          path: dist/${{ matrix.artifact }}
           retention-days: 30
 
   build-macos-universal:
@@ -207,16 +197,13 @@ jobs:
           cp dist/dn-macos-universal "$ISO/dn"
           (cd "$ISO" && ./dn --version && ./dn --help)
           rm -rf "$ISO"
-          tar -czf dist/dn-macos-universal.tar.gz -C dist dn-macos-universal -C "$PWD" README.md
-          ls -lh dist/dn-macos-universal dist/dn-macos-universal.tar.gz
+          ls -lh dist/dn-macos-universal
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: dn-macos-universal
-          path: |
-            dist/dn-macos-universal
-            dist/dn-macos-universal.tar.gz
+          path: dist/dn-macos-universal
           retention-days: 30
 
   build-freebsd:
@@ -249,16 +236,13 @@ jobs:
             cp dist/dn-freebsd-x86_64 "$ISO/dn"
             (cd "$ISO" && ./dn --version && ./dn --help)
             rm -rf "$ISO"
-            tar -czf dist/dn-freebsd-x86_64.tar.gz -C dist dn-freebsd-x86_64 -C "$PWD" README.md
-            ls -lh dist/dn-freebsd-x86_64 dist/dn-freebsd-x86_64.tar.gz
+            ls -lh dist/dn-freebsd-x86_64
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: dn-freebsd-x86_64
-          path: |
-            dist/dn-freebsd-x86_64
-            dist/dn-freebsd-x86_64.tar.gz
+          path: dist/dn-freebsd-x86_64
           retention-days: 30
 
   build-windows:
@@ -325,22 +309,13 @@ jobs:
             Remove-Item -Recurse -Force $iso
           }
 
-      - name: Package release archives
-        shell: pwsh
-        run: |
-          Compress-Archive -Path "dist\dn-windows-x86_64.exe", "README.md" -DestinationPath "dist\dn-windows-x86_64.zip" -Force
-          Compress-Archive -Path "dist\dn-windows-i386.exe", "README.md" -DestinationPath "dist\dn-windows-i386.zip" -Force
-          Get-ChildItem dist\dn-windows-* | Select-Object Name, Length
-
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: dn-windows
           path: |
             dist/dn-windows-x86_64.exe
-            dist/dn-windows-x86_64.zip
             dist/dn-windows-i386.exe
-            dist/dn-windows-i386.zip
           retention-days: 30
 
   release:
@@ -370,19 +345,21 @@ jobs:
 
           ### Platform & Architecture Matrix
 
-          | OS | CPU Architecture | Standalone Binary | Archive | Linkage / Portability |
-          | :--- | :--- | :--- | :--- | :--- |
-          | **Linux** | `x86_64` (AMD64) | `dn-linux-x86_64` | `dn-linux-x86_64.tar.gz` | Statically linked ELF (zero libc) |
-          | **Linux** | `aarch64` (ARM64) | `dn-linux-aarch64` | `dn-linux-aarch64.tar.gz` | Statically linked ELF (zero libc) |
-          | **Linux** | `i386` (32-bit x86) | `dn-linux-i386` | `dn-linux-i386.tar.gz` | Statically linked ELF (zero libc) |
-          | **Linux** | `armv7` (`armhf` 32-bit ARM) | `dn-linux-armv7` | `dn-linux-armv7.tar.gz` | Statically linked ELF (zero libc) |
-          | **Linux** | `ppc64le` (OpenPOWER 64-bit) | `dn-linux-ppc64le` | `dn-linux-ppc64le.tar.gz` | Statically linked ELF (zero libc) |
-          | **macOS** | `universal` (ARM64 + x86_64) | `dn-macos-universal` | `dn-macos-universal.tar.gz` | Fat Mach-O (`libSystem.B.dylib` only) |
-          | **macOS** | `aarch64` (Apple Silicon) | `dn-macos-aarch64` | `dn-macos-aarch64.tar.gz` | Mach-O arm64 (`libSystem.B.dylib` only) |
-          | **macOS** | `x86_64` (Intel) | `dn-macos-x86_64` | `dn-macos-x86_64.tar.gz` | Mach-O x86_64 (`libSystem.B.dylib` only) |
-          | **Windows** | `x86_64` (64-bit; also runs on ARM64) | `dn-windows-x86_64.exe` | `dn-windows-x86_64.zip` | Standalone Win64 PE (OS APIs only) |
-          | **Windows** | `i386` (32-bit x86) | `dn-windows-i386.exe` | `dn-windows-i386.zip` | Standalone Win32 PE (OS APIs only) |
-          | **FreeBSD** | `x86_64` (amd64) | `dn-freebsd-x86_64` | `dn-freebsd-x86_64.tar.gz` | Native FreeBSD ELF |
+          No installers, no `.zip`, no `.tar.gz` — download the single standalone executable for your platform and run it directly.
+
+          | OS | CPU Architecture | Standalone Executable | Linkage / Portability |
+          | :--- | :--- | :--- | :--- |
+          | **Windows** | `x86_64` (64-bit; also runs on ARM64) | `dn-windows-x86_64.exe` | Single-file Win64 PE (OS APIs only) |
+          | **Windows** | `i386` (32-bit x86) | `dn-windows-i386.exe` | Single-file Win32 PE (OS APIs only) |
+          | **Linux** | `x86_64` (AMD64) | `dn-linux-x86_64` | Statically linked ELF (zero libc) |
+          | **Linux** | `aarch64` (ARM64) | `dn-linux-aarch64` | Statically linked ELF (zero libc) |
+          | **Linux** | `i386` (32-bit x86) | `dn-linux-i386` | Statically linked ELF (zero libc) |
+          | **Linux** | `armv7` (`armhf` 32-bit ARM) | `dn-linux-armv7` | Statically linked ELF (zero libc) |
+          | **Linux** | `ppc64le` (OpenPOWER 64-bit) | `dn-linux-ppc64le` | Statically linked ELF (zero libc) |
+          | **macOS** | `universal` (ARM64 + x86_64) | `dn-macos-universal` | Fat Mach-O (`libSystem.B.dylib` only) |
+          | **macOS** | `aarch64` (Apple Silicon) | `dn-macos-aarch64` | Mach-O arm64 (`libSystem.B.dylib` only) |
+          | **macOS** | `x86_64` (Intel) | `dn-macos-x86_64` | Mach-O x86_64 (`libSystem.B.dylib` only) |
+          | **FreeBSD** | `x86_64` (amd64) | `dn-freebsd-x86_64` | Native FreeBSD ELF |
 
           ### Checksums
           Verify downloads with `sha256sum -c SHA256SUMS.txt`.
