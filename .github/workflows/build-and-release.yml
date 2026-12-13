@@ -62,7 +62,7 @@ jobs:
         if: matrix.kind == 'macos' && matrix.target_cpu == 'x86_64'
         run: |
           DMG="/tmp/fpc-3.2.4.intelarm64-macosx.dmg"
-          curl -fsSL -A "Wget/1.21" -o "$DMG" "https://downloads.sourceforge.net/project/freepascal/Mac%20OS%20X/3.2.4/fpc-3.2.4.intelarm64-macosx.dmg"
+          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 --max-time 180 -A "Wget/1.21" -o "$DMG" "https://downloads.sourceforge.net/project/freepascal/Mac%20OS%20X/3.2.4/fpc-3.2.4.intelarm64-macosx.dmg"
           MNT="/tmp/fpc-dmg"
           mkdir -p "$MNT"
           hdiutil attach "$DMG" -mountpoint "$MNT" -nobrowse -quiet
@@ -133,11 +133,11 @@ jobs:
           $crossExe = Join-Path $env:TEMP "fpc-3.2.2.cross.x86_64-win64.exe"
 
           Write-Host "Downloading official FPC 3.2.2 Win32 installer..."
-          & curl.exe -fsSL -A "Wget/1.21" -o $win32Exe "https://downloads.sourceforge.net/project/freepascal/Win32/3.2.2/fpc-3.2.2.i386-win32.exe"
+          & curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 30 --max-time 180 -A "Wget/1.21" -o $win32Exe "https://downloads.sourceforge.net/project/freepascal/Win32/3.2.2/fpc-3.2.2.i386-win32.exe"
           if ($LASTEXITCODE -ne 0) { throw "Failed to download FPC Win32 installer" }
 
           Write-Host "Downloading official FPC 3.2.2 Win64 cross-compiler..."
-          & curl.exe -fsSL -A "Wget/1.21" -o $crossExe "https://downloads.sourceforge.net/project/freepascal/Win32/3.2.2/fpc-3.2.2.i386-win32.cross.x86_64-win64.exe"
+          & curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 30 --max-time 180 -A "Wget/1.21" -o $crossExe "https://downloads.sourceforge.net/project/freepascal/Win32/3.2.2/fpc-3.2.2.i386-win32.cross.x86_64-win64.exe"
           if ($LASTEXITCODE -ne 0) { throw "Failed to download FPC Win64 cross-compiler" }
 
           Write-Host "Installing FPC 3.2.2 Win32 into $fpcRoot..."
@@ -223,10 +223,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF#refs/tags/}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release-assets/* --clobber
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --repo "$GITHUB_REPOSITORY" --clobber
           else
             gh release create "$TAG" release-assets/* \
+              --repo "$GITHUB_REPOSITORY" \
               --title "DOS Navigator Revived $TAG (Cross-Platform Monolithic Binaries)" \
               --generate-notes
           fi
