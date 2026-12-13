@@ -1444,7 +1444,7 @@ begin
   Sel := 0;
   SetCursor(2,0);
   ShowCursor;
-  EnableMask := $FFFFFFFF;
+  EnableMask := LongInt($FFFFFFFF);
 end;
 
 constructor TCluster.Load(var S: TStream);
@@ -1458,7 +1458,7 @@ begin
   begin
     S.Read(Value, SizeOf(Word));
     S.Read(Sel, SizeOf(Integer));
-    EnableMask := $FFFFFFFF;
+    EnableMask := LongInt($FFFFFFFF);
     Options := Options or ofVersion20;
   end;
   Strings.Load(S);

@@ -589,6 +589,7 @@ const
 procedure RegisterToPrior(P: PView);
 procedure RegisterToBackground(P: PView);
 procedure Deregister(P: PView);
+procedure DoneBackground;
 procedure UpdateAll(All: Boolean);
 
 implementation
@@ -623,7 +624,7 @@ const
   ------------------------------------------------------------------ }
 
 type
-  TWordArray = array[0..16382] of Word;
+  TWordArray = array[0..{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}$FFFFFF{$ELSE}16382{$ENDIF}] of Word;
   PWordArray = ^TWordArray;
   TStatVar2 = record
     Target: PView;
@@ -2652,12 +2653,15 @@ end;
 
 begin
   TView.HandleEvent(Event);
+  if Event.What = evNothing then Exit;
   if Event.What and FocusedEvents <> 0 then
   begin
     Phase := phPreProcess;
     ForEach(@DoHandleEvent);
+    if Event.What = evNothing then Exit;
     Phase := phFocused;
     DoHandleEvent(Current);
+    if Event.What = evNothing then Exit;
     Phase := phPostProcess;
     ForEach(@DoHandleEvent);
   end else
@@ -3192,6 +3196,22 @@ begin
   if UpdatePrior <> nil then
     while I < UpdatePrior^.Count do
        if P = UpdatePrior^.At(I) then UpdatePrior^.AtDelete(I) else Inc(I);
+end;
+
+procedure DoneBackground;
+begin
+  if UpdateViews <> nil then
+  begin
+    UpdateViews^.DeleteAll;
+    Dispose(UpdateViews, Done);
+    UpdateViews := nil;
+  end;
+  if UpdatePrior <> nil then
+  begin
+    UpdatePrior^.DeleteAll;
+    Dispose(UpdatePrior, Done);
+    UpdatePrior := nil;
+  end;
 end;
 
 procedure UpdateAll;

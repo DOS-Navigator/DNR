@@ -74,7 +74,7 @@ type
 
 { THelpTopic }
 
-  TCrossRef = record
+  TCrossRef = packed record
     Ref: Word;
     Offset: Integer;
     Length: Byte;
@@ -239,7 +239,11 @@ end;
 
 begin
   DisposeParagraphs;
-  FreeMem(CrossRefs, SizeOf(TCrossRef) * NumRefs);
+  if (CrossRefs <> nil) and (NumRefs > 0) then
+  begin
+    FreeMem(CrossRefs, SizeOf(TCrossRef) * NumRefs);
+    CrossRefs := nil;
+  end;
   inherited Done
 end;
 
@@ -248,13 +252,14 @@ var
   P: PCrossRefs;
 begin
   GetMem(P, (NumRefs+1) * SizeOf(TCrossRef));
-  if NumRefs > 0 then
+  if (NumRefs > 0) and (CrossRefs <> nil) then
   begin
     Move(CrossRefs^, P^, NumRefs * SizeOf(TCrossRef));
     FreeMem(CrossRefs, NumRefs * SizeOf(TCrossRef));
   end;
-  CrossRefs^[NumRefs] := Ref;
+  CrossRefs := P;
   Inc(NumRefs);
+  CrossRefs^[NumRefs] := Ref;
 end;
 
 procedure THelpTopic.AddParagraph(P: PParagraph);
@@ -275,13 +280,18 @@ var
   P: PParagraph;
   Line: Integer;
 begin
+  Loc.X := 0;
+  Loc.Y := 0;
+  Length := 0;
+  Ref := 0;
+  if (CrossRefs = nil) or (I < 1) or (I > NumRefs) then Exit;
   ParaOffset := 0;
   CurOffset := 0;
   OldOffset := 0;
   Line := 0;
   Offset := CrossRefs^[I].Offset;
   P := Paragraphs;
-  while ParaOffset+CurOffset < Offset do
+  while (P <> nil) and (ParaOffset + CurOffset < Offset) do
   begin
     OldOffset := ParaOffset + CurOffset;
     WrapText(P^.Text, P^.Size, CurOffset, P^.Wrap);
@@ -293,7 +303,7 @@ begin
       CurOffset := 0;
     end;
   end;
-  Loc.X := Offset - OldOffset - 1;
+  if Offset > OldOffset then Loc.X := Offset - OldOffset - 1 else Loc.X := 0;
   Loc.Y := Line;
   Length := CrossRefs^[I].Length;
   Ref := CrossRefs^[I].Ref;
@@ -450,14 +460,17 @@ begin
 end;
 
 {$IFDEF FPC}
-function Scan(var P; Offset: Integer; C: Char): Integer;
+function Scan(var P; Offset, Limit: Integer; C: Char): Integer;
 var
   Buf: PByteArray;
-  I: Integer;
+  I, MaxScan: Integer;
 begin
   Buf := PByteArray(@P);
-  Scan := 256;
-  for I := 0 to 255 do
+  MaxScan := Limit - Offset;
+  if MaxScan > 256 then MaxScan := 256;
+  if MaxScan <= 0 then begin Scan := 0; Exit; end;
+  Scan := MaxScan;
+  for I := 0 to MaxScan - 1 do
     if Char(Buf^[Offset + I]) = C then
     begin
       Scan := I + 1;
@@ -482,8 +495,10 @@ end;
 {$IFDEF FPC}
 procedure TextToLine(var Text; Offset, Length: Integer; var Line: String);
 begin
+  if Length < 0 then Length := 0;
+  if Length > 255 then Length := 255;
   Line[0] := Chr(Length);
-  Move(PByteArray(@Text)^[Offset], Line[1], Length);
+  if Length > 0 then Move(PByteArray(@Text)^[Offset], Line[1], Length);
 end;
 {$ELSE}
 procedure TextToLine(var Text; Offset, Length: Integer; var Line: String);
@@ -503,12 +518,12 @@ end;
 {$ENDIF}
 
 begin
-  I := Scan(Text, Offset, #13);
+  {$IFDEF FPC}I := Scan(Text, Offset, Size, #13);{$ELSE}I := Scan(Text, Offset, #13);{$ENDIF}
   if I + Offset > Size then I := Size - Offset;
   if (I >= Width) and Wrap then
   begin
     I := Offset + Width;
-    if I > Size then I := Size
+    if I >= Size then I := Size
     else
     begin
       while (I > Offset) and not IsBlank(PCArray(@Text)^[I]) do Dec(I);
@@ -519,7 +534,7 @@ begin
     Dec(I, Offset);
   end;
   TextToLine(Text, Offset, I, Line);
-  if Line[Length(Line)] = #13 then Dec(Line[0]);
+  if (Length(Line) > 0) and (Line[Length(Line)] = #13) then Dec(Line[0]);
   Inc(Offset, I);
   WrapText := Line;
 end;
@@ -554,8 +569,8 @@ end;
 
 destructor THelpIndex.Done;
 begin
-  FreeMem(Index, SizeOf(Index^[0]) * Size);
-  FreeMem(Contexts, SizeOf(Contexts^[0]) * Size);
+  if (Index <> nil) and (Size > 0) then FreeMem(Index, SizeOf(Index^[0]) * Size);
+  if (Contexts <> nil) and (Size > 0) then FreeMem(Contexts, SizeOf(Contexts^[0]) * Size);
   inherited Done;
 end;
 
@@ -712,7 +727,7 @@ const
   InvalidText: array[1..Length(InvalidStr)] of Char = InvalidStr;
 begin
   Topic := New(PHelpTopic, Init);
-  GetMem(Para, SizeOf(Para^) + SizeOf(InvalidText));
+  GetMem(Para, SizeOf(TParagraph) + SizeOf(InvalidText));
   Para^.Size := SizeOf(InvalidText);
   Para^.Wrap := False;
   Para^.Next := nil;

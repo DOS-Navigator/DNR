@@ -75,7 +75,7 @@ EOF
     PATH="${SHIM_DIR}:${PATH}"
     export PATH
 fi
-FPC_COMMON="-Mtp -Ci- -Sg -Si -O2 -Xs -dDN -dFPC -Fisrc/pascal -Fusrc/pascal ${MACOS_FLAGS}"
+FPC_COMMON="-Mtp -CPPACKRECORD=1 -Ci- -Sg -Si -O2 -Xs -dDN -dFPC -Fisrc/pascal -Fusrc/pascal ${MACOS_FLAGS}"
 
 echo "=== Host: ${HOST_OS}-${HOST_CPU} | Target: ${TARGET_OS}-${TARGET_CPU} | FPC $("$FPC" -iV) ==="
 

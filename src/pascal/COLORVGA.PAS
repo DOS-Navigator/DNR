@@ -125,7 +125,7 @@ begin
           else
            Color2Display := OldColor;
           Message(Owner, evBroadcast, cmColorMouseSelection,
-                   Pointer(Color2Display));
+                   Pointer(PtrUInt(Color2Display)));
           DrawView;
   {        ClearEvent(Event);}
         until not MouseEvent(Event, evMouseMove);

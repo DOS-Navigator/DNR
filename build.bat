@@ -38,7 +38,7 @@ if /I "%~1"=="win64" (
 set "HOST_DIR=build\host-%HOST_OS%-%HOST_CPU%"
 set "UNIT_DIR=build\units-%TARGET_OS%-%TARGET_CPU%"
 set "OUT_BIN=dist\dn-%TARGET_OS%-%TARGET_CPU%.exe"
-set "FPC_COMMON=-Mtp -Ci- -Sg -Si -O2 -Xs -dDN -dFPC -Fisrc/pascal -Fusrc/pascal"
+set "FPC_COMMON=-Mtp -CPPACKRECORD=1 -Ci- -Sg -Si -O2 -Xs -dDN -dFPC -Fisrc/pascal -Fusrc/pascal"
 
 if not exist "%HOST_DIR%" mkdir "%HOST_DIR%"
 if not exist "%UNIT_DIR%" mkdir "%UNIT_DIR%"

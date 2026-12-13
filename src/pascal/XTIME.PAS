@@ -78,7 +78,7 @@ const
 
   MinTime = 0;               {= 00:00:00 am}
   MaxTime = 86399;           {= 23:59:59 pm}
-  BadTime = $FFFFFFFF;
+  BadTime = LongInt($FFFFFFFF);
   First2Months = 58;         {1900 was not a leap year}
   FirstDayOfWeek = Monday;   {01/01/1900 was a Monday}
 

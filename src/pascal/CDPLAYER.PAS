@@ -180,8 +180,8 @@ TYPE
     Err: _Err;
     LastShuffle: byte;
     Parm: array[ 1..3 ] of longint;
-    Parmt: longint;
-    ParmD: longint;
+    Parmt: Pointer;
+    ParmD: Pointer;
    { Parm0: string[ 10 ];
      Parm1: string[ 10 ]; }
     Parm2: string[ 20 ];
@@ -328,7 +328,7 @@ end;
 
 
 const
-  Crc32Table : array[0..255] of LongInt = (
+  Crc32Table : array[0..255] of LongWord = (
   $00000000, $77073096, $ee0e612c, $990951ba, $076dc419, $706af48f, $e963a535,
   $9e6495a3, $0edb8832, $79dcb8a4, $e0d5e91e, $97d2d988, $09b64c2b, $7eb17cbd,
   $e7b82d07, $90bf1d91, $1db71064, $6ab020f2, $f3b97148, $84be41de, $1adad47d,
@@ -375,7 +375,7 @@ function UpdateCrc32(CurByte : Byte; CurCrc : LongInt) : LongInt;
   {-Returns an updated crc32}
 
   (* Model for inline code below
-  UpdateCrc32 := Crc32Table[Byte(CurCrc xor LongInt(CurByte))] xor
+  UpdateCrc32 := LongInt(Crc32Table[Byte(CurCrc xor LongInt(CurByte))]) xor
                  ((CurCrc shr 8) and $00FFFFFF);
   *)
 
@@ -383,7 +383,7 @@ function UpdateCrc32(CurByte : Byte; CurCrc : LongInt) : LongInt;
 begin
   { The original TP Inline() machine code implements exactly the
     'model' expression the author left in the comment above. }
-  UpdateCrc32 := Crc32Table[Byte(CurCrc xor LongInt(CurByte))] xor
+  UpdateCrc32 := LongInt(Crc32Table[Byte(CurCrc xor LongInt(CurByte))]) xor
                  ((CurCrc shr 8) and $00FFFFFF);
 end;
 {$ELSE}
@@ -1586,7 +1586,7 @@ begin
       2: Parm2 := GetString(dlCDDiskTime);
       3: Parm2 := GetString(dlCDDiskLeft);
     end;
-    Parmt := Longint( @Parm2 );
+    Parmt := @Parm2;
     with Info1^ do begin
       GrowTo( Length( Parm2 ), 1 );
       SetData( ParmT );
@@ -1599,7 +1599,7 @@ begin
      else Tdscr := '';
       if Descr^.Count=0 then Tdscr := '';
      if Pos(';',Tdscr)>0 then system.Delete(Tdscr,Pos(';',Tdscr),255);
-     ParmD := Longint( @TrkDescr );
+     ParmD := @TrkDescr;
      if TrkDescr<>Tdscr then
       begin
         TrkDescr := Tdscr ;

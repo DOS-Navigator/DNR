@@ -172,6 +172,7 @@ var
 
 
 procedure InitDrivers;
+procedure DoneDrivers;
 procedure InitEvents;
 {procedure InitMouse;}
 procedure DoneEvents;
@@ -1417,6 +1418,13 @@ begin
     FreeMem(ScreenBuffer, AllocatedScreenCells * 2);
     ScreenBuffer := nil;
     AllocatedScreenCells := 0;
+  end;
+  if (UserScreen <> nil) and (UserScreenSize > 0) then
+  begin
+    FreeMem(UserScreen, UserScreenSize);
+    UserScreen := nil;
+    UserScreenSize := 0;
+    ScreenSaved := False;
   end;
 end;
 {$ENDIF}
@@ -3657,6 +3665,25 @@ begin
   ErrWndTitle := NewStr(GetString(dlCE_ErrWndTitle));
 
   InitSysError;
+end;
+
+procedure DoneDrivers;
+var I: Integer;
+begin
+  if not DriversInit then Exit;
+  DriversInit := False;
+  for I := 0 to CE_LastMsg do
+  begin
+    DisposeStr(CE_Messages[I]);
+    CE_Messages[I] := nil;
+  end;
+  for I := 1 to 3 do
+  begin
+    DisposeStr(CE_Buttons[I]);
+    CE_Buttons[I] := nil;
+  end;
+  DisposeStr(ErrWndTitle);
+  ErrWndTitle := nil;
 end;
 
 

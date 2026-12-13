@@ -11,6 +11,7 @@ unit DNPlat;
 {$IFDEF FPC}
   {$MODE OBJFPC}
   {$H-}
+  {$PACKRECORDS C}
 {$ENDIF}
 
 interface
@@ -982,7 +983,6 @@ var
 begin
   P := Path;
   if P = '' then P := '.';
-  if Length(P) > 259 then SetLength(P, 259);
   Move(P[1], DirZ[0], Length(P));
   DirZ[Length(P)] := #0;
   Avail := 0; Total := 0; TotalFree := 0;
@@ -1003,7 +1003,6 @@ var
 begin
   P := Path;
   if P = '' then P := '.';
-  if Length(P) > 259 then SetLength(P, 259);
   Move(P[1], DirZ[0], Length(P));
   DirZ[Length(P)] := #0;
   Avail := 0; Total := 0; TotalFree := 0;

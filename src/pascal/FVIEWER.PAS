@@ -84,7 +84,7 @@ type
     FilePos, FileSize, NumLines: LongInt;
     Cur: TPoint;
     Info: PView;
-    BufPos: Word;
+    BufPos: LongInt;
     BufSize: LongInt;
     BufLines, MaxLines: Integer;
     KillAfterUse, IsValid, QuickView, Loaded, HexEdit, BufModified: Boolean;
@@ -510,7 +510,7 @@ begin
                   else Value := Longint( Longint( MaxV div Longint(Size.Y-2)) * SP );
                 if Size.Y*4 > MaxV then Value:=0;
                 DrawView;
-                Message(Owner, evCommand, cmScrollBarChanged, Pointer(Value));
+                Message(Owner, evCommand, cmScrollBarChanged, Pointer(PtrUInt(Value)));
                Exit;
                end;
 
@@ -861,14 +861,25 @@ begin
    DisableCommands([cmUnwrap]);
    HexPos := (Size.X - 12) div 4; if HexPos <= 0 then HexPos := 1;
    XDelta := 0;
-   while (LongInt(Cur.Y * HexPos) + BufPos + FilePos >= FileSize) do Dec(Cur.Y);
-   while (LongInt(Cur.Y * HexPos) + BufPos + FilePos + Cur.X div (Byte(HexEdit)+1) >= FileSize) do Dec(Cur.X);
+   if FileSize <= 0 then
+    begin
+     Cur.X := 0;
+     Cur.Y := 0;
+    end
+   else
+    begin
+     while (LongInt(Cur.Y * HexPos) + BufPos + FilePos >= FileSize) do Dec(Cur.Y);
+     while (Cur.X > 0) and (LongInt(Cur.Y * HexPos) + BufPos + FilePos + Cur.X div (Byte(HexEdit)+1) >= FileSize) do Dec(Cur.X);
+    end;
    if Cur.Y < 0 then
     begin
      W := -Cur.Y;
      Cur.Y := 0;
-     CountUp(W);
-     Exit;
+     if (BufPos > 0) or (FilePos > 0) then
+      begin
+       CountUp(W);
+       Exit;
+      end;
     end;
    if Cur.Y >= Size.Y then
     begin

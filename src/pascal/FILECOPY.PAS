@@ -1261,7 +1261,7 @@ var  ReadStream:  file;
          P: PLine;
          A,BB: LongInt;
          F: File;
-         PS: Array[1..2] of Pointer;
+         PS: packed record Drv: LongInt; Name: PString; end;
          S1: PathStr;
          BufCrc : word ;
          Created: Boolean;
@@ -1456,8 +1456,8 @@ const
 
                   if (CopyOptions and cpoCheckFree <> 0) and (Disk_Free(Drv) < P^.Size) then
                    begin
-                     Byte(PS[1]) := Drv+64;
-                     PS[2] := P^.OldName;
+                     PS.Drv := LongInt(Drv + 64);
+                     PS.Name := P^.OldName;
                      Assign(WriteStream, '');
                      ForceDispatch;
                      CopyCancel := Msg(erNotDiskSpace1, @PS, mfError+mfYesButton+mfNoButton) <> cmYes;

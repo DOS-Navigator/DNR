@@ -112,6 +112,7 @@ type
 procedure AddToDirectoryHistory(S: String);
 procedure SaveCommands(var S: TStream);
 procedure LoadCommands(var S: TStream);
+procedure DoneCommands;
 procedure CmdHistory;
 procedure InitCommands;
 function  DirHistoryMenu: String;
@@ -372,9 +373,18 @@ begin
  if InterfaceData.Options and ouiTrackViewers <> 0 then S.Put(ViewHistory) else S.Put(nil);
 end;
 
+procedure DoneCommands;
+begin
+  if CmdStrings <> nil then begin Dispose(CmdStrings, Done); CmdStrings := nil; end;
+  if DirHistory <> nil then begin Dispose(DirHistory, Done); DirHistory := nil; end;
+  if EditHistory <> nil then begin Dispose(EditHistory, Done); EditHistory := nil; end;
+  if ViewHistory <> nil then begin Dispose(ViewHistory, Done); ViewHistory := nil; end;
+end;
+
 procedure LoadCommands(var S: TStream);
  var I: Integer;
 begin
+ DoneCommands;
  CmdStrings := PCollection(S.Get);
  DirHistory := PCollection(S.Get);
  EditHistory := PCollection(S.Get);

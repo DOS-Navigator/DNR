@@ -999,7 +999,7 @@ begin
 
   FmtUserDefined := False;
 
-  TAB[0] := $83FE9B00 ;
+  TAB[0] := LongInt($83FE9B00) ;
   Tab[1] := $16bacde7 ;
   Tab[2] := $08c7a1c5 ;
   Tab[3] := $19b86e07 ;
@@ -1080,6 +1080,7 @@ begin
  end;
 {$ENDIF}
  inherited Done;
+ DoneCommands;
 {$IFDEF Modem}
  SetBlink(StartupData.Unload and osuBlinking <> 0);
  DeallocateScrollBk ;

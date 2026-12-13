@@ -115,10 +115,10 @@ type
 { General arrays }
 
   PByteArray = ^TByteArray;
-  TByteArray = array[0..32767] of Byte;
+  TByteArray = array[0..{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}$FFFFFF{$ELSE}32767{$ENDIF}] of Byte;
 
   PWordArray = ^TWordArray;
-  TWordArray = array[0..16383] of Word;
+  TWordArray = array[0..{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}$FFFFFF{$ELSE}16383{$ENDIF}] of Word;
 
 { TObject base object }
 
@@ -3366,7 +3366,8 @@ end;
 
 destructor TStringList.Done;
 begin
-  FreeMem(Index, IndexSize * SizeOf(TStrIndexRec));
+  if (Index <> nil) and (IndexSize > 0) then FreeMem(Index, IndexSize * SizeOf(TStrIndexRec));
+  Index := nil;
 end;
 
 function TStringList.Get(Key: Word): String;
@@ -3380,12 +3381,15 @@ var
 begin
   for I := 0 to IndexSize - 1 do
   begin
-    Skip := Key - Index^[I].Key;
-    if Skip < Index^[I].Count then
+    if Key >= Index^[I].Key then
     begin
-      ReadStr(S, Index^[I].Offset, Skip);
-      Get := S;
-      Exit;
+      Skip := Key - Index^[I].Key;
+      if Skip < Index^[I].Count then
+      begin
+        ReadStr(S, Index^[I].Offset, Skip);
+        Get := S;
+        Exit;
+      end;
     end;
   end;
   Get := '';

@@ -95,6 +95,7 @@ type
         constructor Load(var S: TStream);
         procedure Store(var S: TStream);
         constructor Init;
+        destructor Done; virtual;
         function Detect: Boolean; virtual;
         procedure GetFile; virtual;
         function GetID: Byte; virtual;
@@ -417,6 +418,7 @@ const
 
 
 procedure LoadArchiveSet;
+procedure DoneArchives;
 Procedure ReadArcList;
 Function  DetectArchive: PArjArchive;
 Procedure SetupArchive(ArchCommand: Word);
@@ -1247,7 +1249,7 @@ type
       ID: Array[1..5] of Char;
      end;
 
-const ZOOID = $FDC4A7DC;
+const ZOOID = LongInt($FDC4A7DC);
 
 Function TZOOArchive.Detect;
 label 1;
@@ -2361,7 +2363,7 @@ constructor TUserSaver.Load;
 begin
   inherited Load(S);
   S.Read(SSize, 4*SizeOf(Integer)+SizeOf(Boolean));
-  if UserScreen = nil then FreeMem(UserScreen, UserScreenSize);
+  if (UserScreen <> nil) and (UserScreenSize > 0) then begin FreeMem(UserScreen, UserScreenSize); UserScreen := nil; end;
   UserScreenSize := SSize;
   UserScreenWidth := SWidth;
   UserScreen := MemAlloc(SSize);
@@ -2978,5 +2980,29 @@ begin
   ShowMouse;
 end;
 
+destructor TARJArchive.Done;
+begin
+  DisposeStr(Packer);
+  DisposeStr(UnPacker);
+  DisposeStr(Extract);
+  DisposeStr(ExtractWP);
+  DisposeStr(Add);
+  DisposeStr(Move);
+  DisposeStr(Garble);
+  DisposeStr(Delete);
+  DisposeStr(Test);
+  DisposeStr(IncludePaths);
+  DisposeStr(ExcludePaths);
+  DisposeStr(ForceMode);
+  DisposeStr(NormalCompression);
+  DisposeStr(FastCompression);
+  DisposeStr(UltraCompression);
+  inherited Done;
+end;
+
+procedure DoneArchives;
+begin
+  if Archives <> nil then begin Dispose(Archives, Done); Archives := nil; CurrentArchive := nil; end;
+end;
 
 end.

@@ -153,6 +153,7 @@ end;
 
 function  TCollector.At;
 begin
+  At := nil;
 end;
 
 procedure TCollector.AtInsert;

@@ -616,7 +616,7 @@ procedure   TFormatter.UpdateParams;
 
 
   Message(FormatBox, evBroadcast, cmStatusUpdate, nil);
-  Message(FormatBox, evBroadcast, cmUpdateGauge, Pointer(I_formatted));
+  Message(FormatBox, evBroadcast, cmUpdateGauge, Pointer(PtrUInt(I_formatted)));
 
 {$IFDEF CPUI8086}
   asm
@@ -750,7 +750,7 @@ Procedure   TFormatter.SetData;
   var P,S,D : byte ;
 
       MSG    :  string ;
-      DatArr :  array [1..6] of longint;
+      DatArr : packed record Drv: LongInt; S2, S4, S3, S5, S6: Pointer; end;
 
       S1,S2,S3,S4,S5,S6 : string[40] ;
 
@@ -884,26 +884,26 @@ Procedure   TFormatter.SetData;
                 S3 := S3 + ' with optimize'  else
                 S3 := S3+ #0'             ' ;
 
-          DatArr[1] := Longint ( 65 + DrvNum ); { Drive A: B: }
-          DatArr[2] := Longint ( @S2 ) ;        { System }
+          DatArr.Drv := Longint ( 65 + DrvNum ); { Drive A: B: }
+          DatArr.S2 := @S2;                     { System }
 
 
           S4 :=  FileSizeStr( Longint( Tracks )
            * Sectors * Heads * Boots.Ssize div 1024  )+' K';
 
-          DatArr[3] := Longint ( @S4 ) ;    { Size 1200K }
+          DatArr.S4 := @S4;                 { Size 1200K }
 
-          DatArr[4] := Longint ( @S3 ) ;    { }
+          DatArr.S3 := @S3;                 { }
 
 
-          DatArr[5] := Longint ( @S5 ) ;    { }
+          DatArr.S5 := @S5;                 { }
 
           S5 := FormatDialogData.Field3 ;
           FVlabel := '';
 
           if S5 = '' then
           S5 := 'No volume label' else
-            formatStr(FVlabel,'%-11s', DatArr[5]);
+            formatStr(FVlabel,'%-11s', DatArr.S5);
 
 
           S6 := '';
@@ -912,7 +912,7 @@ Procedure   TFormatter.SetData;
              S6 := 'Mark full track' ;
 
 
-          DatArr[6] := Longint ( @S6 ) ;
+          DatArr.S6 := @S6;
 
             formatStr(MSG,
 

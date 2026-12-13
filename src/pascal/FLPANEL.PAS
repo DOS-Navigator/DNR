@@ -899,10 +899,12 @@ begin
      begin
       MoveChar(B, ' ', C1, Size.X);
       C3 := GetColor($0302);
-      if PF^.Size = 0 then S := '100%' else S := ItoS(Percent(PF^.Size, PF^.PSize))+'%';
       if Panel^.ScrollBar^.Value < Panel^.Files^.Count then
-         MoveCStr(B, GetString(dlArcPSize) + ' ' + AddSpace(FStr(PF^.PSize),14) +
-                  GetString(dlArcRatio) + S, C3);
+       begin
+        if PF^.Size = 0 then S := '100%' else S := ItoS(Percent(PF^.Size, PF^.PSize))+'%';
+        MoveCStr(B, GetString(dlArcPSize) + ' ' + AddSpace(FStr(PF^.PSize),14) +
+                 GetString(dlArcRatio) + S, C3);
+       end;
       WriteLine(0,Y,Size.X,1,B);
       Inc(Y);
      end;
@@ -912,7 +914,7 @@ begin
   begin
 1:
     C3 := GetColor($0302);
-    MoveChar(B, ' ', C3, Size.X);
+    MoveChar(B, ' ', Lo(C3), Size.X);
     if Panel^.SelNum = 0 then S := GetString(dlNoFilesSelected)
      else begin
            if (Panel^.SelectedLen = Panel^.PackedLen) or (Panel^.Drive^.DriveType <> dtArc) then
@@ -930,7 +932,7 @@ begin
  if Panel^.PanelFlags and fmiTotals <> 0 then
   begin
     C3 := GetColor($504);
-    MoveChar(B, ' ', C3, Size.X);
+    MoveChar(B, ' ', Lo(C3), Size.X);
     I := (Size.X - CStrLen(Panel^.TotalInfo)) div 2; if I < 0 then I := 0;
     MoveCStr(B[I], Panel^.TotalInfo, C3);
     WriteLine(0,Y,Size.X,1,B);
@@ -940,7 +942,7 @@ begin
  if Panel^.PanelFlags and fmiFree <> 0 then
   begin
     C3 := GetColor($706);
-    MoveChar(B, ' ', C3, Size.X);
+    MoveChar(B, ' ', Lo(C3), Size.X);
     I := (Size.X - CStrLen(Panel^.FreeSpace)) div 2; if I < 0 then I := 0;
     MoveCStr(B[I], Panel^.FreeSpace, C3);
     WriteLine(0,Y,Size.X,1,B);

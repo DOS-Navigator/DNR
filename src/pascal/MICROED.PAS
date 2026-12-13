@@ -504,6 +504,7 @@ begin
     GetEvent(Event);
     if Event.What <> evNothing then HandleEvent(Event);
   until ModalEnd;
+  Execute := cmOK;
 end;
 
 
@@ -2147,6 +2148,7 @@ end;
 
 function TFileEditor.HandleCommand;
 begin
+  HandleCommand := False;
 end;
 
 procedure TFileEditor.HandleEvent;
@@ -3442,7 +3444,7 @@ begin
  end;
 end;
 
-type  ByteArray = Array[1..2] of Byte;
+type  ByteArray = Array[1..{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}65535{$ELSE}2{$ENDIF}] of Byte;
       PByteArray = ^ByteArray;
 const FBufSize = 4096;
 
@@ -3474,11 +3476,11 @@ function TFileEditor.ReadBlock;
  procedure CountLines;
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
   var
-    PB: PByteArray;
+    PB: Objects.PByteArray;
     Idx, Remaining: LongInt;
  begin
   if J <= 0 then Exit;
-  PB := PByteArray(B);
+  PB := Objects.PByteArray(B);
   Idx := 0;
   Remaining := J;
   while Remaining > 0 do
@@ -3546,14 +3548,14 @@ function TFileEditor.ReadBlock;
       C: Char;
       WC: Boolean;
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
-      PB: PByteArray;
+      PB: Objects.PByteArray;
       ByteVal: Byte;
 {$ENDIF}
  begin
   WC := WasCR;
   K := 1; P := B; L := J;
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
-  PB := PByteArray(B);
+  PB := Objects.PByteArray(B);
   repeat
     MMM := ST;
     while K <= J do

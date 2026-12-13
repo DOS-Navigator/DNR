@@ -357,7 +357,7 @@ begin
   if SelType = csForeground then
     Msg := cmColorForegroundChanged else
     Msg := cmColorBackgroundChanged;
-  Message(Owner, evBroadcast, Msg, Pointer(Color));
+  Message(Owner, evBroadcast, Msg, Pointer(PtrUInt(Color)));
 end;
 
 begin
@@ -480,9 +480,9 @@ end;
 procedure TMonoSelector.NewColor;
 begin
   Message(Owner, evBroadcast, cmColorForegroundChanged,
-    Pointer(Value and $0F));
+    Pointer(PtrUInt(Value and $0F)));
   Message(Owner, evBroadcast, cmColorBackgroundChanged,
-    Pointer((Value shr 4) and $0F));
+    Pointer(PtrUInt((Value shr 4) and $0F)));
 end;
 
 procedure TMonoSelector.Press(Item: Integer);
@@ -549,10 +549,10 @@ procedure T_BWSelector.NewColor;
 begin
   if SelType=csForeground  then
     Message(Owner, evBroadcast, cmColorForegroundChanged,
-      Pointer(Value and $0F))
+      Pointer(PtrUInt(Value and $0F)))
    else
     Message(Owner, evBroadcast, cmColorBackgroundChanged,
-     Pointer(Value and $0F));
+     Pointer(PtrUInt(Value and $0F)));
 end;
 
 
@@ -614,7 +614,7 @@ end;
 procedure TColorDisplay.SetColor(var AColor: Byte);
 begin
   Color := @AColor;
-  Message(Owner, evBroadcast, cmColorSet, Pointer(Color^));
+  Message(Owner, evBroadcast, cmColorSet, Pointer(PtrUInt(Color^)));
   DrawView;
 end;
 
@@ -894,14 +894,14 @@ var
   CurItem: PColorItem;
 begin
   TListViewer.FocusItem(Item);
-  Message(Owner, evBroadcast, cmSaveColorIndex, Pointer(Item));
+  Message(Owner, evBroadcast, cmSaveColorIndex, Pointer(PtrUInt(Item)));
   CurItem := Items;
   while Item > 0 do
   begin
     CurItem := CurItem^.Next;
     Dec(Item);
   end;
-  Message(Owner, evBroadcast, cmNewColorIndex, Pointer(CurItem^.Index));
+  Message(Owner, evBroadcast, cmNewColorIndex, Pointer(PtrUInt(CurItem^.Index)));
 end;
 
 function TColorItemList.GetText(Item: Integer; MaxLen: Integer): String;

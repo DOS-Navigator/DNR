@@ -186,7 +186,8 @@ begin
         then C := SelKeyword
         else C := Keyword;
       for J := 0 to L-1 do
-        WordRec(B[KeyPoint.X - Pos.X + J]).Hi := C;
+        if (KeyPoint.X - Pos.X + J >= 0) and (KeyPoint.X - Pos.X + J <= High(B)) then
+          WordRec(B[KeyPoint.X - Pos.X + J]).Hi := C;
       Inc(KeyCount);
       if KeyCount <= Topic^.GetNumCrossRefs then
         Topic^.GetCrossRef(KeyCount, KeyPoint, KeyLength, KeyRef)

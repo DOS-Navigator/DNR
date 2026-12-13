@@ -1691,7 +1691,7 @@ begin
    R.Session := Word(Session);
    R.IcoN := @IcoName[1];
    R.TermQ := 0;
-   LongInt(R.Env) := 0;
+   R.Env := nil;
    P := @R;
 {$IFDEF CPUI8086}
    asm

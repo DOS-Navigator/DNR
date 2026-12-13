@@ -263,6 +263,7 @@ type
 procedure UpdateWriteView(P: Pointer);
 procedure InitStringCache;
 procedure OpenResource;
+procedure DoneResources;
 function ExecResource( Key: TDlgIdx; var Data): Word;
 function LoadResource( Key: TDlgIdx ): PObject;
 function GlobalMessage(What, Command: Word; InfoPtr: Pointer):pointer;
@@ -1042,11 +1043,14 @@ end;
 
 destructor TApplication.Done;
 begin
-  if LStringList <> nil then Dispose(LStringList, Done);
-  if LngStream <> nil then Dispose(LngStream, Done);
-  if Resource <> nil then Dispose(Resource, Done);
+  if StringCache <> nil then begin Dispose(StringCache, Done); StringCache := nil; end;
+  if LStringList <> nil then begin Dispose(LStringList, Done); LStringList := nil; end;
+  if LngStream <> nil then begin Dispose(LngStream, Done); LngStream := nil; end;
+  if Resource <> nil then begin Dispose(Resource, Done); Resource := nil; ResourceStream := nil; end;
   TProgram.Done;
+  DoneBackground;
   DoneHistory;
+  DoneDrivers;
   DoneSysError;
   DoneEvents;
   DoneVideo;
@@ -1540,6 +1544,14 @@ end;
 begin
   DoGet;
   InitDrivers;
+end;
+
+procedure DoneResources;
+begin
+  if StringCache <> nil then begin Dispose(StringCache, Done); StringCache := nil; end;
+  if Resource <> nil then begin Dispose(Resource, Done); Resource := nil; ResourceStream := nil; end;
+  if LStringList <> nil then begin Dispose(LStringList, Done); LStringList := nil; end;
+  if LngStream <> nil then begin Dispose(LngStream, Done); LngStream := nil; end;
 end;
 
 end.

@@ -643,6 +643,7 @@ end;
 function TGrabber.Execute;
  var E: TEvent;
 begin
+   Execute := cmOK;
    ModalEnd := Off;
    DrawView;
    repeat

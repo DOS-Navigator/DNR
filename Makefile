@@ -19,7 +19,7 @@ EXE_EXT   := $(if $(filter win32 win64,$(TARGET_OS)),.exe,)
 OUT_NAME  := dn-$(TARGET_OS)-$(TARGET_CPU)$(EXE_EXT)
 OUT_BIN   := $(DIST_DIR)/$(OUT_NAME)
 
-FPC_COMMON := -Mtp -Ci- -Sg -Si -O2 -Xs -dDN -dFPC -Fisrc/pascal -Fusrc/pascal
+FPC_COMMON := -Mtp -CPPACKRECORD=1 -Ci- -Sg -Si -O2 -Xs -dDN -dFPC -Fisrc/pascal -Fusrc/pascal
 FPC_TARGET := -T$(TARGET_OS) -P$(TARGET_CPU) $(FPC_COMMON) -dEMBED_RESOURCES -FU$(UNIT_DIR) $(EXTRA_FPCFLAGS)
 
 .PHONY: all clean verify resources
