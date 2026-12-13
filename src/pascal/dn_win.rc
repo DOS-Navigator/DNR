@@ -1,0 +1,31 @@
+1 24 "dn.manifest"
+
+1 VERSIONINFO
+FILEVERSION     1,51,14,0
+PRODUCTVERSION  1,51,14,0
+FILEFLAGSMASK   0x3FL
+FILEFLAGS       0x0L
+FILEOS          0x40004L
+FILETYPE        0x1L
+FILESUBTYPE     0x0L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName",      "DOS Navigator Revived (based on RIT Research Labs)"
+      VALUE "FileDescription",  "DOS Navigator Revived (DNR) Console File Manager"
+      VALUE "FileVersion",      "1.51.14.0"
+      VALUE "InternalName",     "dn"
+      VALUE "LegalCopyright",   "Copyright (C) 1991-1999 RIT Research Labs; DNR Contributors"
+      VALUE "OriginalFilename", "dn.exe"
+      VALUE "ProductName",      "DOS Navigator Revived"
+      VALUE "ProductVersion",   "1.51.14"
+      VALUE "Comments",         "https://github.com/DOS-Navigator/DNR"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END

@@ -75,7 +75,9 @@ echo [3/4] Embedding resources into monolithic Pascal include...
 if errorlevel 1 exit /b 1
 
 echo [4/4] Compiling monolithic binary (%OUT_BIN%)...
-fpc -T%TARGET_OS% -P%TARGET_CPU% %FPC_COMMON% -dEMBED_RESOURCES %EXTRA_FPCFLAGS% -FU"%UNIT_DIR%" -o"%OUT_BIN%" src\pascal\DN.PAS
+windres -I src/pascal -i src/pascal/dn_win.rc -O res -o build/dn_win.res
+if errorlevel 1 exit /b 1
+fpc -T%TARGET_OS% -P%TARGET_CPU% %FPC_COMMON% -Fibuild -dEMBED_RESOURCES -dDN_WIN_RES %EXTRA_FPCFLAGS% -FU"%UNIT_DIR%" -o"%OUT_BIN%" src\pascal\DN.PAS
 if errorlevel 1 exit /b 1
 
 copy /y "%OUT_BIN%" build\dn.exe >nul

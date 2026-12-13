@@ -13,6 +13,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   build-unix:
@@ -296,7 +298,16 @@ jobs:
         run: |
           foreach ($name in @("dn-windows-x86_64.exe", "dn-windows-i386.exe")) {
             $bin = Join-Path "dist" $name
-            Get-Item $bin | Select-Object Name, Length
+            $item = Get-Item $bin
+            $item | Select-Object Name, Length
+            $vi = $item.VersionInfo
+            Write-Host "  ProductName=$($vi.ProductName) | FileVersion=$($vi.FileVersion) | Desc=$($vi.FileDescription)"
+            if ([string]::IsNullOrWhiteSpace($vi.ProductName)) { throw "$name missing PE VERSIONINFO" }
+            $bytes = [System.IO.File]::ReadAllBytes($bin)
+            $peOff = [BitConverter]::ToInt32($bytes, 0x3C)
+            $dllChars = [BitConverter]::ToUInt16($bytes, $peOff + 24 + 70)
+            Write-Host ("  PE DllCharacteristics=0x{0:X4} (DYNAMICBASE={1}, NXCOMPAT={2})" -f $dllChars, (($dllChars -band 0x0040) -ne 0), (($dllChars -band 0x0100) -ne 0))
+            if (($dllChars -band 0x0140) -ne 0x0140) { throw "$name missing DYNAMICBASE/NXCOMPAT" }
             $iso = Join-Path $env:TEMP ("iso_" + [System.IO.Path]::GetRandomFileName())
             New-Item -ItemType Directory -Force $iso | Out-Null
             Copy-Item $bin (Join-Path $iso "dn.exe")
@@ -307,6 +318,40 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "$name --help failed" }
             Pop-Location
             Remove-Item -Recurse -Force $iso
+          }
+
+      - name: Upload unsigned Windows artifact for SignPath (when configured)
+        if: startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != ''
+        id: upload-unsigned-windows
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-windows
+          path: |
+            dist/dn-windows-x86_64.exe
+            dist/dn-windows-i386.exe
+          retention-days: 1
+
+      - name: Sign Windows binaries with SignPath Foundation (when configured)
+        if: startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'dnr' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.upload-unsigned-windows.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist-signed
+
+      - name: Replace unsigned binaries with Authenticode-signed outputs (when configured)
+        if: startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != ''
+        shell: pwsh
+        run: |
+          Get-ChildItem -Path dist-signed -Filter "dn-windows-*.exe" -Recurse | ForEach-Object {
+            Copy-Item $_.FullName (Join-Path "dist" $_.Name) -Force
+            $sig = Get-AuthenticodeSignature (Join-Path "dist" $_.Name)
+            Write-Host "$($_.Name): Authenticode Status=$($sig.Status) Subject=$($sig.SignerCertificate.Subject)"
+            if ($sig.Status -ne "Valid") { throw "Authenticode signature invalid for $($_.Name): $($sig.Status)" }
           }
 
       - name: Upload artifact
@@ -328,41 +373,48 @@ jobs:
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: dn-*
           path: release-assets
           merge-multiple: true
+
+      - name: Generate build provenance attestations (SLSA)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release-assets/dn-*
 
       - name: Generate SHA256SUMS.txt and release notes
         run: |
           TAG="${GITHUB_REF#refs/tags/}"
+          BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
           cd release-assets
           sha256sum dn-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
-          printf '## DOS Navigator Revived %s — Portable Monolithic Binaries\n\n' "$TAG" > ../RELEASE_NOTES.md
-          cat >> ../RELEASE_NOTES.md <<'EOF'
-          Hardware- and vendor-agnostic standalone single-file executables compiled purely with Free Pascal (zero NASM, zero ncurses, zero external DLL/SO runtime dependencies, and all English + Russian `.DLG`/`.LNG`/`.HLP` resources embedded monolithically inside each binary).
+          cat > ../RELEASE_NOTES.md <<EOF
+          ## DOS Navigator Revived ${TAG} — Portable Monolithic Binaries
 
-          Drop any binary into an empty directory and run it directly. Set `DNLNG=RUS` for the embedded Russian UI and CP866 glyph table.
+          Hardware- and vendor-agnostic standalone single-file executables compiled purely with Free Pascal (zero NASM, zero ncurses, zero external DLL/SO runtime dependencies, and all English + Russian \`.DLG\`/\`.LNG\`/\`.HLP\` resources embedded monolithically inside each binary).
 
-          ### Platform & Architecture Matrix
+          No installers, no \`.zip\`, no \`.tar.gz\` — download the single standalone executable for your platform and run it directly. Set \`DNLNG=RUS\` for the embedded Russian UI and CP866 glyph table.
 
-          No installers, no `.zip`, no `.tar.gz` — download the single standalone executable for your platform and run it directly.
+          ### Direct Downloads
 
           | OS | CPU Architecture | Standalone Executable | Linkage / Portability |
           | :--- | :--- | :--- | :--- |
-          | **Windows** | `x86_64` (64-bit; also runs on ARM64) | `dn-windows-x86_64.exe` | Single-file Win64 PE (OS APIs only) |
-          | **Windows** | `i386` (32-bit x86) | `dn-windows-i386.exe` | Single-file Win32 PE (OS APIs only) |
-          | **Linux** | `x86_64` (AMD64) | `dn-linux-x86_64` | Statically linked ELF (zero libc) |
-          | **Linux** | `aarch64` (ARM64) | `dn-linux-aarch64` | Statically linked ELF (zero libc) |
-          | **Linux** | `i386` (32-bit x86) | `dn-linux-i386` | Statically linked ELF (zero libc) |
-          | **Linux** | `armv7` (`armhf` 32-bit ARM) | `dn-linux-armv7` | Statically linked ELF (zero libc) |
-          | **Linux** | `ppc64le` (OpenPOWER 64-bit) | `dn-linux-ppc64le` | Statically linked ELF (zero libc) |
-          | **macOS** | `universal` (ARM64 + x86_64) | `dn-macos-universal` | Fat Mach-O (`libSystem.B.dylib` only) |
-          | **macOS** | `aarch64` (Apple Silicon) | `dn-macos-aarch64` | Mach-O arm64 (`libSystem.B.dylib` only) |
-          | **macOS** | `x86_64` (Intel) | `dn-macos-x86_64` | Mach-O x86_64 (`libSystem.B.dylib` only) |
-          | **FreeBSD** | `x86_64` (amd64) | `dn-freebsd-x86_64` | Native FreeBSD ELF |
+          | **Windows** | \`x86_64\` (64-bit; also runs on ARM64) | [\`dn-windows-x86_64.exe\`](${BASE}/dn-windows-x86_64.exe) | Single-file Win64 PE (DEP/ASLR, VERSIONINFO, asInvoker manifest) |
+          | **Windows** | \`i386\` (32-bit x86) | [\`dn-windows-i386.exe\`](${BASE}/dn-windows-i386.exe) | Single-file Win32 PE (DEP/ASLR, VERSIONINFO, asInvoker manifest) |
+          | **Linux** | \`x86_64\` (AMD64) | [\`dn-linux-x86_64\`](${BASE}/dn-linux-x86_64) | Statically linked ELF (zero libc) |
+          | **Linux** | \`aarch64\` (ARM64) | [\`dn-linux-aarch64\`](${BASE}/dn-linux-aarch64) | Statically linked ELF (zero libc) |
+          | **Linux** | \`i386\` (32-bit x86) | [\`dn-linux-i386\`](${BASE}/dn-linux-i386) | Statically linked ELF (zero libc) |
+          | **Linux** | \`armv7\` (\`armhf\` 32-bit ARM) | [\`dn-linux-armv7\`](${BASE}/dn-linux-armv7) | Statically linked ELF (zero libc) |
+          | **Linux** | \`ppc64le\` (OpenPOWER 64-bit) | [\`dn-linux-ppc64le\`](${BASE}/dn-linux-ppc64le) | Statically linked ELF (zero libc) |
+          | **macOS** | \`universal\` (ARM64 + x86_64) | [\`dn-macos-universal\`](${BASE}/dn-macos-universal) | Fat Mach-O (\`libSystem.B.dylib\` only) |
+          | **macOS** | \`aarch64\` (Apple Silicon) | [\`dn-macos-aarch64\`](${BASE}/dn-macos-aarch64) | Mach-O arm64 (\`libSystem.B.dylib\` only) |
+          | **macOS** | \`x86_64\` (Intel) | [\`dn-macos-x86_64\`](${BASE}/dn-macos-x86_64) | Mach-O x86_64 (\`libSystem.B.dylib\` only) |
+          | **FreeBSD** | \`x86_64\` (amd64) | [\`dn-freebsd-x86_64\`](${BASE}/dn-freebsd-x86_64) | Native FreeBSD ELF |
 
-          ### Checksums
-          Verify downloads with `sha256sum -c SHA256SUMS.txt`.
+          ### Verification & Provenance
+          - Checksums: verify with \`sha256sum -c SHA256SUMS.txt\` ([\`SHA256SUMS.txt\`](${BASE}/SHA256SUMS.txt))
+          - SLSA Build Provenance: verify with \`gh attestation verify <binary> --repo ${GITHUB_REPOSITORY}\`
           EOF
 
       - name: Create or update GitHub Release
