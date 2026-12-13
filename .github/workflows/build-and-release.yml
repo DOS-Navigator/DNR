@@ -58,11 +58,11 @@ jobs:
         run: |
           brew install fpc
 
-      - name: Install Free Pascal (macOS x86_64 via official FPC 3.2.2 DMG)
+      - name: Install Free Pascal (macOS x86_64 via official FPC 3.2.4 DMG)
         if: matrix.kind == 'macos' && matrix.target_cpu == 'x86_64'
         run: |
-          DMG="/tmp/fpc-3.2.2.intelarm64-macosx.dmg"
-          curl -fsSL -A "Wget/1.21" -o "$DMG" "https://downloads.sourceforge.net/project/freepascal/Mac%20OS%20X/3.2.2/fpc-3.2.2.intelarm64-macosx.dmg"
+          DMG="/tmp/fpc-3.2.4.intelarm64-macosx.dmg"
+          curl -fsSL -A "Wget/1.21" -o "$DMG" "https://downloads.sourceforge.net/project/freepascal/Mac%20OS%20X/3.2.4/fpc-3.2.4.intelarm64-macosx.dmg"
           MNT="/tmp/fpc-dmg"
           mkdir -p "$MNT"
           hdiutil attach "$DMG" -mountpoint "$MNT" -nobrowse -quiet

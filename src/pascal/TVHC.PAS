@@ -169,7 +169,9 @@ var
   Name: NameStr;
   Ext: ExtStr;
 begin
+{$IFNDEF UNIX}
   FileName := UpStr(FileName);
+{$ENDIF}
   FSplit(FileName, Dir, Name, Ext);
   if Force or (Ext = '') then
     ReplaceExt := Dir + Name + NExt else
