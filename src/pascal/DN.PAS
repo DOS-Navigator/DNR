@@ -1098,6 +1098,7 @@ GrabPalette;
  GlobalMessage(evCommand, cmKillUsed, nil);
  TottalExit := On;
  MyApplication.Done;
+ DoneTrees;
  DoneArchives;
  DoneResources;
 END.

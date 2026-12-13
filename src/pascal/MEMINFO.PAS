@@ -74,7 +74,10 @@ USES
   Dialogs,
   ExtraMemory,
   DNHelp,
-  Advance;
+  Advance
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+  , DNPlat
+{$ENDIF};
 
 type
     PTextColl    = ^TTextColl;
@@ -284,6 +287,209 @@ begin
 end;
 {$ENDIF}
 
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+function FmtInt64Sep(V: Int64): String;
+var
+  S, OutS: String;
+  I, Cnt: Integer;
+begin
+  Str(V, S);
+  if (Length(S) > 0) and (S[1] = '-') then
+  begin
+    FmtInt64Sep := S;
+    Exit;
+  end;
+  OutS := '';
+  Cnt := 0;
+  for I := Length(S) downto 1 do
+  begin
+    if (Cnt > 0) and ((Cnt mod 3) = 0) then OutS := ',' + OutS;
+    OutS := S[I] + OutS;
+    Inc(Cnt);
+  end;
+  FmtInt64Sep := OutS;
+end;
+
+function FmtBytesHuman(B: Int64): String;
+var
+  S, DecStr: String;
+  Whole, Frac: Int64;
+begin
+  if B < 0 then begin FmtBytesHuman := 'N/A'; Exit; end;
+  if B >= Int64(1024) * 1024 * 1024 then
+  begin
+    Whole := B div (Int64(1024) * 1024 * 1024);
+    Frac := ((B mod (Int64(1024) * 1024 * 1024)) * 10) div (Int64(1024) * 1024 * 1024);
+    Str(Whole, S); Str(Frac, DecStr);
+    FmtBytesHuman := S + '.' + DecStr + ' GiB';
+  end
+  else if B >= 1024 * 1024 then
+  begin
+    Whole := B div (1024 * 1024);
+    Frac := ((B mod (1024 * 1024)) * 10) div (1024 * 1024);
+    Str(Whole, S); Str(Frac, DecStr);
+    FmtBytesHuman := S + '.' + DecStr + ' MiB';
+  end
+  else if B >= 1024 then
+  begin
+    Whole := B div 1024;
+    Str(Whole, S);
+    FmtBytesHuman := S + ' KiB';
+  end
+  else
+  begin
+    Str(B, S);
+    FmtBytesHuman := S + ' B';
+  end;
+end;
+
+function PadRight(const S: String; W: Integer): String;
+var R: String;
+begin
+  R := S;
+  while Length(R) < W do R := R + ' ';
+  if Length(R) > W then R := Copy(R, 1, W);
+  PadRight := R;
+end;
+
+Procedure MemoryInfo;
+var
+  R        : TRect;
+  PD       : PDialog;
+  VS       : PScrollBar;
+  ListData : TListBoxRec;
+  TSRlist  : PListBox;
+  Details  : PTextColl;
+  w        : Word;
+  TotalPhys, AvailPhys, UsedPhys, TotalSwap, AvailSwap, UsedSwap: Int64;
+  HeapUsed, HeapTotal, HeapFree, ScrBytes: Int64;
+  Pct: LongInt;
+  PctStr, S, Det: String;
+  PS: PString;
+
+  procedure AddRow(const LabelTxt, ValTxt, DetailTxt: String);
+  begin
+    TSR^.AddStr(PadRight(LabelTxt, 24) + ValTxt);
+    Details^.AddStr(DetailTxt);
+  end;
+
+begin
+  PlatGetMemoryDetails(TotalPhys, AvailPhys, TotalSwap, AvailSwap,
+                       HeapUsed, HeapTotal, HeapFree);
+  if TotalPhys >= AvailPhys then UsedPhys := TotalPhys - AvailPhys else UsedPhys := 0;
+  if TotalSwap >= AvailSwap then UsedSwap := TotalSwap - AvailSwap else UsedSwap := 0;
+  ScrBytes := Int64(ScreenWidth) * Int64(ScreenHeight) * 2;
+
+  R.Assign(0, 0, 62, 16);
+  New(PD, Init(R, GetString(dlMemoryInfo)));
+  PD^.Options := PD^.Options or ofCentered;
+  PD^.HelpCtx := hcMemoryInfo;
+
+  R.Assign(47, 2, 48, 14);
+  New(VS, Init(R));
+  PD^.Insert(VS);
+
+  R.Assign(2, 2, 47, 14);
+  New(TSRlist, Init(R, 1, VS));
+  New(TSR, Init(12, 8));
+  New(Details, Init(12, 8));
+
+  if TotalPhys > 0 then
+  begin
+    Pct := LongInt((UsedPhys * 100) div TotalPhys);
+    Str(Pct, PctStr);
+    AddRow('Physical RAM Total:', FmtBytesHuman(TotalPhys),
+           'Physical RAM Total'#13#13 +
+           '  Size: ' + FmtBytesHuman(TotalPhys) + #13 +
+           '  Exact: ' + FmtInt64Sep(TotalPhys) + ' bytes');
+    AddRow('Physical RAM Used:', FmtBytesHuman(UsedPhys) + ' (' + PctStr + '%)',
+           'Physical RAM In Use'#13#13 +
+           '  Used: ' + FmtBytesHuman(UsedPhys) + ' (' + PctStr + '%)'#13 +
+           '  Exact: ' + FmtInt64Sep(UsedPhys) + ' bytes');
+    AddRow('Physical RAM Free:', FmtBytesHuman(AvailPhys),
+           'Physical RAM Available'#13#13 +
+           '  Available: ' + FmtBytesHuman(AvailPhys) + #13 +
+           '  Exact: ' + FmtInt64Sep(AvailPhys) + ' bytes');
+  end
+  else
+    AddRow('Physical RAM:', 'Unavailable', 'Physical RAM query returned 0 bytes on this OS.');
+
+  if TotalSwap > 0 then
+  begin
+    Pct := LongInt((UsedSwap * 100) div TotalSwap);
+    Str(Pct, PctStr);
+    AddRow('Swap / Page Total:', FmtBytesHuman(TotalSwap),
+           'Swap / Page File Total'#13#13 +
+           '  Size: ' + FmtBytesHuman(TotalSwap) + #13 +
+           '  Exact: ' + FmtInt64Sep(TotalSwap) + ' bytes');
+    AddRow('Swap / Page Free:', FmtBytesHuman(AvailSwap),
+           'Swap / Page File Available'#13#13 +
+           '  Available: ' + FmtBytesHuman(AvailSwap) + #13 +
+           '  Used: ' + FmtBytesHuman(UsedSwap) + ' (' + PctStr + '%)'#13 +
+           '  Exact free: ' + FmtInt64Sep(AvailSwap) + ' bytes');
+  end;
+
+  AddRow('DNR Heap Allocated:', FmtBytesHuman(HeapTotal),
+         'DNR Process Heap (Free Pascal RTL)'#13#13 +
+         '  Allocated from OS: ' + FmtBytesHuman(HeapTotal) + ' (' + FmtInt64Sep(HeapTotal) + ' B)'#13 +
+         '  Active used:       ' + FmtBytesHuman(HeapUsed) + ' (' + FmtInt64Sep(HeapUsed) + ' B)'#13 +
+         '  Free in pool:      ' + FmtBytesHuman(HeapFree) + ' (' + FmtInt64Sep(HeapFree) + ' B)');
+  AddRow('DNR Heap Used:', FmtBytesHuman(HeapUsed),
+         'DNR Active Heap Usage'#13#13 +
+         '  Active used: ' + FmtBytesHuman(HeapUsed) + #13 +
+         '  Exact: ' + FmtInt64Sep(HeapUsed) + ' bytes');
+  AddRow('DNR Heap Free:', FmtBytesHuman(HeapFree),
+         'DNR Free Heap Pool'#13#13 +
+         '  Free in pool: ' + FmtBytesHuman(HeapFree) + #13 +
+         '  Exact: ' + FmtInt64Sep(HeapFree) + ' bytes');
+
+  Str(ScreenWidth, S);
+  Str(ScreenHeight, Det);
+  AddRow('TUI Screen Buffer:', S + 'x' + Det + ' (' + FmtBytesHuman(ScrBytes) + ')',
+         'TUI Character Cell Buffer'#13#13 +
+         '  Dimensions: ' + S + ' cols x ' + Det + ' rows'#13 +
+         '  Buffer size: ' + FmtInt64Sep(ScrBytes) + ' bytes (2 bytes/cell)');
+
+  Str(SizeOf(Pointer) * 8, S);
+  AddRow('Runtime ABI:', {$I %FPCTARGETOS%} + '/' + {$I %FPCTARGETCPU%} + ' ' + S + '-bit',
+         'Runtime Target Architecture'#13#13 +
+         '  OS Target:  ' + {$I %FPCTARGETOS%} + #13 +
+         '  CPU Target: ' + {$I %FPCTARGETCPU%} + #13 +
+         '  Pointer:    ' + S + '-bit flat address space');
+
+  ListData.Focus := 0;
+  ListData.List := TSR;
+  TSRlist^.SetData(ListData);
+  PD^.Insert(TSRlist);
+
+  R.Assign(2, 1, 46, 2);
+  PD^.Insert(New(PLabel, Init(R, '~M~emory regions & process heap', TSRlist)));
+
+  R.Assign(49, 2, 60, 4);
+  PD^.Insert(New(PButton, Init(R, GetString(dlDetailButton), cmOK, bfDefault)));
+  Inc(R.A.Y, 2); Inc(R.B.Y, 2);
+  PD^.Insert(New(PButton, Init(R, GetString(dlOKButton), cmCancel, bfNormal)));
+  PD^.SelectNext(False);
+
+  repeat
+    w := DeskTop^.ExecView(PD);
+    if w <> cmCancel then
+    begin
+      TSRlist^.GetData(ListData);
+      if (ListData.Focus >= 0) and (ListData.Focus < Details^.Count) then
+      begin
+        PS := Details^.At(ListData.Focus);
+        if PS <> nil then
+          MessageBox(PS^, nil, mfOkButton or mfInformation);
+      end;
+    end;
+  until (w = cmCancel);
+
+  Dispose(Details, Done);
+  Dispose(TSR, Done);
+  Dispose(PD, Done);
+end;
+{$ELSE}
 Procedure MemoryInfo;
 var
   R        : TRect;
@@ -337,6 +543,7 @@ begin
  Dispose(TSR,Done);
  Dispose(PD,Done);
 end;
+{$ENDIF}
 
 
 Type TCPUinfo = record
@@ -755,13 +962,70 @@ end;
 
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
 procedure SystemInfo;
+var
+  D: PDialog;
+  R: TRect;
+  OSName, ArchName, HostName, CPUModel, CurDir: String;
+  CPUCores: LongInt;
+  TotalPhys, AvailPhys, TotalSwap, AvailSwap, HeapUsed, HeapTotal, HeapFree: Int64;
+  DFree, DTotal: Int64;
+  CoresStr, ColStr, RowStr, PtrStr, Body1, Body2, Body3: String;
+  CPName: String;
 begin
-  { Every helper this dialog is built from (Speed/_Processors/GetCPUinfo/
-    _MHz/GetMType/GetBusType/GetHDDInfo/GetDisks) is raw BIOS/CMOS/port
-    I/O with no Win32 equivalent (unlike WINCLP.PAS clipboard, there is
-    no clean modern API this maps onto) - shown as unavailable rather
-    than a dialog built from strings none of them actually filled in. }
-  MessageBox('System info is not available on Win32.', nil, mfOkButton or mfInformation);
+  PlatGetSystemDetails(OSName, ArchName, HostName, CPUModel, CPUCores);
+  PlatGetMemoryDetails(TotalPhys, AvailPhys, TotalSwap, AvailSwap,
+                       HeapUsed, HeapTotal, HeapFree);
+  GetDir(0, CurDir);
+  DFree := PlatDiskFree(CurDir);
+  DTotal := PlatDiskSize(CurDir);
+  Str(CPUCores, CoresStr);
+  Str(ScreenWidth, ColStr);
+  Str(ScreenHeight, RowStr);
+  Str(SizeOf(Pointer) * 8, PtrStr);
+  if PlatUseCP866 then CPName := 'CP866 (Cyrillic)' else CPName := 'CP437 (Western)';
+  if Length(CPUModel) > 46 then CPUModel := Copy(CPUModel, 1, 46);
+  if Length(OSName) > 46 then OSName := Copy(OSName, 1, 46);
+  if Length(CurDir) > 46 then CurDir := '...' + Copy(CurDir, Length(CurDir) - 42, 43);
+
+  Body1 :=
+    'Operating System: ' + OSName + #13 +
+    'Host Name:        ' + HostName + #13 +
+    'Processor:        ' + CPUModel + #13 +
+    'Architecture:     ' + ArchName + ' (' + PtrStr + '-bit, ' + CoresStr + ' logical CPUs)'#13 +
+    'Physical Memory:  ' + FmtBytesHuman(TotalPhys) + ' total, ' + FmtBytesHuman(AvailPhys) + ' free';
+
+  if TotalSwap > 0 then
+    Body2 := 'Swap / Page File: ' + FmtBytesHuman(TotalSwap) + ' total, ' + FmtBytesHuman(AvailSwap) + ' free'#13
+  else
+    Body2 := 'Swap / Page File: N/A'#13;
+  Body2 := Body2 +
+    'DNR Process Heap: ' + FmtBytesHuman(HeapUsed) + ' used / ' + FmtBytesHuman(HeapTotal) + ' allocated'#13 +
+    'Current Path:     ' + CurDir;
+  Body3 :=
+    'Volume Space:     ' + FmtBytesHuman(DFree) + ' free / ' + FmtBytesHuman(DTotal) + ' total'#13 +
+    'Terminal Display: ' + ColStr + 'x' + RowStr + ' (' + CPName + ')'#13 +
+    'Build Toolchain:  Free Pascal ' + {$I %FPCVERSION%} + ' (' + {$I %FPCTARGETOS%} + '-' + {$I %FPCTARGETCPU%} + ')';
+
+  R.Assign(0, 0, 70, 17);
+  New(D, Init(R, GetString(dlSystemInfo)));
+  D^.Options := D^.Options or ofCentered;
+  D^.HelpCtx := hcSystemInfo;
+
+  R.Assign(2, 2, 68, 7);
+  D^.Insert(New(PStaticText, Init(R, Body1)));
+
+  R.Assign(2, 7, 68, 10);
+  D^.Insert(New(PStaticText, Init(R, Body2)));
+
+  R.Assign(2, 10, 68, 13);
+  D^.Insert(New(PStaticText, Init(R, Body3)));
+
+  R.Assign(29, 14, 41, 16);
+  D^.Insert(New(PButton, Init(R, GetString(dlOKButton), cmOK, bfDefault)));
+  D^.SelectNext(False);
+
+  Desktop^.ExecView(D);
+  Dispose(D, Done);
 end;
 {$ELSE}
 procedure SystemInfo;

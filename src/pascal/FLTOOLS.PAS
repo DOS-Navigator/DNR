@@ -1108,8 +1108,10 @@ begin
      GetDir(0, S);
      if Abort then Exit;
    end else S := P^.DirectoryName;
- CM_ChangeDirectory :=
-    ChangeDir(GetString(dlChangeDir), Byte(S[1]) - 64);
+ if (Length(S) >= 1) and (UpCase(S[1]) in ['A'..'Z']) then
+   CM_ChangeDirectory := ChangeDir(GetString(dlChangeDir), Byte(UpCase(S[1])) - 64)
+ else
+   CM_ChangeDirectory := ChangeDir(GetString(dlChangeDir), 0);
 end;
 
 procedure CM_MakeDir;

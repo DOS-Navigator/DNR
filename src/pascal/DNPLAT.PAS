@@ -77,6 +77,17 @@ procedure PlatBeep(Freq, DurMs: Word);
 function  PlatDiskFree(const Path: String): Int64;
 function  PlatDiskSize(const Path: String): Int64;
 procedure PlatGetMemoryInfo(var TotalPhys, AvailPhys: Int64);
+procedure PlatGetMemoryDetails(var TotalPhys, AvailPhys, TotalSwap, AvailSwap,
+                               HeapUsed, HeapTotal, HeapFree: Int64);
+procedure PlatGetSystemDetails(var OSName, ArchName, HostName, CPUModel: String;
+                               var CPUCores: LongInt);
+type
+  TPlatSubDirProc = procedure(const Name: String; UserData: Pointer);
+
+function  PlatIsReparseOrSymlink(const FullPath: String): Boolean;
+procedure PlatScanSubDirs(const FullPath: String; CountLen: Boolean;
+                          OnSubDir: TPlatSubDirProc; UserData: Pointer;
+                          var DirSize, FileCount: LongInt);
 function  PlatGetDrivesMask: LongWord;
 function  PlatRunShell(const Cmd: String): Integer;
 function  PlatClipboardAvailable: Boolean;
@@ -1035,6 +1046,146 @@ begin
   end;
 end;
 
+procedure PlatGetMemoryDetails(var TotalPhys, AvailPhys, TotalSwap, AvailSwap,
+                               HeapUsed, HeapTotal, HeapFree: Int64);
+var
+  MS: TWinMemStatusEx;
+  HS: TFPCHeapStatus;
+begin
+  TotalPhys := 0; AvailPhys := 0; TotalSwap := 0; AvailSwap := 0;
+  FillChar(MS, SizeOf(MS), 0);
+  MS.dwLength := SizeOf(MS);
+  if WinGlobalMemoryStatusEx(MS) then
+  begin
+    if MS.ullTotalPhys > QWord(High(Int64)) then TotalPhys := High(Int64)
+    else TotalPhys := Int64(MS.ullTotalPhys);
+    if MS.ullAvailPhys > QWord(High(Int64)) then AvailPhys := High(Int64)
+    else AvailPhys := Int64(MS.ullAvailPhys);
+    if MS.ullTotalPageFile > QWord(High(Int64)) then TotalSwap := High(Int64)
+    else TotalSwap := Int64(MS.ullTotalPageFile);
+    if MS.ullAvailPageFile > QWord(High(Int64)) then AvailSwap := High(Int64)
+    else AvailSwap := Int64(MS.ullAvailPageFile);
+  end;
+  HS := GetFPCHeapStatus;
+  HeapUsed := HS.CurrHeapUsed;
+  HeapTotal := HS.CurrHeapSize;
+  HeapFree := HS.CurrHeapFree;
+end;
+
+procedure PlatGetSystemDetails(var OSName, ArchName, HostName, CPUModel: String;
+                               var CPUCores: LongInt);
+var
+  SI: TSystemInfo;
+  CompBuf: array[0..255] of AnsiChar;
+  CompLen: DWORD;
+  HKeyVal: HKEY;
+  RegType, RegLen: DWORD;
+  CpuBuf: array[0..255] of AnsiChar;
+  S: String;
+  I: Integer;
+begin
+  OSName := 'Microsoft Windows (' + {$I %FPCTARGETOS%} + ')';
+  ArchName := {$I %FPCTARGETCPU%};
+  HostName := 'localhost';
+  CPUModel := ArchName + ' compatible';
+  CPUCores := 1;
+
+  FillChar(SI, SizeOf(SI), 0);
+  GetSystemInfo(SI);
+  if SI.dwNumberOfProcessors > 0 then
+    CPUCores := LongInt(SI.dwNumberOfProcessors);
+
+  CompLen := SizeOf(CompBuf) - 1;
+  FillChar(CompBuf, SizeOf(CompBuf), 0);
+  if GetComputerNameA(@CompBuf[0], CompLen) then
+  begin
+    S := '';
+    for I := 0 to Integer(CompLen) - 1 do
+      if CompBuf[I] <> #0 then S := S + CompBuf[I] else Break;
+    if S <> '' then HostName := S;
+  end;
+
+  HKeyVal := 0;
+  if RegOpenKeyExA(HKEY_LOCAL_MACHINE,
+       'HARDWARE\DESCRIPTION\System\CentralProcessor\0',
+       0, KEY_READ, HKeyVal) = ERROR_SUCCESS then
+  begin
+    RegType := 0;
+    RegLen := SizeOf(CpuBuf) - 1;
+    FillChar(CpuBuf, SizeOf(CpuBuf), 0);
+    if RegQueryValueExA(HKeyVal, 'ProcessorNameString', nil, @RegType,
+         @CpuBuf[0], @RegLen) = ERROR_SUCCESS then
+    begin
+      S := '';
+      for I := 0 to Integer(RegLen) - 1 do
+        if CpuBuf[I] <> #0 then S := S + CpuBuf[I] else Break;
+      while (Length(S) > 0) and (S[1] = ' ') do Delete(S, 1, 1);
+      while (Length(S) > 0) and (S[Length(S)] = ' ') do Delete(S, Length(S), 1);
+      if S <> '' then CPUModel := S;
+    end;
+    RegCloseKey(HKeyVal);
+  end;
+end;
+
+function PlatIsReparseOrSymlink(const FullPath: String): Boolean;
+var
+  PathZ: array[0..260] of AnsiChar;
+  Attr: DWORD;
+  Len: Integer;
+begin
+  PlatIsReparseOrSymlink := False;
+  Len := Length(FullPath);
+  if (Len <= 0) or (Len > 259) then Exit;
+  Move(FullPath[1], PathZ[0], Len);
+  PathZ[Len] := #0;
+  Attr := GetFileAttributesA(@PathZ[0]);
+  if (Attr <> INVALID_FILE_ATTRIBUTES) and ((Attr and $0400) <> 0) then
+    PlatIsReparseOrSymlink := True;
+end;
+
+procedure PlatScanSubDirs(const FullPath: String; CountLen: Boolean;
+                          OnSubDir: TPlatSubDirProc; UserData: Pointer;
+                          var DirSize, FileCount: LongInt);
+var
+  SR: SysUtils.TSearchRec;
+  Mask, ChildPath, NameS: String;
+begin
+  DirSize := 0;
+  FileCount := 0;
+  if FullPath = '' then Exit;
+  if FullPath[Length(FullPath)] = DirectorySeparator then
+    Mask := FullPath + '*'
+  else
+    Mask := FullPath + DirectorySeparator + '*';
+  if SysUtils.FindFirst(Mask, SysUtils.faAnyFile, SR) = 0 then
+  begin
+    repeat
+      if (SR.Name <> '.') and (SR.Name <> '..') and
+         ((SR.Attr and SysUtils.faVolumeID) = 0) then
+      begin
+        if (SR.Attr and SysUtils.faDirectory) <> 0 then
+        begin
+          if (Length(SR.Name) <= 64) and ((SR.FindData.dwFileAttributes and $0400) = 0) then
+          begin
+            NameS := SR.Name;
+            if OnSubDir <> nil then OnSubDir(NameS, UserData);
+          end;
+        end
+        else if CountLen then
+        begin
+          if SR.Size > 0 then
+          begin
+            if DirSize <= High(LongInt) - SR.Size then Inc(DirSize, SR.Size)
+            else DirSize := High(LongInt);
+          end;
+          Inc(FileCount);
+        end;
+      end;
+    until SysUtils.FindNext(SR) <> 0;
+    SysUtils.FindClose(SR);
+  end;
+end;
+
 function PlatGetDrivesMask: LongWord;
 begin
   PlatGetDrivesMask := WinGetLogicalDrives;
@@ -1863,16 +2014,39 @@ begin
     PlatDiskSize := SysUtils.DiskSize(0);
 end;
 
+{$IF DEFINED(DARWIN) OR DEFINED(FREEBSD)}
+function BsdSysctlByName(Name: PAnsiChar; OldP: Pointer; var OldLen: SizeUInt;
+                         NewP: Pointer; NewLen: SizeUInt): LongInt; cdecl;
+  external 'c' name 'sysctlbyname';
+{$ENDIF}
+
 procedure PlatGetMemoryInfo(var TotalPhys, AvailPhys: Int64);
 var
+  SwapT, SwapA, HU, HT, HF: Int64;
+begin
+  PlatGetMemoryDetails(TotalPhys, AvailPhys, SwapT, SwapA, HU, HT, HF);
+end;
+
+procedure PlatGetMemoryDetails(var TotalPhys, AvailPhys, TotalSwap, AvailSwap,
+                               HeapUsed, HeapTotal, HeapFree: Int64);
+var
+  HS: TFPCHeapStatus;
+{$IFDEF LINUX}
   F: Text;
   Line, NumStr: String;
   I: Integer;
   ValKB: Int64;
   Code: Integer;
+{$ENDIF}
+{$IF DEFINED(DARWIN) OR DEFINED(FREEBSD)}
+  MemVal: QWord;
+  MemLen: SizeUInt;
+{$ENDIF}
 begin
-  TotalPhys := 512 * 1024 * 1024;
-  AvailPhys := 256 * 1024 * 1024;
+  TotalPhys := 0;
+  AvailPhys := 0;
+  TotalSwap := 0;
+  AvailSwap := 0;
   {$IFDEF LINUX}
   Assign(F, '/proc/meminfo');
   {$I-}
@@ -1883,7 +2057,10 @@ begin
     while not Eof(F) do
     begin
       ReadLn(F, Line);
-      if (Copy(Line, 1, 9) = 'MemTotal:') or (Copy(Line, 1, 13) = 'MemAvailable:') then
+      if (Copy(Line, 1, 9) = 'MemTotal:') or
+         (Copy(Line, 1, 13) = 'MemAvailable:') or
+         (Copy(Line, 1, 10) = 'SwapTotal:') or
+         (Copy(Line, 1, 9) = 'SwapFree:') then
       begin
         NumStr := '';
         for I := 1 to Length(Line) do
@@ -1894,16 +2071,182 @@ begin
         Val(NumStr, ValKB, Code);
         if Code = 0 then
         begin
-          if Copy(Line, 1, 9) = 'MemTotal:' then
-            TotalPhys := ValKB * 1024
-          else
-            AvailPhys := ValKB * 1024;
+          if Copy(Line, 1, 9) = 'MemTotal:' then TotalPhys := ValKB * 1024
+          else if Copy(Line, 1, 13) = 'MemAvailable:' then AvailPhys := ValKB * 1024
+          else if Copy(Line, 1, 10) = 'SwapTotal:' then TotalSwap := ValKB * 1024
+          else if Copy(Line, 1, 9) = 'SwapFree:' then AvailSwap := ValKB * 1024;
         end;
       end;
     end;
     Close(F);
   end;
   {$ENDIF}
+  {$IF DEFINED(DARWIN) OR DEFINED(FREEBSD)}
+  MemVal := 0; MemLen := SizeOf(MemVal);
+  {$IFDEF DARWIN}
+  if BsdSysctlByName('hw.memsize', @MemVal, MemLen, nil, 0) = 0 then
+  {$ELSE}
+  if BsdSysctlByName('hw.physmem', @MemVal, MemLen, nil, 0) = 0 then
+  {$ENDIF}
+  begin
+    if MemVal > QWord(High(Int64)) then TotalPhys := High(Int64)
+    else TotalPhys := Int64(MemVal);
+    AvailPhys := TotalPhys div 2;
+  end;
+  {$ENDIF}
+  HS := GetFPCHeapStatus;
+  HeapUsed := HS.CurrHeapUsed;
+  HeapTotal := HS.CurrHeapSize;
+  HeapFree := HS.CurrHeapFree;
+end;
+
+procedure PlatGetSystemDetails(var OSName, ArchName, HostName, CPUModel: String;
+                               var CPUCores: LongInt);
+var
+  U: UtsName;
+{$IFDEF LINUX}
+  F: Text;
+  Line, ValStr: String;
+  P: Integer;
+  Cores: LongInt;
+{$ENDIF}
+begin
+  OSName := {$I %FPCTARGETOS%};
+  ArchName := {$I %FPCTARGETCPU%};
+  HostName := 'localhost';
+  CPUModel := ArchName + ' compatible';
+  CPUCores := 1;
+
+  FillChar(U, SizeOf(U), 0);
+  if fpUname(U) = 0 then
+  begin
+    OSName := StrPas(@U.SysName[0]) + ' ' + StrPas(@U.Release[0]);
+    ArchName := StrPas(@U.Machine[0]);
+    HostName := StrPas(@U.NodeName[0]);
+  end;
+
+  {$IFDEF LINUX}
+  Assign(F, '/etc/os-release');
+  {$I-}
+  Reset(F);
+  {$I+}
+  if IOResult = 0 then
+  begin
+    while not Eof(F) do
+    begin
+      ReadLn(F, Line);
+      if Copy(Line, 1, 12) = 'PRETTY_NAME=' then
+      begin
+        ValStr := Copy(Line, 13, 255);
+        if (Length(ValStr) >= 2) and (ValStr[1] = '"') and (ValStr[Length(ValStr)] = '"') then
+          ValStr := Copy(ValStr, 2, Length(ValStr) - 2);
+        if ValStr <> '' then OSName := ValStr;
+        Break;
+      end;
+    end;
+    Close(F);
+  end;
+
+  Cores := 0;
+  Assign(F, '/proc/cpuinfo');
+  {$I-}
+  Reset(F);
+  {$I+}
+  if IOResult = 0 then
+  begin
+    while not Eof(F) do
+    begin
+      ReadLn(F, Line);
+      if Copy(Line, 1, 9) = 'processor' then
+        Inc(Cores)
+      else if Copy(Line, 1, 10) = 'model name' then
+      begin
+        if CPUModel = ArchName + ' compatible' then
+        begin
+          P := Pos(':', Line);
+          if P > 0 then
+          begin
+            ValStr := Copy(Line, P + 1, 255);
+            while (Length(ValStr) > 0) and (ValStr[1] in [' ', #9]) do Delete(ValStr, 1, 1);
+            if ValStr <> '' then CPUModel := ValStr;
+          end;
+        end;
+      end
+      else if (CPUModel = ArchName + ' compatible') and
+              ((Copy(Line, 1, 8) = 'Hardware') or
+               (Copy(Line, 1, 4) = 'cpu'#9)) then
+      begin
+        P := Pos(':', Line);
+        if P > 0 then
+        begin
+          ValStr := Copy(Line, P + 1, 255);
+          while (Length(ValStr) > 0) and (ValStr[1] in [' ', #9]) do Delete(ValStr, 1, 1);
+          if ValStr <> '' then CPUModel := ValStr;
+        end;
+      end;
+    end;
+    Close(F);
+  end;
+  if Cores > 0 then CPUCores := Cores;
+  {$ENDIF}
+end;
+
+function PlatIsReparseOrSymlink(const FullPath: String): Boolean;
+var
+  St: Stat;
+begin
+  PlatIsReparseOrSymlink := False;
+  if FullPath = '' then Exit;
+  FillChar(St, SizeOf(St), 0);
+  if fpLStat(FullPath, St) = 0 then
+    PlatIsReparseOrSymlink := fpS_ISLNK(St.st_mode);
+end;
+
+procedure PlatScanSubDirs(const FullPath: String; CountLen: Boolean;
+                          OnSubDir: TPlatSubDirProc; UserData: Pointer;
+                          var DirSize, FileCount: LongInt);
+var
+  SR: SysUtils.TSearchRec;
+  Mask, ChildPath, NameS: String;
+begin
+  DirSize := 0;
+  FileCount := 0;
+  if FullPath = '' then Exit;
+  if FullPath[Length(FullPath)] = DirectorySeparator then
+    Mask := FullPath + '*'
+  else
+    Mask := FullPath + DirectorySeparator + '*';
+  if SysUtils.FindFirst(Mask, SysUtils.faAnyFile, SR) = 0 then
+  begin
+    repeat
+      if (SR.Name <> '.') and (SR.Name <> '..') and
+         ((SR.Attr and SysUtils.faVolumeID) = 0) then
+      begin
+        if (SR.Attr and SysUtils.faDirectory) <> 0 then
+        begin
+          if FullPath[Length(FullPath)] = DirectorySeparator then
+            ChildPath := FullPath + SR.Name
+          else
+            ChildPath := FullPath + DirectorySeparator + SR.Name;
+          if (Length(SR.Name) <= 64) and not PlatIsReparseOrSymlink(ChildPath) then
+          begin
+            NameS := SR.Name;
+            if OnSubDir <> nil then OnSubDir(NameS, UserData);
+          end;
+        end
+        else if CountLen then
+        begin
+          if SR.Size > 0 then
+          begin
+            if DirSize <= High(LongInt) - SR.Size then Inc(DirSize, SR.Size)
+            else DirSize := High(LongInt);
+          end;
+          Inc(FileCount);
+        end;
+      end;
+    until SysUtils.FindNext(SR) <> 0;
+    SysUtils.FindClose(SR);
+  end;
 end;
 
 function PlatGetDrivesMask: LongWord;

@@ -81,7 +81,7 @@ type
 
     PDirRec = ^TDirRec;
     TDirRec = record
-     Name: String[12];
+     Name: String[64];
      Level: Byte;
      Cluster: Word;
      Size: LongInt;
@@ -176,6 +176,7 @@ function  ChangeDir(ATitle: TTitleStr; Drv: Byte): PathStr;
 procedure CreateDirectory(S: String; Del: Boolean);
 procedure MakeDirectory;
 procedure FreeTree(C: Char);
+procedure DoneTrees;
 function  GetDirLen(Dir: PathStr): LongInt;
 
 
@@ -244,7 +245,10 @@ const NotRegister: Boolean = False;
 
 implementation
 uses  FlPanelX, DNApp, DnMessages, Commands, Drives, Eraser, Menus, RStrings,
-      xTime, FileCopy ;
+      xTime, FileCopy
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+      , DNPlat
+{$ENDIF};
 
 const
       trExpanded   = $02;
@@ -266,6 +270,266 @@ begin
 end;
 
 
+function TreeSlot(C: Char): Char;
+begin
+  if C = '/' then TreeSlot := 'C'
+  else
+  begin
+    C := UpCase(C);
+    if C in ['A'..'Z'] then TreeSlot := C else TreeSlot := #0;
+  end;
+end;
+
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+type
+  PSubDirCtx = ^TSubDirCtx;
+  TSubDirCtx = record
+    Subs: PStringCollection;
+    NeedName: String;
+    MaxCount: Integer;
+  end;
+
+procedure CollectSubDir(const Name: String; UserData: Pointer);
+var
+  Ctx: PSubDirCtx;
+  Idx: Integer;
+  S: String;
+  IsNeed: Boolean;
+begin
+  if UserData = nil then Exit;
+  Ctx := PSubDirCtx(UserData);
+  if Ctx^.Subs = nil then Exit;
+  IsNeed := (Ctx^.NeedName <> '') and (UpStrg(Name) = UpStrg(Ctx^.NeedName));
+  if (Ctx^.Subs^.Count >= Ctx^.MaxCount) and not IsNeed then Exit;
+  S := Name;
+  if not Ctx^.Subs^.Search(@S, Idx) then
+    Ctx^.Subs^.AtInsert(Idx, NewStr(S));
+end;
+
+procedure ReadTree(C: Char; CountLen: Boolean);
+const
+  MaxTreeDirs = 1800;
+  MaxScanMs   = 1800;
+var
+  Slot: Char;
+  RootPath, CurDir, CurDirNorm: String;
+  DC: PDirCollection;
+  Info: PView;
+  Tmr: TEventTimer;
+  StartMs: QWord;
+  ScanCalls: LongInt;
+  CurDepth: Integer;
+  I, Lv: Integer;
+  P, PD: PDirRec;
+
+  procedure ChkESC;
+  begin
+    if Advance.Abort then Exit;
+    if TimerExpired(Tmr) then
+    begin
+      NewTimer(Tmr, 2);
+      Advance.Abort := ESC_Pressed;
+    end;
+  end;
+
+  function NormPath(const S: String): String;
+  var
+    R: String;
+    K: Integer;
+  begin
+    R := S;
+    for K := 1 to Length(R) do
+      if (R[K] = '/') or (R[K] = '\') then R[K] := DirectorySeparator;
+    if not PlatIsUnix then R := UpStrg(R);
+    if (Length(R) > 0) and (R[Length(R)] <> DirectorySeparator) then
+      R := R + DirectorySeparator;
+    NormPath := R;
+  end;
+
+  function IsAncestorOfCur(const DirNorm: String): Boolean;
+  begin
+    IsAncestorOfCur := (Length(DirNorm) <= Length(CurDirNorm)) and
+                       (Copy(CurDirNorm, 1, Length(DirNorm)) = DirNorm);
+  end;
+
+  function IsUnderCur(const DirNorm: String): Boolean;
+  begin
+    IsUnderCur := (Length(DirNorm) >= Length(CurDirNorm)) and
+                  (Copy(DirNorm, 1, Length(CurDirNorm)) = CurDirNorm);
+  end;
+
+  function IsSkippedSystemDir(const FullPath: String; Level: Integer): Boolean;
+  begin
+    IsSkippedSystemDir := False;
+    if PlatIsUnix and (Level = 1) then
+    begin
+      if (FullPath = '/proc') or (FullPath = '/sys') or
+         (FullPath = '/dev') or (FullPath = '/run') then
+        IsSkippedSystemDir := True;
+    end;
+  end;
+
+  procedure ScanDFS(const FullPath: String; ParentRec: PDirRec; Level: Integer);
+  var
+    DirNorm, ChildPath, ChildNorm, NameStr: String;
+    Subs: PStringCollection;
+    Ctx: TSubDirCtx;
+    RestPath: String;
+    SepPos: Integer;
+    K: Integer;
+    ChildRec: PDirRec;
+    PS: PString;
+    InAnc, ShouldDescend: Boolean;
+    MaxSubDepth: Integer;
+    DSize, FCount: LongInt;
+  begin
+    if Advance.Abort or (Level >= 40) then Exit;
+    Inc(ScanCalls);
+    if (ScanCalls and 7) = 0 then
+    begin
+      UpdateWriteView(Info);
+      ChkESC;
+      if Advance.Abort then Exit;
+    end;
+
+    DirNorm := NormPath(FullPath);
+    InAnc := IsAncestorOfCur(DirNorm);
+    Subs := New(PStringCollection, Init(16, 16));
+    Ctx.Subs := Subs;
+    Ctx.MaxCount := 250;
+    Ctx.NeedName := '';
+    if InAnc and (Length(CurDirNorm) > Length(DirNorm)) then
+    begin
+      RestPath := Copy(CurDirNorm, Length(DirNorm) + 1, 255);
+      SepPos := Pos(DirectorySeparator, RestPath);
+      if SepPos > 1 then Ctx.NeedName := Copy(RestPath, 1, SepPos - 1)
+      else Ctx.NeedName := RestPath;
+    end;
+
+    DSize := 0;
+    FCount := 0;
+    PlatScanSubDirs(FullPath, CountLen, CollectSubDir, @Ctx, DSize, FCount);
+    ParentRec^.Size := DSize;
+    ParentRec^.NumFiles := FCount;
+
+    for K := 0 to Subs^.Count - 1 do
+    begin
+      if Advance.Abort then Break;
+      if (DC^.Count >= MaxTreeDirs) and not InAnc then Break;
+
+      PS := Subs^.At(K);
+      if PS = nil then Continue;
+      NameStr := PS^;
+
+      if (Length(FullPath) > 0) and (FullPath[Length(FullPath)] = DirectorySeparator) then
+        ChildPath := FullPath + NameStr
+      else
+        ChildPath := FullPath + DirectorySeparator + NameStr;
+      if IsSkippedSystemDir(ChildPath, Level + 1) then Continue;
+
+      New(ChildRec);
+      FillChar(ChildRec^, SizeOf(TDirRec), 0);
+      ChildRec^.Name := NameStr;
+      ChildRec^.Level := Level + 1;
+      ChildRec^.Size := 0;
+      DC^.Insert(ChildRec);
+
+      ChildNorm := NormPath(ChildPath);
+
+      ShouldDescend := False;
+      if IsAncestorOfCur(ChildNorm) then
+        ShouldDescend := True
+      else if IsUnderCur(ChildNorm) then
+      begin
+        MaxSubDepth := CurDepth + 4;
+        if (Level + 1 <= MaxSubDepth) and (DC^.Count < MaxTreeDirs) and
+           (PlatGetTickMs - StartMs < MaxScanMs) then
+          ShouldDescend := True;
+      end;
+
+      if ShouldDescend then
+        ScanDFS(ChildPath, ChildRec, Level + 1);
+    end;
+    Dispose(Subs, Done);
+  end;
+
+begin
+  NewTimer(Tmr, 1);
+  Slot := TreeSlot(C);
+  if Slot = #0 then Exit;
+  FreeObject(DrvTrees[Slot].C);
+  TreeError := On;
+  if LowMemory then Exit;
+
+  if PlatIsUnix or (C = '/') then
+  begin
+    RootPath := '/';
+    GetDir(0, CurDir);
+    if CurDir = '' then CurDir := '/';
+  end
+  else
+  begin
+    RootPath := Slot + ':\';
+    {$I-}
+    GetDir(Byte(Slot) - 64, CurDir);
+    {$I+}
+    if (IOResult <> 0) or (CurDir = '') then CurDir := RootPath;
+  end;
+  CurDirNorm := NormPath(CurDir);
+  CurDepth := 0;
+  for I := 1 to Length(CurDirNorm) do
+    if CurDirNorm[I] = DirectorySeparator then Inc(CurDepth);
+  if CurDepth > 0 then Dec(CurDepth);
+
+  New(DC, Init(64, 64));
+  New(P);
+  FillChar(P^, SizeOf(TDirRec), 0);
+  P^.Name := RootPath;
+  P^.Level := 0;
+  DC^.Insert(P);
+
+  Advance.Abort := Off;
+  ScanCalls := 0;
+  StartMs := PlatGetTickMs;
+  Info := WriteMsg(GetString(dlScanningDirs));
+  DrvTrees[Slot].C := DC;
+  DrvTrees[Slot].Len := CountLen;
+
+  ScanDFS(RootPath, P, 0);
+
+  FreeObject(Info);
+  if Advance.Abort then
+  begin
+    FreeObject(DC);
+    DrvTrees[Slot].C := nil;
+    TreeError := On;
+    Exit;
+  end;
+
+  for I := 1 to DC^.Count do
+  begin
+    P := DC^.At(I - 1);
+    Lv := I;
+    P^.Number := I - 1;
+    P^.Attr := 0;
+    while (Lv < DC^.Count) and (PDirRec(DC^.At(Lv))^.Level > P^.Level) do
+    begin
+      PD := DC^.At(Lv);
+      Inc(P^.NumFiles, PD^.NumFiles);
+      if P^.Size <= High(LongInt) - PD^.Size then
+        Inc(P^.Size, PD^.Size)
+      else
+        P^.Size := High(LongInt);
+      Inc(Lv);
+    end;
+    if (Lv < DC^.Count) and (PDirRec(DC^.At(Lv))^.Level = P^.Level) then
+      P^.Attr := 1;
+    if (I < DC^.Count) and (PDirRec(DC^.At(I))^.Level > P^.Level) then
+      P^.Attr := P^.Attr or trHasBranch;
+  end;
+  TreeError := Off;
+end;
+{$ELSE}
 procedure ReadTree(C: Char; CountLen: Boolean);
 label Rep, DRep;
 var Drv: PDiskDriver;
@@ -282,11 +546,11 @@ var Drv: PDiskDriver;
 
  procedure ChkESC;
  begin
-   if Abort then Exit;
+   if Advance.Abort then Exit;
    if TimerExpired(Tmr) then
    begin
      NewTimer(Tmr, 3);
-     Abort := ESC_Pressed;
+     Advance.Abort := ESC_Pressed;
    end;
  end;
 
@@ -331,7 +595,7 @@ var Drv: PDiskDriver;
    Drv^.ClusterRead(Dir^, Cl);
    CheckDir;
    if Cl <> 0 then Cl := Drv^.GetFAT(Cl);
-  until DirEnd or Abort or
+  until DirEnd or Advance.Abort or
         (Cl >= Drv^.EOFMark) or (Cl = Drv^.BADMark) or (Cl=0);
  end;
 
@@ -354,10 +618,10 @@ var Drv: PDiskDriver;
     end;
   until I = 0;
   DOSError := 0;
-  if Abort then exit;
+  if Advance.Abort then exit;
   I := DC^.IndexOf(PD);
   FindFirst(S+x_x, $3F xor VolumeID, SR);
-  while (DOSError = 0) and not Abort do
+  while (DOSError = 0) and not Advance.Abort do
    begin
     if (SR.Name[1] <> '.') and (SR.Attr and VolumeID = 0) then
      begin
@@ -413,24 +677,24 @@ begin
  P^.Name := C + ':\'; P^.Cluster := 0; P^.Level := 0; P^.Size := -1;
  P^.Attr := 0;
  DC^.Insert(P);
- Abort := Off; RemoteDrive := Off;
+ Advance.Abort := Off; RemoteDrive := Off;
  if ( SystemData.Drives[ C ] and ossDirectAccess = 0 ) or not CheckDisk(C) then
   begin
    Info := WriteMsg(GetString(dlScanningDirs));
     DrvTrees[C].C := DC; DrvTrees[C].Len := On;
   DRep:
-    ChkESC; if not Abort then
+    ChkESC; if not Advance.Abort then
     for DCEntry := 1 to DC^.Count do
      begin
       UpdateWriteView(Info);
       P := DC^.At(DCEntry-1);
       if P^.Size < 0 then
-       if (not Abort) and (P^.Level < 40) then
+       if (not Advance.Abort) and (P^.Level < 40) then
         begin DOSReadDirectory(P); Goto DRep end
          else P^.Size := 0;
      end;
    FreeObject(Info);
-   if Abort then
+   if Advance.Abort then
    begin
      FreeObject(DC);
      DrvTrees[C].C := nil;
@@ -444,34 +708,34 @@ begin
        begin
          if Drv <> nil then Dispose(Drv, Done);
          DrvTrees[C].C := DC; DrvTrees[C].Len := On;
-         Abort := On; Exit
+         Advance.Abort := On; Exit
        end;
     Drv^.FreeFAT; Drv^.FAT := nil;
     I := Drv^.ClusterSize(0); DCEntry := Drv^.ClusterSize(2);
     if DCEntry > I then I := DCEntry;
     DSize := I; Dir := MemAlloc(DSize);
     if Dir = nil then
-       begin Dispose(Drv, Done); Dispose(DC, Done); Abort := On; Exit end;
+       begin Dispose(Drv, Done); Dispose(DC, Done); Advance.Abort := On; Exit end;
     Drv^.SeekFAT(0);
-    if Abort or (Drv^.FAT = nil) then
-       begin FreeMem(Dir, DSize); Dispose(DC, Done); Dispose(Drv, Done); Abort := On; Exit end;
+    if Advance.Abort or (Drv^.FAT = nil) then
+       begin FreeMem(Dir, DSize); Dispose(DC, Done); Dispose(Drv, Done); Advance.Abort := On; Exit end;
     DrvTrees[C].C := DC; DrvTrees[C].Len := On;
    Info := WriteMsg(GetString(dlScanningDirs));
    Rep:
-    ChkESC; if not Abort then
+    ChkESC; if not Advance.Abort then
     for DCEntry := 1 to DC^.Count do
      begin
       UpdateWriteView(Info);
       P := DC^.At(DCEntry-1);
       if P^.Size < 0 then
-       if not Abort and (P^.Level < 40) then
+       if not Advance.Abort and (P^.Level < 40) then
         begin ReadDirectory(P); Goto Rep end
          else P^.Size := 0;
      end;
     FreeObject(Info);
     FreeMem(Dir, DSize);
     Dispose(Drv, Done);
-    if Abort then
+    if Advance.Abort then
     begin
       DrvTrees[C].C := nil; TreeError := On; Exit;
     end;
@@ -499,40 +763,56 @@ begin
  TreeError := Off;
 end;
 
+{$ENDIF}
+
 function GetDirCollection(C: Char; CountLen: Boolean): PCollection;
+var Slot: Char;
 begin
  GetDirCollection := nil;
- C := UpCase(C); if not (C in ['A'..'Z']) then Exit;
- if (DrvTrees[C].C = nil) or (not DrvTrees[C].Len and CountLen)
+ Slot := TreeSlot(C); if Slot = #0 then Exit;
+ if (DrvTrees[Slot].C = nil) or (not DrvTrees[Slot].Len and CountLen)
      then ReadTree(C, CountLen);
- GetDirCollection := DrvTrees[C].C;
+ GetDirCollection := DrvTrees[Slot].C;
 end;
 
 function FindDir(DC: PCollection; const Dir: PathStr): Integer;
  var I, Lv: Integer;
      S,D : PathStr;
      P: PDirRec;
+     function NameEq(const A, B: String): Boolean;
+     begin
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+       if PlatIsUnix then NameEq := (A = B)
+                     else NameEq := (UpStrg(A) = UpStrg(B));
+{$ELSE}
+       NameEq := (UpStrg(A) = UpStrg(B));
+{$ENDIF}
+     end;
 begin
  FindDir := -1;
- if DC = nil then Exit;
- D := Dir; Lv := 1; I := 1; Delete(D, 1, 3); if D = '' then begin FindDir := 0; Exit end;
+ if (DC = nil) or (DC^.Count = 0) then Exit;
+ D := Dir; Lv := 1; I := 1;
+ if (Length(D) >= 1) and (D[1] = '/') then Delete(D, 1, 1)
+ else Delete(D, 1, 3);
+ if D = '' then begin FindDir := 0; Exit end;
+ P := DC^.At(0);
  repeat
   S := '';
-  while (D[1] <> '\') and (D <> '') do begin S := S + D[1]; DelFC(D) end;
-  DelFC(D);
+  while (D <> '') and (D[1] <> '\') and (D[1] <> '/') do begin S := S + D[1]; DelFC(D) end;
+  if D <> '' then DelFC(D);
   if (S <> '') and (I < DC^.Count) then
   begin
    repeat
     if I < DC^.Count then P := DC^.At(I);
     while (I < DC^.Count) and (P^.Level > Lv) do
      begin Inc(I); if I < DC^.Count then P := DC^.At(I); end;
-    while (I < DC^.Count) and (P^.Level = Lv) and (P^.Name <> S) do
+    while (I < DC^.Count) and (P^.Level = Lv) and not NameEq(P^.Name, S) do
      begin Inc(I); if I < DC^.Count then P := DC^.At(I); end;
-   until (I>=DC^.Count) or ((P^.Name = S) and (P^.Level = Lv)) or (P^.Level < Lv);
+   until (I>=DC^.Count) or (NameEq(P^.Name, S) and (P^.Level = Lv)) or (P^.Level < Lv);
   end else if S = '' then I := 1;
   if D <> '' then Inc(I); Inc(Lv);
  until (D = '') or (I >= DC^.Count) or (Lv > 128) { :) };
- if (I >= DC^.Count) or (P^.Name <> S) then FindDir := -1 else FindDir := I;
+ if (I >= DC^.Count) or not NameEq(P^.Name, S) then FindDir := -1 else FindDir := I;
 end;
 
 procedure CreateDirectory;
@@ -690,9 +970,21 @@ begin
 end;
 
 procedure FreeTree(C: Char);
+var Slot: Char;
 begin
- C := UpCase(C); if not (C in ['A'..'Z']) then Exit;
- FreeObject(DrvTrees[C].C);
+ Slot := TreeSlot(C); if Slot = #0 then Exit;
+ FreeObject(DrvTrees[Slot].C);
+end;
+
+procedure DoneTrees;
+var Ch: Char;
+begin
+ for Ch := 'A' to 'Z' do
+  if DrvTrees[Ch].C <> nil then
+  begin
+   FreeObject(DrvTrees[Ch].C);
+   DrvTrees[Ch].Len := Off;
+  end;
 end;
 
 procedure TTreeReader.HandleEvent;
@@ -756,7 +1048,7 @@ begin
     S1 := Copy(S, 1, I-1); Delete(S, 1, I);
     if S1 = '' then Continue;
     B := CreateDirInheritance(S1, Off);
-    if Abort or (IOResult <> 0) then Exit;
+    if Advance.Abort or (IOResult <> 0) then Exit;
     if CreatedDir = '' then CreatedDir := S1;
     FSplit(S1, Dr, Nm, Xt);
     if B > 0 then Dr[0] := Char(B) else
@@ -772,7 +1064,7 @@ function ChangeDir;
      S: String;
      R: TRect;
 begin
- R.Assign(1,1,50,18); Abort := Off; ChangeDir := '';
+ R.Assign(1,1,50,18); Advance.Abort := Off; ChangeDir := '';
  New(D, Init(R, ATitle, Drv));
  D^.Options := D^.Options or ofCentered;
  S := '';
@@ -959,7 +1251,7 @@ constructor TTreeView.Init;
      S,D: String;
      P: PDirRec;
 begin
- inherited Init(R); Abort := Off;
+ inherited Init(R); Advance.Abort := Off;
  if ParitalView then HelpCtx := hcDirTree;
  EventMask := $FFFF;
  GetDir(ADrive, CurPath); ScrollBar := ScrBar; Drive := ADrive;
@@ -969,8 +1261,8 @@ begin
  if Parital then Options := Options or ofTopSelect;
  GrowMode := gfGrowHiX + gfGrowHiY; WasChanged := Off;
  Dirs := nil; DC := nil; MouseTracking := Off; LocateEnabled := On;
- if not Abort then ReadTree(Off); QuickSearch := Off; DrawDisabled := Off;
- isValid := not Abort and (ScrollBar <> nil);
+ if not Advance.Abort then ReadTree(Off); QuickSearch := Off; DrawDisabled := Off;
+ isValid := not Advance.Abort and (ScrollBar <> nil);
 end;
 
 destructor TTreeView.Done;
@@ -1000,8 +1292,8 @@ end;
 
 procedure TTreeView.ReadAfterLoad;
 begin
- Abort := Off; ReadTree(Off);
- isValid := not Abort and (ScrollBar <> nil);
+ Advance.Abort := Off; ReadTree(Off);
+ isValid := not Advance.Abort and (ScrollBar <> nil);
 end;
 
 function THTreeView.GetPalette;
@@ -1035,6 +1327,7 @@ function TTreeView.GetDirName;
      I: Integer;
      P: PDirRec;
 begin
+ if (DC = nil) or (N < 0) or (N >= DC^.Count) then begin GetDirName := CurPath; Exit; end;
  I := N;
  P := DC^.At(I); if I = 0 then S := '' else S := P^.Name;
  repeat
@@ -1045,7 +1338,7 @@ begin
  GetDirName := S;
 end;
 
-function TTreeView.DataSize; begin DataSize := 80; end;
+function TTreeView.DataSize; begin DataSize := SizeOf(PathStr); end;
 
 procedure TTreeView.CollapseBranch;
  var L, I: Integer;
@@ -1142,9 +1435,9 @@ procedure TTreeView.HandleCommand;
  begin
   T.X := Size.X div 2; T.Y := 1; MakeGlobal(T, T); Desktop^.MakeLocal(T,T);
   S := SelectDrive(T.X, T.Y, CurPath[1], Off); if S = '' then Exit;
-  ClrIO; GetDir(Byte(S[1])-64, S); if Abort then Exit;
+  ClrIO; GetDir(Byte(S[1])-64, S); if Advance.Abort then Exit;
   CurPath := S; LastPath := S;
-  if not Abort then
+  if not Advance.Abort then
   begin
     ReadTree(Off);
     if IsValid then DrawView;
@@ -1202,7 +1495,7 @@ procedure TTreeView.HandleCommand;
       OldDir: PathStr;
  begin
   CE; if ScrollBar^.Value < 1 then Exit; GetData(S);
-  ClrIO; GetDir(0, OldDir); if Abort then Exit;
+  ClrIO; GetDir(0, OldDir); if Advance.Abort then Exit;
   ChDir(GetPath(S));
   While S[Length(S)] <> '\' do Dec(S[0]);
   New(FC, Init(1,1));
@@ -1265,7 +1558,10 @@ begin
                               end;
                              end;
               cmChangeTree: begin
-                             if PString(Event.InfoPtr)^[2] <> ':' then
+                             if (Event.InfoPtr = nil) or
+                                (Length(PString(Event.InfoPtr)^) < 1) or
+                                ((PString(Event.InfoPtr)^[1] <> '/') and
+                                 ((Length(PString(Event.InfoPtr)^) < 2) or (PString(Event.InfoPtr)^[2] <> ':'))) then
                                begin CE; Exit; end;
                              LocateEnabled := On;
                              LastPath := PString(Event.InfoPtr)^;
@@ -1451,17 +1747,19 @@ procedure TTreeView.Draw;
      I, J, K, CurPos, Idx: Integer;
      C: Char;
      S: String;
-     B: Array[0..199] of Word;
+     B: Array[0..511] of Word;
      C1, C2, C3, C4, CC: Byte;
      P: PDirRec;
 begin
- if (DrawDisabled) or (DC = nil) then Exit;
+ if (DrawDisabled) or (DC = nil) or (DC^.Count = 0) then Exit;
  FillChar(Levels, 80, 0);
  C1 := GetColor(1); C2 := GetColor(2); C3 := GetColor(3); C4 := GetColor(4);
  ScrollBar^.PgStep := Size.Y*((Size.X+1) div 13);
  if Owner^.GetState(sfActive) and GetState(sfSelected) then C3 := GetColor(3)
                                                        else C3 := GetColor(6);
  CurPos := ScrollBar^.Value;
+ if CurPos < 0 then CurPos := 0;
+ if CurPos >= DC^.Count then CurPos := DC^.Count - 1;
  if CurPos < Delta.Y then Delta.Y := CurPos;
  if CurPos >= Delta.Y + Size.Y then Delta.Y := CurPos - Size.Y + 1;
  P := DC^.At(CurPos);
@@ -1479,7 +1777,7 @@ begin
   end;
  for I := 1 to Size.Y do
   begin
-   MoveChar(B, ' ', C1, 200); Idx := I + Delta.Y - 1;
+   MoveChar(B, ' ', C1, 512); Idx := I + Delta.Y - 1;
    if Idx < DC^.Count then
    begin
     P := DC^.At(Idx);
@@ -1500,19 +1798,20 @@ begin
        Inc(K, 3);
       end;
     Levels[P^.Level] := (P^.Attr and 1 = 1);
-    MoveStr(B[K],S,C1);
+    if K + Length(S) < 510 then MoveStr(B[K],S,C1);
     if Idx = CurPos then CC := C3 else
      if (P^.Number = CurNum) and not Parital then CC := C4 else CC := C2;
     if CurPos = Idx then
      begin
-      MoveStr(B[K+Length(S)-1],' '+P^.Name+' ', CC);
+      if (K + Length(S) >= 1) and (K + Length(S) + Length(P^.Name) + 2 < 512) then
+        MoveStr(B[K+Length(S)-1],' '+P^.Name+' ', CC);
       if QuickSearch then
        begin
         ShowCursor; NormalCursor; SetCursor(K + Length(S)-1 + SearchPos, I-1);
        end else HideCursor;
-     end else MoveStr(B[K+Length(S)], P^.Name, CC);
+     end else if K + Length(S) + Length(P^.Name) < 512 then MoveStr(B[K+Length(S)], P^.Name, CC);
    end;
-   WriteLine(0, I-1, Size.X, 1, B[Delta.X]);
+   if Delta.X + Size.X <= 512 then WriteLine(0, I-1, Size.X, 1, B[Delta.X]);
   end;
 end;
 
@@ -1546,27 +1845,37 @@ var Drv: PDiskDriver;
     Lv, I: Integer;
     Dr: Array [1..79] of Integer;
     PD: PDirRec;
+    SrcDC: PCollection;
 
 begin
- Abort := Off;
+ Advance.Abort := Off;
  if DC <> nil then
  begin
    DC^.DeleteAll;
    FreeObject(DC);
  end;
- DC := GetDirCollection(CurPath[1], CountLen);
- IsValid := not Abort;
- if (DC = nil) then begin Abort := On; IsValid := False; Exit end;
- if DC^.Count = 0 then begin
-  New(PD); PD^.Cluster := 0; PD^.Level := 0; PD^.Size := -1;
-  PD^.Attr := 0; PD^.Name := Copy(CurPath, 1, 3); DC^.Insert(PD);
+ SrcDC := GetDirCollection(CurPath[1], CountLen);
+ IsValid := not Advance.Abort;
+ if (SrcDC = nil) then begin Advance.Abort := On; IsValid := False; Exit end;
+ if SrcDC^.Count = 0 then begin
+  New(PD); FillChar(PD^, SizeOf(TDirRec), 0); PD^.Level := 0; PD^.Size := -1;
+  PD^.Name := Copy(CurPath, 1, 3); SrcDC^.Insert(PD);
  end;
- if LowMemory then begin Abort := On; Exit end;
- if not Abort and (ScrollBar <> nil) and (DC^.Count > 0) then
+ if LowMemory then begin Advance.Abort := On; Exit end;
+ if not Advance.Abort and (ScrollBar <> nil) and (SrcDC^.Count > 0) then
   begin
-   GetDir(Byte(CurPath[1]) - 64, CurPath); if Abort then Exit;
-   D := CurPath; Delete(D, 1, 3);
-   Dirs := DC;
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+   if PlatIsUnix or ((Length(CurPath) >= 1) and (CurPath[1] = '/')) then
+     GetDir(0, CurPath)
+   else
+     GetDir(Byte(UpCase(CurPath[1])) - 64, CurPath);
+{$ELSE}
+   GetDir(Byte(CurPath[1]) - 64, CurPath);
+{$ENDIF}
+   if Advance.Abort then Exit;
+   D := CurPath;
+   if (Length(D) >= 1) and (D[1] = '/') then Delete(D, 1, 1) else Delete(D, 1, 3);
+   Dirs := SrcDC;
    DC := New(PDirCollection, Init(Dirs^.Count, 10));
    for I := 1 to Dirs^.Count do DC^.Insert(Dirs^.At(I-1));
    DrawDisabled := On;
@@ -1578,6 +1887,7 @@ begin
     end;
    DrawDisabled := Off;
    I := FindDir(CurPath);
+   if I < 0 then I := 0;
    CurNum := I;
    Delta.Y := 0; Delta.X := 0;
    Lv := CurNum;
@@ -1585,7 +1895,7 @@ begin
    Lv := ScrollBar^.Value; if Lv < 0 then Lv := 0;
    CurPtr := DC^.At(Lv);
   end else IsValid := Off;
- IsValid := not Abort;
+ IsValid := not Advance.Abort;
 end;
 
 function TTreeView.FindDir;
@@ -1601,7 +1911,7 @@ function TTreeView.FindDir;
 
  procedure ExpandFor(N: Integer);
   var I, Lv, CurLv: Integer;
-      Lvs: Array [1..79] of Integer;
+      Lvs: Array [0..79] of Integer;
  begin
   I := N - 1; CurLv := PDirRec(Dirs^.At(N))^.Level;
   Lvs[CurLv] := N; Lv :=CurLv;

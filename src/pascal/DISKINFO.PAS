@@ -376,7 +376,7 @@ procedure TDiskInfo.Draw;
 procedure Wrt(S: String);
  var I: Integer;
 begin
- MoveChar(B, ' ', C, Size.X);
+ MoveChar(B, ' ', Lo(C), Size.X);
  I := (Size.X-CStrLen(S)) div 2;
  if (I < 0) or CC then I := 0;
  MoveCStr(B[I], S, C);
@@ -441,7 +441,7 @@ begin
          if Y > Size.Y then Break;
        end;
    end;
- MoveChar(B, ' ', C, Size.X);
+ MoveChar(B, ' ', Lo(C), Size.X);
  if Y <= Size.Y - 1 then WriteLine(0, Y, Size.X, Size.Y - Y + 1, B);
 end;
 
