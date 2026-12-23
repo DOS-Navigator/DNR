@@ -308,6 +308,7 @@ jobs:
             $dllChars = [BitConverter]::ToUInt16($bytes, $peOff + 24 + 70)
             Write-Host ("  PE DllCharacteristics=0x{0:X4} (DYNAMICBASE={1}, NXCOMPAT={2})" -f $dllChars, (($dllChars -band 0x0040) -ne 0), (($dllChars -band 0x0100) -ne 0))
             if (($dllChars -band 0x0140) -ne 0x0140) { throw "$name missing DYNAMICBASE/NXCOMPAT" }
+            if ([BitConverter]::ToUInt16($bytes, $peOff + 22) -band 1) { throw "$name has no relocation table: DYNAMICBASE has no effect" }
             $iso = Join-Path $env:TEMP ("iso_" + [System.IO.Path]::GetRandomFileName())
             New-Item -ItemType Directory -Force $iso | Out-Null
             Copy-Item $bin (Join-Path $iso "dn.exe")
