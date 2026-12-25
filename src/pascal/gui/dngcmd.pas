@@ -19,7 +19,7 @@ type
     cmMark, cmMarkAll, cmMarkNone, cmMarkInvert, cmMarkMask, cmUnmarkMask, cmCompare, cmDirSize,
     cmSwitch, cmUp, cmBack, cmForward, cmRoot, cmHome, cmPlacesL, cmPlacesR, cmGoto, cmBookmark,
     cmSwap, cmMirror,
-    cmPalette, cmFind, cmShell, cmOutput, cmRefresh,
+    cmPalette, cmFind, cmByTag, cmTags, cmMeta, cmShell, cmOutput, cmRefresh,
     cmBrief, cmHidden, cmFilter, cmSortName, cmSortExt, cmSortSize, cmSortTime,
     cmTheme, cmBigger, cmSmaller, cmNormalSize);
 
@@ -61,7 +61,7 @@ const
     (Title: 'Copy full path as text'; Bar: 'Copy path'; Key: Ord('C'); Mods: kmCtrl + kmShift; Key2: 0; Mods2: 0; Words: 'clipboard name'),
     (Title: 'Quit'; Bar: 'Quit'; Key: Ord('X'); Mods: kmAlt; Key2: Ord('W'); Mods2: kmCtrl; Words: 'exit close'),
 
-    (Title: 'Mark or unmark'; Bar: 'Mark'; Key: kkSpace; Mods: 0; Key2: kkIns; Mods2: 0; Words: 'select tag'),
+    (Title: 'Mark or unmark'; Bar: 'Mark'; Key: kkSpace; Mods: 0; Key2: kkIns; Mods2: 0; Words: 'select'),
     (Title: 'Mark all'; Bar: 'Mark all'; Key: Ord('A'); Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'select everything'),
     (Title: 'Clear marks'; Bar: 'Clear'; Key: Ord('A'); Mods: kmCtrl + kmShift; Key2: 0; Mods2: 0; Words: 'unselect none deselect'),
     (Title: 'Invert marks'; Bar: 'Invert'; Key: kkStar; Mods: 0; Key2: Ord('I'); Mods2: kmCtrl; Words: 'select reverse'),
@@ -85,6 +85,9 @@ const
 
     (Title: 'Search commands'; Bar: 'Commands'; Key: Ord('P'); Mods: kmCtrl; Key2: Ord('K'); Mods2: kmCtrl; Words: 'palette actions'),
     (Title: 'Find files'; Bar: 'Find files'; Key: kkF7; Mods: kmAlt; Key2: Ord('F'); Mods2: kmCtrl; Words: 'search locate'),
+    (Title: 'Find by tag'; Bar: 'By tag'; Key: kkF6; Mods: kmAlt; Key2: kkF12; Mods2: kmAlt; Words: 'tmsu search label query'),
+    (Title: 'Edit tags'; Bar: 'Tags'; Key: kkF5; Mods: kmAlt; Key2: kkF12; Mods2: 0; Words: 'tmsu label add remove'),
+    (Title: 'Show or change metadata'; Bar: 'Metadata'; Key: kkF3; Mods: kmAlt; Key2: kkF12; Mods2: kmShift; Words: 'exiftool exif iptc xmp info photo keywords author gps'),
     (Title: 'Run a command here'; Bar: 'Run'; Key: Ord('T'); Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'shell terminal command line prompt'),
     (Title: 'Show last command output'; Bar: 'Output'; Key: Ord('O'); Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'shell terminal result'),
     (Title: 'Refresh'; Bar: 'Refresh'; Key: Ord('R'); Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'reload reread'),
@@ -111,8 +114,8 @@ const
                           cmRoot, cmHome, cmNone, cmSwitch, cmSwap, cmMirror); Count: 14),
     (Title: 'View'; Items: (cmPreview, cmBrief, cmHidden, cmFilter, cmNone, cmSortName, cmSortExt, cmSortSize,
                             cmSortTime, cmNone, cmTheme, cmBigger, cmSmaller, cmNormalSize); Count: 14),
-    (Title: 'Tools'; Items: (cmPalette, cmFind, cmShell, cmOutput, cmNone, cmDirSize, cmRefresh, cmNone,
-                             cmHelp, cmNone, cmNone, cmNone, cmNone, cmNone); Count: 9)
+    (Title: 'Tools'; Items: (cmPalette, cmFind, cmByTag, cmShell, cmOutput, cmNone, cmTags, cmMeta, cmDirSize,
+                             cmRefresh, cmNone, cmHelp, cmNone, cmNone); Count: 12)
   );
 
 function FindCmd(Key: Word; Mods: Byte): TCmd;

@@ -9,6 +9,7 @@
 //  dngapp.pas    state, panels, commands, main loop
 //  dngover.inc   menu, command search, dialogs, progress, help
 //  dngview.inc   viewer, editor, command output, preview
+//  dngmeta.inc   tags and metadata
 //
 /////////////////////////////////////////////////////////////////////////}
 unit dngapp;
@@ -30,7 +31,7 @@ function RunGui(const A: TStrings_): Integer;
 
 implementation
 
-uses SysUtils, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob;
+uses SysUtils, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob, dngtool;
 
 type
   TSort = (soName, soExt, soSize, soTime);
@@ -55,17 +56,22 @@ type
 
   TScreen = (scPanels, scView, scEdit, scOutput);
   TOverlay = (ovNone, ovMenu, ovPalette, ovPrompt, ovConfirm, ovPlaces, ovHelp, ovJob, ovAsk,
-              ovFind, ovErrors);
+              ovFind, ovErrors, ovTags, ovByTag, ovMeta);
 
   TPrompt = (prCopy, prMove, prDuplicate, prRename, prMkDir, prNewFile, prGoto, prMark, prUnmark,
-             prFilter, prFindText, prShell);
-  TConfirm = (cfTrash, cfDelete, cfCloseEdit, cfQuitJob, cfOverwrite);
+             prFilter, prFindText, prShell, prMeta);
+  TConfirm = (cfTrash, cfDelete, cfCloseEdit, cfQuitJob, cfOverwrite, cfTagDb, cfStrip);
 
   THitKind = (hkCmd, hkKey, hkRow, hkPanel, hkCrumb, hkSort, hkMenu, hkItem, hkList, hkButton,
               hkPlace, hkOutside, hkText);
   THit = record R: TRect; Kind: THitKind; A, B: Integer end;
 
   TPalItem = record Cmd: TCmd; Path: AnsiString; Score: Integer end;
+
+  TTaskKind = (tkPanel, tkInit, tkHave, tkAll, tkChange, tkQuery, tkKeep, tkMeta, tkPeek, tkWrite);
+  TTask = record Kind: TTaskKind; Args, Files: TStrings_; Dir: AnsiString end;
+  TLane = record Q: array of TTask; Pr: TProc end;
+  TTagRow = record Tag_: AnsiString; N: Integer; New: Boolean end;
 
   TApp = class
   private
@@ -135,6 +141,21 @@ type
     JobShown: QWord;
     JobFocus: AnsiString;
     AskAll: Boolean;
+
+    { tags and metadata }
+    Lanes: array[TTool] of TLane;
+    TgFiles, TgAll, TgSug: TStrings_;
+    TgPer: TTaggedList;                { the tags of each file being edited }
+    TgRows: array of TTagRow;
+    TgShow: Boolean;                   { results rather than suggestions }
+    MtFiles: TStrings_;
+    MtRows, PvMeta: TMetaRows;
+    MtView: array of Integer;
+    MtBusy: Boolean;
+    MtErr, MtNote, MtFilter, PvMetaOf: AnsiString;
+    MtAt: Integer;
+    PvMetaTime: TDateTime;
+    PvAsk: QWord;                      { when the preview asked for metadata }
 
     { geometry helpers }
     function  D(V: Single): Integer;
@@ -220,6 +241,38 @@ type
     procedure FindInDoc(Next_: Boolean);
     procedure ScrollText(N: Integer);
     procedure ClickText(X, Y: Integer; Extend: Boolean);
+
+    procedure Queue(Tl: TTool; K: TTaskKind; const Args, Files: TStrings_; const Dir: AnsiString);
+    procedure QueueTags(K: TTaskKind; Mode: Integer; const Tags, Files: TStrings_; const Dir: AnsiString);
+    function  Waiting(Tl: TTool; K: TTaskKind): Boolean;
+    procedure LaneTick;
+    procedure TaskDone(const Tk: TTask; Pr: TProc);
+    procedure LoadTags(I: Integer);
+    procedure TagsFollow(const Moved: TStrings_);
+    procedure Visit(const Path: AnsiString);
+    procedure OpenTags(const Sel: TStrings_);
+    procedure ReadTags;
+    procedure FillTags(const Keep: AnsiString);
+    procedure ToggleTag;
+    procedure OpenByTag;
+    procedure FillSug;
+    procedure TakeSug;
+    procedure RunQuery;
+    procedure OpenMeta(const Sel: TStrings_);
+    procedure ReadMeta;
+    procedure FillMeta;
+    procedure EditMeta;
+    procedure BackToMeta;
+    procedure WriteMeta(const Args: TStrings_);
+    procedure DrawTags(X, Y, W_: Integer; const Tags: AnsiString; Fg: TColor);
+    procedure DrawTagEdit;
+    procedure DrawByTag;
+    procedure DrawMeta;
+    procedure DrawPeek(const R: TRect);
+    procedure MetaLine(const R: TRect; const Row: TMetaRow; First: Boolean; Fg, Sub: TColor);
+    function  TagKey(K: Word; M: Byte): Boolean;
+    function  ByTagKey(K: Word; M: Byte): Boolean;
+    function  MetaKey(K: Word; M: Byte): Boolean;
 
     { input }
     procedure Event(const E: TEvent);
@@ -535,11 +588,12 @@ begin
   end;
   { a refresh keeps marks and measured folder sizes }
   for K := 0 to High(Old) do
-    if Old[K].Marked or (Old[K].IsDir and (Old[K].Size >= 0)) then
+    if Old[K].Marked or (Old[K].Tags <> '') or (Old[K].IsDir and (Old[K].Size >= 0)) then
       for J := 0 to High(L) do
         if L[J].Name = Old[K].Name then
         begin
           L[J].Marked := Old[K].Marked;
+          L[J].Tags := Old[K].Tags;
           if L[J].IsDir then L[J].Size := Old[K].Size;
           Break;
         end;
@@ -559,6 +613,7 @@ begin
   end;
   Space(Path, P[I].Avail, P[I].Total);
   Rebuild(I, Focus);
+  LoadTags(I);
   Dirty := True;
 end;
 
@@ -744,6 +799,7 @@ begin
 end;
 
 {$I dngview.inc}
+{$I dngmeta.inc}
 {$I dngover.inc}
 
 { ---- drawing: main screen -------------------------------------------------- }
@@ -853,6 +909,9 @@ begin
   end;
   A := Round(Txt(Face, fs, X, Base, Nm, Fg));
   if E^.IsLink then C.Icon(icLink, X + A + D(5), R.Y + (R.H - D(13)) div 2, D(13), Sub);
+  if (E^.Tags <> '') and not P[I].Brief then
+    DrawTags(X + A + D(10) + Ord(E^.IsLink) * D(16), R.Y + (R.H - D(17)) div 2,
+             NameW - A - D(10), E^.Tags, Sub);
   if WSize = 0 then Exit;
   X := R.X + R.W - D(10);
   if WTime > 0 then TxtR(faSans, fs - 0.5, X, Base, When(E^.Time), Sub, True);
@@ -1238,6 +1297,7 @@ begin
   E := P[Act].Now_;
   case Cm of
     cmView, cmEdit: Result := (E <> nil) and not E^.IsDir;
+    cmTags, cmMeta: Result := P[Act].Selection <> nil;
     cmCopy, cmMove, cmDelete, cmTrashNow, cmClipCopy, cmClipCut: Result := P[Act].Selection <> nil;
     cmRename, cmDuplicate: Result := (E <> nil) and (E^.Kind <> kUp);
     cmClipPaste: Result := ClipFiles <> nil;
@@ -1389,6 +1449,9 @@ begin
         FindRoot := P[Act].Path;
         List := 0; ListTop := 0;
       end;
+    cmTags: OpenTags(Sel);
+    cmByTag: OpenByTag;
+    cmMeta: OpenMeta(Sel);
     cmShell: Ask(prShell, 'Run a command', P[Act].Path, 'Run', '');
     cmOutput: Screen := scOutput;
     cmRefresh: begin Refresh; Say('Refreshed') end;
@@ -1526,6 +1589,9 @@ begin
     ovPalette: begin InputInsert(Inp, Str); FillPalette; Exit end;
     ovPrompt: begin InputInsert(Inp, Str); PrErr := ''; Exit end;
     ovFind: begin InputInsert(Inp, Str); Exit end;
+    ovTags: begin InputInsert(Inp, Str); PrErr := ''; ListTop := 0; FillTags(''); Exit end;
+    ovByTag: begin InputInsert(Inp, Str); PrErr := ''; TgShow := False; FillSug; Exit end;
+    ovMeta: begin InputInsert(Inp, Str); List := 0; ListTop := 0; FillMeta; Exit end;
   else
     OverlayKey(Ord(UpCase(Str[1])), 0);
     Exit;
@@ -1758,7 +1824,8 @@ end;
 
 function TApp.Busy: Boolean;
 begin
-  Result := ((Job <> nil) and (Job.State <> jsAsk)) or FindOn or (Sh <> nil);
+  Result := ((Job <> nil) and (Job.State <> jsAsk)) or FindOn or (Sh <> nil) or
+            (Lanes[tlTmsu].Q <> nil) or (Lanes[tlExif].Q <> nil) or (PvAsk <> 0);
 end;
 
 procedure TApp.Tick;
@@ -1766,6 +1833,7 @@ begin
   if Job <> nil then JobTick;
   if FindOn then FindTick;
   if Sh <> nil then ShellTick;
+  LaneTick;
 end;
 
 procedure TApp.Loop;
@@ -1790,7 +1858,7 @@ function TApp.Dump: AnsiString;
 const
   SN: array[TScreen] of AnsiString = ('panels', 'view', 'edit', 'output');
   ON_: array[TOverlay] of AnsiString = ('none', 'menu', 'palette', 'prompt', 'confirm', 'places', 'help',
-                                        'job', 'ask', 'find', 'errors');
+                                        'job', 'ask', 'find', 'errors', 'tags', 'bytag', 'meta');
 var
   I: Integer;
 begin
@@ -1802,9 +1870,30 @@ begin
       IntToStr(P[I].Marked) + #10'items' + IntToStr(I) + '=' + IntToStr(Length(P[I].V)) +
       #10'cursor' + IntToStr(I) + '=';
     if P[I].Now_ <> nil then Result := Result + P[I].Now_^.Name;
+    if P[I].Now_ <> nil then
+      Result := Result + #10'tags' + IntToStr(I) + '=' + StringReplace(P[I].Now_^.Tags, #9, ', ', [rfReplaceAll]);
   end;
-  if Ov in [ovPrompt, ovPalette, ovFind] then Result := Result + #10'input=' + Inp.Text;
-  if Ov = ovPrompt then Result := Result + #10'error=' + PrErr;
+  if Ov in [ovPrompt, ovPalette, ovFind, ovTags, ovByTag, ovMeta] then Result := Result + #10'input=' + Inp.Text;
+  if Ov in [ovPrompt, ovTags, ovByTag] then Result := Result + #10'error=' + PrErr;
+  if Ov = ovTags then
+    for I := 0 to High(TgRows) do
+    begin
+      Result := Result + #10'tag=' + TgRows[I].Tag_ + ':' + IntToStr(TgRows[I].N);
+      if TgRows[I].New then Result := Result + ':new';
+      if I = List then Result := Result + ':here';
+    end;
+  if Ov = ovByTag then
+    if TgShow then for I := 0 to High(Found) do Result := Result + #10'found=' + Found[I]
+    else for I := 0 to High(TgSug) do Result := Result + #10'suggest=' + TgSug[I];
+  if Ov = ovMeta then
+  begin
+    Result := Result + #10'error=' + MtErr + #10'note=' + MtNote;
+    for I := 0 to High(MtView) do
+      Result := Result + #10'field=' + MtRows[MtView[I]].Title + '=' + MtRows[MtView[I]].Value;
+  end;
+  for I := 0 to High(PvMeta) do
+    if Preview and (PvMetaOf = PvPath) and (PvMeta[I].Value <> '') then
+      Result := Result + #10'peek=' + PvMeta[I].Title + '=' + PvMeta[I].Value;
   if (Ov = ovPalette) and (Pal <> nil) then Result := Result + #10'pick=' + Cmds[Pal[List].Cmd].Title;
   if Ov = ovFind then Result := Result + #10'found=' + IntToStr(Length(Found));
   if Ov = ovErrors then for I := 0 to High(Errs) do Result := Result + #10'problem=' + Errs[I];

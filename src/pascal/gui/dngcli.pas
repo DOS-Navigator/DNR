@@ -26,11 +26,11 @@ procedure PrintCommandHelp;
 implementation
 
 uses
-  SysUtils, dngfs, dngjob, dngapp, dngcmd, dngtheme, dngfont
+  SysUtils, dngfs, dngjob, dngapp, dngcmd, dngtheme, dngfont, dngtool
 {$IFDEF MSWINDOWS}, Windows{$ENDIF};
 
 const
-  Usage: array[0..10] of array[0..2] of AnsiString = (
+  Usage: array[0..19] of array[0..2] of AnsiString = (
     ('gui', '[LEFT [RIGHT]]', 'Open the graphical interface'),
     ('tui', '', 'Open the terminal interface (the default)'),
     ('ls', '[-a] [-l] [--json] [PATH]', 'List a folder'),
@@ -41,6 +41,15 @@ const
     ('cat', 'FILE...', 'Print files'),
     ('hex', 'FILE', 'Print a file as hexadecimal'),
     ('find', 'PATTERN [PATH]', 'Find files, for example "*.pas;*.inc"'),
+    ('tags', '[--json] [FILE...]', 'Show the tags of files, or all tags in use'),
+    ('tag', 'TAG[,TAG=VALUE] FILE...', 'Add tags to files'),
+    ('tag', '--init [FOLDER]', 'Start a tag database for a folder'),
+    ('untag', 'TAG[,TAG=VALUE] FILE...', 'Remove tags; --all removes every tag'),
+    ('tagged', '[--json] QUERY', 'Find files by tag, e.g. "boat and year > 2020"'),
+    ('meta', '[--json] FILE...', 'Show metadata'),
+    ('meta', '--set NAME=VALUE FILE...', 'Change metadata; --set can be repeated'),
+    ('meta', '--strip FILE...', 'Remove metadata'),
+    ('meta', '--undo FILE...', 'Go back to the version before the last change'),
     ('licenses', '', 'Print the licence of the embedded fonts'));
 
 procedure PrintCommandHelp;
@@ -55,6 +64,9 @@ begin
   WriteLn;
   WriteLn('When a target exists: -f replaces it, -n skips it, -k keeps both.');
   WriteLn('Without one of these, cp and mv stop and report it.');
+  WriteLn;
+  WriteLn('Tags use TMSU (tmsu.org) and metadata uses ExifTool (exiftool.org) when installed.');
+  WriteLn('Changing metadata keeps the previous version as NAME_original; --no-backup does not.');
   WriteLn('Exit codes: 0 done, 1 something failed, 2 wrong usage.');
 end;
 
@@ -182,6 +194,11 @@ begin
     end;
   end;
   for I := 0 to High(J.Errors) do begin Err_(J.Errors[I]); Result := 1 end;
+  if Length(J.Moved) > 400 then
+  begin
+    if TagRoot(ParentOf(J.Moved[0])) <> '' then Err_('many files moved; run "tmsu repair" so that their tags follow');
+  end
+  else for I := 0 to Length(J.Moved) div 2 - 1 do KeepTags(J.Moved[I * 2], J.Moved[I * 2 + 1]);
   J.Free;
 end;
 
@@ -353,8 +370,262 @@ begin
 end;
 {$ENDIF}
 
+{ ---- tags and metadata ---- }
+
+function Need(T: TTool): Boolean;
+begin
+  Result := ToolPath(T) <> '';
+  if not Result then Err_(ToolMissing(T));
+end;
+
+{ Full paths that exist; False after reporting one that does not }
+function RealFiles(const P: TStrings_; out L: TStrings_): Boolean;
+var
+  I: Integer;
+begin
+  L := nil;
+  SetLength(L, Length(P));
+  for I := 0 to High(P) do
+  begin
+    L[I] := FullPath(P[I], '');
+    if not Exists(L[I]) then begin Err_(P[I] + ': ' + LastErr); Exit(False) end;
+  end;
+  Result := True;
+end;
+
+function List_(const L: TStrings_; const Mid: AnsiString): AnsiString;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(L) do begin if I > 0 then Result := Result + Mid; Result := Result + L[I] end;
+end;
+
+function JsonList(const L: TStrings_): AnsiString;
+var
+  I: Integer;
+begin
+  Result := '[';
+  for I := 0 to High(L) do begin if I > 0 then Result := Result + ', '; Result := Result + Json(L[I]) end;
+  Result := Result + ']';
+end;
+
+function CmdTagInit(const P: TStrings_): Integer;
+var
+  D: AnsiString;
+  R: TProc;
+begin
+  if Length(P) > 1 then begin Err_('--init takes one folder'); Exit(2) end;
+  if P = nil then D := FullPath('.', '') else D := FullPath(P[0], '');
+  if not DirExists_(D) then begin Err_(D + ' is not a folder'); Exit(1) end;
+  if Exists(JoinPath(JoinPath(D, '.tmsu'), 'db')) then begin Err_(D + ' already has a tag database'); Exit(1) end;
+  R := ToolRun(tlTmsu, Lst_(['init', D]), D);
+  Result := Ord(ToolError(R) <> '');
+  if Result <> 0 then Err_(ToolError(R));
+  R.Free;
+end;
+
+function CmdTag(Add, Every: Boolean; const P: TStrings_): Integer;
+var
+  Tags, Files: TStrings_;
+  S, Why: AnsiString;
+  I, K: Integer;
+  B: TBatches;
+  R: TProc;
+begin
+  Tags := nil; K := 0;
+  if not Every then
+  begin
+    if Length(P) < 2 then begin Err_('name the tags, then at least one file'); Exit(2) end;
+    S := P[0]; K := 1;
+    while S <> '' do
+    begin
+      I := Pos(',', S);
+      if I = 0 then I := Length(S) + 1;
+      Add_(Tags, Trim(Copy(S, 1, I - 1)));
+      Why := TagProblem(Tags[High(Tags)]);
+      if Why <> '' then begin Err_(Why); Exit(2) end;
+      System.Delete(S, 1, I);
+    end;
+    if Tags = nil then begin Err_('name at least one tag'); Exit(2) end;
+  end
+  else if P = nil then begin Err_('name at least one file'); Exit(2) end;
+  if not RealFiles(Copy(P, K, Length(P)), Files) then Exit(1);
+  B := Batches(Files);
+  { all or nothing: look for the databases before changing one }
+  for I := 0 to High(B) do
+    if TagRoot(B[I].Dir) = '' then
+    begin
+      Err_('no tag database covers ' + B[I].Dir + '. Start one with: dn tag --init FOLDER');
+      Exit(1);
+    end;
+  Result := 0;
+  for I := 0 to High(B) do
+  begin
+    if Every then begin Files := Lst_(['untag', '--all']); AddReal(Files, B[I].Files) end
+    else Files := TagArgs(Add, Tags, B[I].Files);
+    R := ToolRun(tlTmsu, Files, B[I].Dir);
+    Why := ToolError(R);
+    if Why <> '' then begin Err_(Why); Result := 1 end;
+    R.Free;
+  end;
+end;
+
+function CmdTags(const P: TStrings_; AsJson: Boolean): Integer;
+var
+  Files, L: TStrings_;
+  B: TBatches;
+  I, J, N: Integer;
+  R: TProc;
+  T: TTaggedList;
+  Why, D: AnsiString;
+begin
+  Result := 0;
+  if P = nil then
+  begin
+    D := FullPath('.', '');
+    if TagRoot(D) = '' then begin Err_('no tag database covers ' + D); Exit(1) end;
+    R := ToolRun(tlTmsu, Lst_(['tags', '-1']), D);
+    Why := ToolError(R);
+    if Why <> '' then begin Err_(Why); Exit(1) end;
+    L := ParseTagNames(R.Out_);
+    R.Free;
+    if AsJson then Out_(JsonList(L) + LineEnding)
+    else for I := 0 to High(L) do Out_(L[I] + LineEnding);
+    Exit;
+  end;
+  if not RealFiles(P, Files) then Exit(1);
+  B := Batches(Files);
+  N := 0;
+  if AsJson then Out_('[');
+  for I := 0 to High(B) do
+  begin
+    T := nil;
+    if TagRoot(B[I].Dir) = '' then
+    begin
+      SetLength(T, Length(B[I].Files));
+      for J := 0 to High(T) do begin T[J].Path := B[I].Files[J]; T[J].Tags := nil end;
+    end
+    else begin
+      R := ToolRun(tlTmsu, TagListArgs(B[I].Files, False), B[I].Dir);
+      Why := ToolError(R);
+      if Why <> '' then begin Err_(Why); Result := 1 end;
+      T := ParseTagged(R.Out_, B[I].Dir);
+      R.Free;
+    end;
+    for J := 0 to High(T) do
+    begin
+      if AsJson then
+      begin
+        if N > 0 then Out_(',');
+        Out_(LineEnding + '  {"path": ' + Json(T[J].Path) + ', "tags": ' + JsonList(T[J].Tags) + '}');
+      end
+      else if Length(Files) = 1 then
+      begin if T[J].Tags <> nil then Out_(List_(T[J].Tags, LineEnding) + LineEnding) end
+      else Out_(T[J].Path + ': ' + List_(T[J].Tags, ', ') + LineEnding);
+      Inc(N);
+    end;
+  end;
+  if AsJson then begin if N > 0 then Out_(LineEnding); Out_(']' + LineEnding) end;
+end;
+
+function CmdTagged(const P: TStrings_; AsJson: Boolean): Integer;
+var
+  D, Why: AnsiString;
+  R: TProc;
+  L: TStrings_;
+  I: Integer;
+begin
+  if P = nil then begin Err_('type a query, for example "boat and year > 2020"'); Exit(2) end;
+  D := FullPath('.', '');
+  if TagRoot(D) = '' then begin Err_('no tag database covers ' + D); Exit(1) end;
+  R := ToolRun(tlTmsu, QueryArgs(List_(P, ' ')), D);
+  Why := ToolError(R);
+  L := ParseFiles(R.Out_, D);
+  R.Free;
+  if Why <> '' then begin Err_(Why); Exit(1) end;
+  if AsJson then Out_(JsonList(L) + LineEnding)
+  else for I := 0 to High(L) do Out_(L[I] + LineEnding);
+  { like find: 1 when nothing matched }
+  Result := Ord(L = nil);
+end;
+
+function CmdMeta(const P, Pairs: TStrings_; Mode: Char; AsJson, Backup: Boolean): Integer;
+var
+  Files, Args_: TStrings_;
+  I, J, N: Integer;
+  R: TProc;
+  M: TMetaFiles;
+  Why, G: AnsiString;
+begin
+  if P = nil then begin Err_('name at least one file'); Exit(2) end;
+  for I := 0 to High(Pairs) do
+  begin
+    J := Pos('=', Pairs[I]);
+    if J = 0 then begin Err_('--set needs NAME=VALUE, for example --set Title="North Sea"'); Exit(2) end;
+    Why := MetaNameProblem(Copy(Pairs[I], 1, J - 1));
+    if Why <> '' then begin Err_(Why); Exit(2) end;
+  end;
+  if not RealFiles(P, Files) then Exit(1);
+  for I := 0 to High(Files) do
+    if DirExists_(Files[I]) then begin Err_(P[I] + ' is a folder'); Exit(1) end;
+  case Mode of
+    's': Args_ := MetaSetArgs(Pairs, Files, Backup);
+    'x': Args_ := MetaStripArgs(Files, Backup);
+    'u':
+      begin
+        for I := 0 to High(Files) do
+          if not Exists(Files[I] + '_original') then
+          begin Err_('there is no earlier version of ' + P[I]); Exit(1) end;
+        Args_ := MetaUndoArgs(Files);
+      end;
+  else Args_ := MetaReadArgs(Files);
+  end;
+  R := ToolRun(tlExif, Args_, ParentOf(Files[0]));
+  Why := ToolError(R);
+  Result := Ord(Why <> '');
+  if Why = '' then Why := ToolWarning(R);
+  if Why <> '' then Err_(Why);
+  if Mode <> #0 then begin R.Free; Exit end;
+  M := ParseMeta(R.Out_);
+  R.Free;
+  if AsJson then Out_('[');
+  for I := 0 to High(M) do
+  begin
+    if AsJson then
+    begin
+      if I > 0 then Out_(',');
+      Out_(LineEnding + '  {"path": ' + Json(M[I].Path) + ', "fields": {');
+    end
+    else if Length(M) > 1 then Out_('== ' + M[I].Path + LineEnding);
+    G := #0; N := 0;
+    for J := 0 to High(M[I].Rows) do
+      with M[I].Rows[J] do
+      begin
+        if Common and (Value = '') then Continue;
+        if AsJson then
+        begin
+          if N > 0 then Out_(',');
+          Out_(LineEnding + '    ' + Json(Group + ':' + Name) + ': ' + Json(Value));
+        end
+        else begin
+          if Common then Why := 'Summary' else Why := GroupTitle(Group);
+          if Why <> G then Out_(Why + LineEnding);
+          G := Why;
+          Out_('  ' + Title + StringOfChar(' ', 30 - Length(Title)) + '  ' + Value + LineEnding);
+        end;
+        Inc(N);
+      end;
+    if AsJson then begin if N > 0 then Out_(LineEnding + '  '); Out_('}}') end;
+  end;
+  if AsJson then begin if M <> nil then Out_(LineEnding); Out_(']' + LineEnding) end;
+end;
+
 procedure DispatchInterface;
 var
+  Pairs: TStrings_;
+  Mode: Char;
+  Every, Init_, Backup, Take: Boolean;
   A, P: TStrings_;
   Cmd, S: AnsiString;
   I, K, Code: Integer;
@@ -430,9 +701,11 @@ begin
 {$ENDIF}
   P := nil; Flag := #0; Plain_ := False;
   All := False; Long := False; AsJson := False; Deep := False; ToTrash := False;
+  Pairs := nil; Mode := #0; Every := False; Init_ := False; Backup := True; Take := False;
   for I := 0 to High(A) do
   begin
     S := A[I];
+    if Take then begin Add_(Pairs, S); Take := False; Continue end;
     if Plain_ or (Length(S) < 2) or (S[1] <> '-') then
     begin
       if S = '' then begin Err_('empty path'); Halt(2) end;
@@ -442,7 +715,13 @@ begin
     end;
     if S = '--' then begin Plain_ := True; Continue end;
     Known := True;
-    if S = '--json' then begin AsJson := True; Known := Cmd = 'ls' end
+    if S = '--json' then begin AsJson := True; Known := (Cmd = 'ls') or (Cmd = 'tags') or (Cmd = 'tagged') or (Cmd = 'meta') end
+    else if (Cmd = 'meta') and (S = '--set') then begin Take := True; Known := Mode in [#0, 's']; Mode := 's' end
+    else if (Cmd = 'meta') and (S = '--strip') then begin Known := Mode = #0; Mode := 'x' end
+    else if (Cmd = 'meta') and (S = '--undo') then begin Known := Mode = #0; Mode := 'u' end
+    else if (Cmd = 'meta') and (S = '--no-backup') then Backup := False
+    else if (Cmd = 'untag') and (S = '--all') then Every := True
+    else if (Cmd = 'tag') and (S = '--init') then Init_ := True
     else if S = '--trash' then begin ToTrash := True; Known := Cmd = 'rm' end
     else if (S = '--help') or (S = '-h') then begin PrintCommandHelp; Halt(0) end
     else if Copy(S, 1, 2) = '--' then Known := False
@@ -455,9 +734,19 @@ begin
           'f', 'n', 'k': begin Flag := S[K]; Known := Known and ((Cmd = 'cp') or (Cmd = 'mv')) end;
         else Known := False;
         end;
-    if not Known then begin Err_(Cmd + ' has no option ' + S); Halt(2) end;
+    if not Known then begin Err_(Cmd + ' has no option ' + S + ' here'); Halt(2) end;
+  end;
+  if Take then begin Err_('--set needs NAME=VALUE'); Halt(2) end;
+  case Cmd of
+    'tag', 'untag', 'tags', 'tagged': if not Need(tlTmsu) then Halt(1);
+    'meta': if not Need(tlExif) then Halt(1);
   end;
   case Cmd of
+    'tags': Code := CmdTags(P, AsJson);
+    'tag': if Init_ then Code := CmdTagInit(P) else Code := CmdTag(True, False, P);
+    'untag': Code := CmdTag(False, Every, P);
+    'tagged': Code := CmdTagged(P, AsJson);
+    'meta': Code := CmdMeta(P, Pairs, Mode, AsJson, Backup);
     'ls': Code := CmdLs(P, All, Long, AsJson);
     'cp': Code := CmdCopy(jkCopy, P, Flag);
     'mv': Code := CmdCopy(jkMove, P, Flag);

@@ -36,6 +36,16 @@ The mouse works too, and calls the same commands.
 
 ![Command search](images/gui-commands.png)
 
+## Tags and metadata
+
+With [TMSU](https://tmsu.org) and [ExifTool](https://exiftool.org) installed, the GUI can label files and edit what is stored inside them. The [README](../README.md#tags-and-metadata) explains where both are kept.
+
+![Tags and metadata](images/gui-tags-metadata.png)
+
+- **F12** or **Alt+F5** edits the tags of the chosen files. Type to find a tag or make a new one, such as `boat` or `year=2026`, and press Enter. With several files, a dash marks a tag that only some of them have.
+- **Alt+F12** or **Alt+F6** finds files by tag. Tab completes a tag. Queries can use `and`, `or`, `not` and comparisons: `boat and year > 2020`.
+- **Shift+F12** or **Alt+F3** shows metadata. Type to filter, Enter changes a value, Del clears it, F8 removes everything and F9 goes back to the previous version. With several files a change applies to all of them.
+- **F9** in the panels previews the metadata of files that are not text.
 ## Themes and size
 
 **Ctrl+F9** changes the theme: Night Watch, Paper Chart, Classic Blue (the colours of DN 1.51) and High Contrast. The accent colour has one meaning everywhere: you are here. `dn selftest` checks that text in every theme meets the WCAG AA contrast ratio.
@@ -74,6 +84,7 @@ The sources are in `src/pascal/gui`, in plain Free Pascal.
 | `dngapp.pas`, `dngover.inc`, `dngview.inc` | Panels, dialogs, viewer and editor |
 | `dngcmd.pas`, `dngtheme.pas` | The command table (keys, menus and help come from it) and the themes |
 | `dngfs.pas`, `dngjob.pas` | Files, trash, copy and move |
+| `dngtool.pas`, `dngmeta.inc` | TMSU and ExifTool, and the dialogs for them. `../TAGMETA.PAS` has those of the terminal interface |
 | `dngcli.pas` | `dn ls`, `dn cp` and the other commands |
 
 Each platform only has to show a pixel buffer and report events, so everything above that layer is the same code on every system. X11 is spoken directly over its socket, which keeps the Linux binary static.

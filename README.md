@@ -21,6 +21,7 @@ One file is three programs: `dn` is the classic terminal interface, `dn gui` ope
   - Four themes, sharp at any display scaling. Fonts are embedded and drawing is done in software, so it looks the same everywhere and needs no GPU, toolkit or installed font.
   - Windows, X11 (and Wayland through XWayland) and macOS.
 - **Command line** for scripts, with defined exit codes and `dn ls --json`, see [below](#command-line).
+- **Tags and metadata** in all three interfaces, through [TMSU](https://tmsu.org) and [ExifTool](https://exiftool.org) when they are installed, see [below](#tags-and-metadata).
 - **Cross-Platform & Architecture-Agnostic (`src/pascal/DNPLAT.PAS`)**:
   - **Windows** (`x86_64` / `i386` / `aarch64`): native Win32/Win64 Console API (`WriteConsoleOutputW` with Unicode CP437/CP866 glyph rendering, `ReadConsoleInputA` keyboard + mouse + wheel + resize, 64-bit `GetDiskFreeSpaceExA`, Win32 clipboard).
   - **Unix / Linux / macOS / FreeBSD** (`x86_64` / `aarch64` / any FPC target): raw `termios` VT100/xterm/kitty keyboard & SGR 1006 mouse + wheel + resize (`SIGWINCH` / `TIOCGWINSZ`), UTF-8 ANSI SGR alternate-screen differential renderer with zero `ncurses` dependency. On Linux, FPC produces a **statically linked ELF binary** (`ldd`: `not a dynamic executable`).
@@ -56,6 +57,16 @@ make
 ```
 
 Output: `dist/dn-<os>-<cpu>` (and `build/dn`).
+
+### macOS binaries without a Mac
+
+```sh
+# On Linux x86_64 (Ubuntu/Debian):
+sudo apt-get install fp-compiler fp-units-rtl fp-units-base fpc-source
+python3 tools/macos/build.py   # dist/dn-macos-aarch64, -x86_64 and -universal
+```
+
+This is how the released macOS files are made, following [floss-macos-gui-mwe](https://github.com/Foadsf/floss-macos-gui-mwe). Zig links them, `rcodesign` signs them ad hoc, and the script checks the result; both programs are downloaded with pinned checksums. The **Check the macOS binaries on real Macs** workflow runs them on Apple hardware. It is started by hand and no release waits for it.
 
 ### Windows (CMD / PowerShell)
 
@@ -119,11 +130,37 @@ dn mkdir PATH...                       Create folders, parents included
 dn cat FILE...                         Print files
 dn hex FILE                            Print a file as hexadecimal
 dn find PATTERN [PATH]                 Find files, for example "*.pas;*.inc"
+dn tags [--json] [FILE...]             Show the tags of files, or all tags in use
+dn tag TAG[,TAG=VALUE] FILE...         Add tags to files
+dn tag --init [FOLDER]                 Start a tag database for a folder
+dn untag TAG[,TAG=VALUE] FILE...       Remove tags; --all removes every tag
+dn tagged [--json] QUERY               Find files by tag, e.g. "boat and year > 2020"
+dn meta [--json] FILE...               Show metadata
+dn meta --set NAME=VALUE FILE...       Change metadata; --set can be repeated
+dn meta --strip FILE...                Remove metadata
+dn meta --undo FILE...                 Go back to the version before the last change
 dn licenses                            Print the licence of the embedded fonts
 ```
 
 When a target exists, `-f` replaces it, `-n` skips it and `-k` keeps both. Without one of these, `cp` and `mv` stop and report it. `dn rm` deletes for good unless you add `--trash`. Exit codes: 0 done, 1 something failed, 2 wrong usage.
 
+### Tags and metadata
+
+![Tags beside file names and the metadata of a photo](docs/images/gui-tags-metadata.png)
+
+[TMSU](https://tmsu.org) and [ExifTool](https://exiftool.org) are separate programs and are not part of the `dn` binary. Everything else works without them.
+
+| | Terminal | Window | Command line |
+| :--- | :--- | :--- | :--- |
+| Tags of the chosen files | F12 | F12 or Alt+F5 | `dn tags`, `dn tag`, `dn untag` |
+| Find by tag | Alt-F12 | Alt+F12 or Alt+F6 | `dn tagged` |
+| Metadata | Shift-F12 | Shift+F12 or Alt+F3 | `dn meta` |
+
+`dn` looks for each program beside its own binary, then in `PATH`. To name one yourself, set `DNR_TMSU` or `DNR_EXIFTOOL` to its full path.
+
+- **Tags** are stored by TMSU in a `.tmsu` folder, not inside your files. A database covers the folder it was started in and everything below. An existing one is used as it is. Tags follow files that `dn` renames or moves inside that folder. After moving files with another program, or more than 200 at once with `dn`, run `tmsu repair`.
+- **Metadata** is stored inside the files. Every change first keeps the previous version as `NAME_original`, and `dn meta --undo` or the Undo command goes back to it. Delete those copies when you no longer need them. They still contain what you removed.
+- `--strip` removes everything ExifTool can remove except orientation and colour information. In a PDF, removed metadata can be recovered, so do not rely on it there.
 ---
 
 ## Automated Verification
@@ -134,6 +171,8 @@ The GUI and the command line have their own tests (Python standard library only)
 python3 tests/test_gui_cli.py dist/dn-linux-x86_64       # behaviour, needs no display
 python3 tests/test_gui_window.py dist/dn-linux-x86_64    # a real window
 ```
+
+Tests of tags and metadata are skipped when TMSU or ExifTool is missing. They also drive the terminal interface in a pseudo-terminal, which on Windows needs `pywinpty`.
 
 The TUI is verified headlessly in real pseudo-terminals using [`tools/surfaces/dn_surface.py`](tools/surfaces/dn_surface.py) (powered by `surfacekit.py`):
 

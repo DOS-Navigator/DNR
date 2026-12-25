@@ -16,6 +16,10 @@ permissions:
   id-token: write
   attestations: write
 
+env:
+  # For the tag tests. The last release, 0.7.5, cannot be installed with "go install".
+  TMSU_COMMIT: 0bf4b8031cbeffc0347007d85647062953e90571
+
 jobs:
   build-unix:
     name: Build ${{ matrix.artifact }}
@@ -28,52 +32,19 @@ jobs:
             artifact: dn-linux-x86_64
             target_os: linux
             target_cpu: x86_64
-            kind: linux
           - os: ubuntu-24.04-arm
             artifact: dn-linux-aarch64
             target_os: linux
             target_cpu: aarch64
-            kind: linux
-          - os: macos-15
-            artifact: dn-macos-aarch64
-            target_os: darwin
-            target_cpu: aarch64
-            kind: macos
-          - os: macos-15-intel
-            artifact: dn-macos-x86_64
-            target_os: darwin
-            target_cpu: x86_64
-            kind: macos
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Free Pascal (Linux)
-        if: matrix.kind == 'linux'
+      - name: Install Free Pascal
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq fp-compiler fp-units-rtl fp-units-base
-
-      - name: Install Free Pascal (macOS ARM64 via Homebrew)
-        if: matrix.kind == 'macos' && matrix.target_cpu == 'aarch64'
-        run: |
-          brew install fpc
-
-      - name: Install Free Pascal (macOS x86_64 via official FPC 3.2.4 DMG)
-        if: matrix.kind == 'macos' && matrix.target_cpu == 'x86_64'
-        run: |
-          DMG="/tmp/fpc-3.2.4.intelarm64-macosx.dmg"
-          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 --max-time 180 -A "Wget/1.21" -o "$DMG" "https://downloads.sourceforge.net/project/freepascal/Mac%20OS%20X/3.2.4/fpc-3.2.4.intelarm64-macosx.dmg"
-          MNT="/tmp/fpc-dmg"
-          mkdir -p "$MNT"
-          hdiutil attach "$DMG" -mountpoint "$MNT" -nobrowse -quiet
-          PKG="$(find "$MNT" -maxdepth 2 \( -name '*.pkg' -o -name '*.mpkg' \) | head -n 1)"
-          echo "Installing $PKG"
-          sudo installer -pkg "$PKG" -target /
-          hdiutil detach "$MNT" -quiet || true
-          rm -f "$DMG"
-          echo "/usr/local/bin" >> "$GITHUB_PATH"
 
       - name: Verify FLOSS toolchain (FPC only)
         run: |
@@ -95,24 +66,28 @@ jobs:
       - name: Verify monolithic binary in isolated directory
         run: |
           file "dist/${{ matrix.artifact }}"
-          if [ "${{ matrix.kind }}" = "linux" ]; then
-            ldd "dist/${{ matrix.artifact }}" || true
-          else
-            otool -L "dist/${{ matrix.artifact }}"
-          fi
+          ldd "dist/${{ matrix.artifact }}" || true
           ISO="$(mktemp -d)"
           cp "dist/${{ matrix.artifact }}" "$ISO/dn"
           (cd "$ISO" && ./dn --version && ./dn --help)
           rm -rf "$ISO"
+
+      # Separate programs that dn can use. Without them their tests are skipped.
+      - name: Install TMSU and ExifTool for the tests
+        run: |
+          sudo apt-get install -y -qq libimage-exiftool-perl
+          mkdir -p "$RUNNER_TEMP/tools"
+          GOBIN="$RUNNER_TEMP/tools" go install "github.com/oniony/TMSU@$TMSU_COMMIT"
+          mv "$RUNNER_TEMP/tools/TMSU" "$RUNNER_TEMP/tools/tmsu"
+          "$RUNNER_TEMP/tools/tmsu" --version
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
 
       - name: Test the command line and the GUI (no display)
         run: python3 tests/test_gui_cli.py "dist/${{ matrix.artifact }}"
 
       - name: Test the GUI in a real window
         run: |
-          if [ "${{ matrix.kind }}" = "linux" ]; then
-            sudo apt-get install -y -qq xvfb libx11-6 libxtst6
-          fi
+          sudo apt-get install -y -qq xvfb libx11-6 libxtst6
           python3 tests/test_gui_window.py "dist/${{ matrix.artifact }}" window-shots
 
       - name: Upload window screenshot
@@ -191,41 +166,37 @@ jobs:
           path: dist/${{ matrix.artifact }}
           retention-days: 30
 
-  build-macos-universal:
-    name: Build dn-macos-universal (arm64 + x86_64)
-    needs: [build-unix]
-    runs-on: macos-15
+  # Built, signed and inspected on Linux, so no build or release waits for a Mac.
+  # macos-check.yml runs the result on real Macs when asked to.
+  build-macos:
+    name: Build macOS (aarch64, x86_64 & universal)
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download macOS arm64 and x86_64 binaries
-        uses: actions/download-artifact@v4
-        with:
-          pattern: dn-macos-*
-          path: dist
-          merge-multiple: true
-
-      - name: Create and verify macOS Universal Mach-O binary
+      - name: Install Free Pascal and its sources
         run: |
-          chmod +x dist/dn-macos-aarch64 dist/dn-macos-x86_64
-          lipo -create -output dist/dn-macos-universal dist/dn-macos-aarch64 dist/dn-macos-x86_64
-          chmod +x dist/dn-macos-universal
-          file dist/dn-macos-universal
-          lipo -info dist/dn-macos-universal
-          otool -L dist/dn-macos-universal
-          ISO="$(mktemp -d)"
-          cp dist/dn-macos-universal "$ISO/dn"
-          (cd "$ISO" && ./dn --version && ./dn --help)
-          rm -rf "$ISO"
-          ls -lh dist/dn-macos-universal
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fp-compiler fp-units-rtl fp-units-base fpc-source
+
+      - name: Cross-build, merge and sign
+        run: python3 tools/macos/build.py
+
+      - name: Inspect the Mach-O files
+        run: |
+          file dist/dn-macos-*
+          python3 tools/macos/build.py --check dist/dn-macos-aarch64 dist/dn-macos-x86_64 dist/dn-macos-universal
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: dn-macos-universal
-          path: dist/dn-macos-universal
+          name: dn-macos
+          path: |
+            dist/dn-macos-aarch64
+            dist/dn-macos-x86_64
+            dist/dn-macos-universal
           retention-days: 30
 
   build-freebsd:
@@ -341,6 +312,25 @@ jobs:
             Remove-Item -Recurse -Force $iso
           }
 
+      # Separate programs that dn can use. Without them their tests are skipped.
+      - name: Install TMSU, ExifTool and pywinpty for the tests
+        shell: pwsh
+        run: |
+          python -m pip install --quiet pywinpty
+          if ($LASTEXITCODE -ne 0) { echo "::warning::no pywinpty, so the terminal tests are skipped" }
+          choco install exiftool -y --no-progress | Out-Null
+          if ($LASTEXITCODE -ne 0) { echo "::warning::no ExifTool, so the metadata tests are skipped" }
+          $env:GOBIN = "$env:RUNNER_TEMP\tools"
+          $env:CGO_ENABLED = "1"
+          # Free Pascal brings a gcc without C headers, which must not be found first
+          $env:PATH = ($env:PATH -split ";" | Where-Object { $_ -notlike "C:\FPC\*" }) -join ";"
+          (Get-Command gcc).Source
+          go install "github.com/oniony/TMSU@$env:TMSU_COMMIT"
+          if ($LASTEXITCODE -ne 0) { throw "TMSU did not build" }
+          & "$env:GOBIN\TMSU.exe" --version
+          $env:GOBIN >> $env:GITHUB_PATH
+          exit 0
+
       - name: Test the command line and the GUI
         shell: pwsh
         run: |
@@ -396,7 +386,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [build-unix, build-linux-multiarch, build-macos-universal, build-windows, build-freebsd]
+    needs: [build-unix, build-linux-multiarch, build-macos, build-windows, build-freebsd]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
 

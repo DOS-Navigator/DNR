@@ -1,13 +1,12 @@
 { macOS backend: AppKit through the Objective-C runtime, no Objective-C source
   and no CocoaAll unit. Included by dngwin.pas on Darwin.
 
+  The frameworks are loaded when the window opens rather than linked, so the
+  binary needs nothing but libSystem. It can then be linked on any OS without
+  Apple's SDK, and dn starts in a terminal without loading AppKit.
+
   The window's layer shows a CGImage of the canvas. Events are taken straight
   from the NSApplication queue, so no classes have to be subclassed. }
-
-{$linkframework Cocoa}
-{$linkframework QuartzCore}
-{$linkframework CoreGraphics}
-{$linklib objc}
 
 type
   id = Pointer;
@@ -15,20 +14,63 @@ type
   TNSPoint = record X, Y: CGFloat end;
   TNSRect = record X, Y, W, H: CGFloat end;
 
-function objc_getClass(Name: PChar): id; cdecl; external;
-function sel_registerName(Name: PChar): Pointer; cdecl; external;
-procedure objc_msgSend; cdecl; external;
+var
+  { called through a cast to the exact signature of each method }
+  objc_msgSend: Pointer;
 {$IFDEF CPUX86_64}
-procedure objc_msgSend_stret; cdecl; external;
+  objc_msgSend_stret: Pointer;
 {$ENDIF}
-function objc_autoreleasePoolPush: Pointer; cdecl; external;
-procedure objc_autoreleasePoolPop(P: Pointer); cdecl; external;
-function CGColorSpaceCreateDeviceRGB: Pointer; cdecl; external;
-function CGBitmapContextCreate(Data: Pointer; W, H, Bpc, Stride: SizeUInt; Space: Pointer;
-  Info: LongWord): Pointer; cdecl; external;
-function CGBitmapContextCreateImage(C: Pointer): Pointer; cdecl; external;
-procedure CGContextRelease(C: Pointer); cdecl; external;
-procedure CGImageRelease(I: Pointer); cdecl; external;
+  objc_getClass: function(Name: PChar): id; cdecl;
+  sel_registerName: function(Name: PChar): Pointer; cdecl;
+  objc_autoreleasePoolPush: function: Pointer; cdecl;
+  objc_autoreleasePoolPop: procedure(P: Pointer); cdecl;
+  CGColorSpaceCreateDeviceRGB: function: Pointer; cdecl;
+  CGBitmapContextCreate: function(Data: Pointer; W, H, Bpc, Stride: SizeUInt; Space: Pointer;
+    Info: LongWord): Pointer; cdecl;
+  CGBitmapContextCreateImage: function(C: Pointer): Pointer; cdecl;
+  CGContextRelease: procedure(C: Pointer); cdecl;
+  CGImageRelease: procedure(I: Pointer); cdecl;
+
+{ '' when everything is there, otherwise what is missing }
+function LoadCocoa: AnsiString;
+const
+  FW = '/System/Library/Frameworks/';
+  Libs: array[0..3] of PChar = ('/usr/lib/libobjc.A.dylib', FW + 'AppKit.framework/AppKit',
+    FW + 'QuartzCore.framework/QuartzCore', FW + 'CoreGraphics.framework/CoreGraphics');
+var
+  H: array[0..3] of Pointer;
+  I: Integer;
+  Missing: AnsiString;
+
+  function Sym(Lib: Integer; Name: PChar): Pointer;
+  begin
+    Result := dlsym(H[Lib], Name);
+    if (Result = nil) and (Missing = '') then Missing := Name;
+  end;
+
+begin
+  Missing := '';
+  for I := 0 to High(Libs) do
+  begin
+    { the files themselves live in dyld's shared cache, so only dlopen can tell }
+    H[I] := dlopen(Libs[I], RTLD_LAZY or RTLD_GLOBAL);
+    if H[I] = nil then Exit(Libs[I]);
+  end;
+  objc_msgSend := Sym(0, 'objc_msgSend');
+{$IFDEF CPUX86_64}
+  objc_msgSend_stret := Sym(0, 'objc_msgSend_stret');
+{$ENDIF}
+  Pointer(objc_getClass) := Sym(0, 'objc_getClass');
+  Pointer(sel_registerName) := Sym(0, 'sel_registerName');
+  Pointer(objc_autoreleasePoolPush) := Sym(0, 'objc_autoreleasePoolPush');
+  Pointer(objc_autoreleasePoolPop) := Sym(0, 'objc_autoreleasePoolPop');
+  Pointer(CGColorSpaceCreateDeviceRGB) := Sym(3, 'CGColorSpaceCreateDeviceRGB');
+  Pointer(CGBitmapContextCreate) := Sym(3, 'CGBitmapContextCreate');
+  Pointer(CGBitmapContextCreateImage) := Sym(3, 'CGBitmapContextCreateImage');
+  Pointer(CGContextRelease) := Sym(3, 'CGContextRelease');
+  Pointer(CGImageRelease) := Sym(3, 'CGImageRelease');
+  Result := Missing;
+end;
 
 type
   TM0 = function(O: id; S: Pointer): id; cdecl;
@@ -47,17 +89,17 @@ type
 
 function Sel(const N: AnsiString): Pointer; begin Result := sel_registerName(PChar(N)) end;
 function Cls(const N: AnsiString): id; begin Result := objc_getClass(PChar(N)) end;
-function M0(O: id; const S: AnsiString): id; begin Result := TM0(@objc_msgSend)(O, Sel(S)) end;
-function M1(O: id; const S: AnsiString; A: Pointer): id; begin Result := TM1(@objc_msgSend)(O, Sel(S), A) end;
-function MI(O: id; const S: AnsiString; A: PtrInt): id; begin Result := TMI(@objc_msgSend)(O, Sel(S), A) end;
-function MD(O: id; const S: AnsiString): Double; begin Result := TMD(@objc_msgSend)(O, Sel(S)) end;
-function MP(O: id; const S: AnsiString): TNSPoint; begin Result := TMP(@objc_msgSend)(O, Sel(S)) end;
+function M0(O: id; const S: AnsiString): id; begin Result := TM0(objc_msgSend)(O, Sel(S)) end;
+function M1(O: id; const S: AnsiString; A: Pointer): id; begin Result := TM1(objc_msgSend)(O, Sel(S), A) end;
+function MI(O: id; const S: AnsiString; A: PtrInt): id; begin Result := TMI(objc_msgSend)(O, Sel(S), A) end;
+function MD(O: id; const S: AnsiString): Double; begin Result := TMD(objc_msgSend)(O, Sel(S)) end;
+function MP(O: id; const S: AnsiString): TNSPoint; begin Result := TMP(objc_msgSend)(O, Sel(S)) end;
 function MR(O: id; const S: AnsiString): TNSRect;
 begin
 {$IFDEF CPUX86_64}
-  Result := TMR(@objc_msgSend_stret)(O, Sel(S));
+  Result := TMR(objc_msgSend_stret)(O, Sel(S));
 {$ELSE}
-  Result := TMR(@objc_msgSend)(O, Sel(S));
+  Result := TMR(objc_msgSend)(O, Sel(S));
 {$ENDIF}
 end;
 
@@ -107,7 +149,7 @@ begin
   if NH < 1 then NH := 1;
   if (NW = W) and (NH = H) and (S = Scale) then Exit;
   W := NW; H := NH; Scale := S;
-  TM1D(@objc_msgSend)(Layer, Sel('setContentsScale:'), S);
+  TM1D(objc_msgSend)(Layer, Sel('setContentsScale:'), S);
   if Notify then PushKind(evSize);
 end;
 
@@ -117,15 +159,21 @@ var
   Sz: TNSPoint;
   Pool: Pointer;
 begin
+  Error := LoadCocoa;
+  if Error <> '' then
+  begin
+    Error := 'cannot load ' + Error;
+    Exit(False);
+  end;
   { Free Pascal traps floating point errors; AppKit computes with infinities and
     NaN as a matter of course and would be killed for it }
   SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide, exOverflow, exUnderflow, exPrecision]);
-  Pool := objc_autoreleasePoolPush;
+  Pool := objc_autoreleasePoolPush();
   App := M0(Cls('NSApplication'), 'sharedApplication');
   MI(App, 'setActivationPolicy:', 0);
   M0(App, 'finishLaunching');
   R.X := 0; R.Y := 0; R.W := AW; R.H := AH;
-  Win := TMInit(@objc_msgSend)(M0(Cls('NSWindow'), 'alloc'),
+  Win := TMInit(objc_msgSend)(M0(Cls('NSWindow'), 'alloc'),
     Sel('initWithContentRect:styleMask:backing:defer:'), R, 15, 2, False);
   Result := Win <> nil;
   if Result then
@@ -133,7 +181,7 @@ begin
     MI(Win, 'setReleasedWhenClosed:', 0);
     MI(Win, 'setAcceptsMouseMovedEvents:', 1);
     Sz.X := 640; Sz.Y := 420;
-    TMSize(@objc_msgSend)(Win, Sel('setContentMinSize:'), Sz);
+    TMSize(objc_msgSend)(Win, Sel('setContentMinSize:'), Sz);
     View := M0(Win, 'contentView');
     MI(View, 'setWantsLayer:', 1);
     Layer := M0(View, 'layer');
@@ -150,8 +198,8 @@ procedure TCocoaWindow.Present(C: TCanvas);
 var
   Ctx, Img, Pool, Space_: Pointer;
 begin
-  Pool := objc_autoreleasePoolPush;
-  Space_ := CGColorSpaceCreateDeviceRGB;
+  Pool := objc_autoreleasePoolPush();
+  Space_ := CGColorSpaceCreateDeviceRGB();
   { kCGImageAlphaNoneSkipFirst or kCGBitmapByteOrder32Little }
   Ctx := CGBitmapContextCreate(@C.Pix[0], C.W, C.H, 8, C.W * 4, Space_, 6 or (2 shl 12));
   if Ctx <> nil then
@@ -272,11 +320,11 @@ var
   E, Date: id;
   Pool: Pointer;
 begin
-  Pool := objc_autoreleasePoolPush;
+  Pool := objc_autoreleasePoolPush();
   if TimeoutMs < 0 then Date := M0(Cls('NSDate'), 'distantFuture')
-  else Date := TM1D(@objc_msgSend)(Cls('NSDate'), Sel('dateWithTimeIntervalSinceNow:'), TimeoutMs / 1000);
+  else Date := TM1D(objc_msgSend)(Cls('NSDate'), Sel('dateWithTimeIntervalSinceNow:'), TimeoutMs / 1000);
   repeat
-    E := TMNext(@objc_msgSend)(App, Sel('nextEventMatchingMask:untilDate:inMode:dequeue:'),
+    E := TMNext(objc_msgSend)(App, Sel('nextEventMatchingMask:untilDate:inMode:dequeue:'),
                                High(QWord), Date, Mode, True);
     if E = nil then Break;
     Handle(E);
@@ -300,7 +348,7 @@ const
 begin
   M1(Win, 'setAppearance:', M1(Cls('NSAppearance'), 'appearanceNamed:', NSStr(Nm[Dark])));
   MI(Win, 'setTitlebarAppearsTransparent:', 1);
-  M1(Win, 'setBackgroundColor:', TMCol(@objc_msgSend)(Cls('NSColor'),
+  M1(Win, 'setBackgroundColor:', TMCol(objc_msgSend)(Cls('NSColor'),
     Sel('colorWithSRGBRed:green:blue:alpha:'), ((Bg shr 16) and 255) / 255,
     ((Bg shr 8) and 255) / 255, (Bg and 255) / 255, 1));
 end;
@@ -318,11 +366,11 @@ begin
   for I := 0 to High(Px) do
     Px[I] := (IconPixel(OnBlack.Pix[I], OnWhite.Pix[I]) and $FF000000) or (OnBlack.Pix[I] and $FFFFFF);
   Ctx := CGBitmapContextCreate(@Px[0], OnBlack.W, OnBlack.H, 8, OnBlack.W * 4,
-                               CGColorSpaceCreateDeviceRGB, 2 or (2 shl 12));
+                               CGColorSpaceCreateDeviceRGB(), 2 or (2 shl 12));
   if Ctx = nil then Exit;
   Img := CGBitmapContextCreateImage(Ctx);
   Sz.X := OnBlack.W; Sz.Y := OnBlack.H;
-  Result := TMImg(@objc_msgSend)(M0(Cls('NSImage'), 'alloc'), Sel('initWithCGImage:size:'), Img, Sz);
+  Result := TMImg(objc_msgSend)(M0(Cls('NSImage'), 'alloc'), Sel('initWithCGImage:size:'), Img, Sz);
   CGImageRelease(Img);
   CGContextRelease(Ctx);
 end;
@@ -341,7 +389,7 @@ var
 begin
   B := M0(Cls('NSPasteboard'), 'generalPasteboard');
   M0(B, 'clearContents');
-  TM2(@objc_msgSend)(B, Sel('setString:forType:'), NSStr(S), NSStr('public.utf8-plain-text'));
+  TM2(objc_msgSend)(B, Sel('setString:forType:'), NSStr(S), NSStr('public.utf8-plain-text'));
 end;
 
 function TCocoaWindow.GetClip: AnsiString;
