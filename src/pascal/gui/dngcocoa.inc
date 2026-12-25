@@ -117,6 +117,9 @@ var
   Sz: TNSPoint;
   Pool: Pointer;
 begin
+  { Free Pascal traps floating point errors; AppKit computes with infinities and
+    NaN as a matter of course and would be killed for it }
+  SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide, exOverflow, exUnderflow, exPrecision]);
   Pool := objc_autoreleasePoolPush;
   App := M0(Cls('NSApplication'), 'sharedApplication');
   MI(App, 'setActivationPolicy:', 0);

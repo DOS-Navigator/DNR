@@ -86,7 +86,7 @@ implementation
 
 uses
   SysUtils, dngfs
-{$IFDEF MSWINDOWS}, Windows{$ELSE}{$IFNDEF DARWIN}, BaseUnix, Unix, Sockets{$ENDIF}{$ENDIF};
+{$IFDEF MSWINDOWS}, Windows{$ELSE}{$IFDEF DARWIN}, Math{$ELSE}, BaseUnix, Unix, Sockets{$ENDIF}{$ENDIF};
 
 { ---- Common ------------------------------------------------------------- }
 
