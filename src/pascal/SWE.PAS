@@ -779,6 +779,11 @@ end;
 procedure TInputFName.HandleEvent;
   var Dir, I: Integer;
 begin
+{$IFNDEF CPUI8086}
+  { names are free text here; the columns below are for 8.3 names }
+  inherited HandleEvent(Event);
+  Exit;
+{$ENDIF}
   Dir := 1;
   if (Event.What = evKeyDown) then
     begin

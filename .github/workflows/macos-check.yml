@@ -1,0 +1,65 @@
+name: Check the macOS binaries on real Macs
+
+# Started by hand, and nothing waits for it: GitHub often has no Mac to give.
+# It runs the binaries that "Build and Release DNR" made on Linux in the given run.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Run id of Build and Release DNR (the number in its URL)"
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  check:
+    name: Run on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            binary: dn-macos-aarch64
+          - os: macos-15-intel
+            binary: dn-macos-x86_64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download the binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: dn-macos
+          path: dist
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Check signature and libraries with Apple's tools
+        run: |
+          chmod +x dist/dn-macos-*
+          for f in "dist/${{ matrix.binary }}" dist/dn-macos-universal; do
+            codesign --verify --strict --verbose=2 "$f"
+            otool -L "$f"
+            "$f" --version
+          done
+
+      # exiftool only, because TMSU has to be built; the tag tests are skipped
+      - name: Test the command line and the GUI
+        run: |
+          brew install exiftool || echo "::warning::no ExifTool, so the metadata tests are skipped"
+          python3 tests/test_gui_cli.py "dist/${{ matrix.binary }}"
+          python3 tests/test_gui_window.py "dist/${{ matrix.binary }}" window-shots
+
+      - name: Upload window screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: window-${{ matrix.binary }}
+          path: window-shots
+          if-no-files-found: ignore
+          retention-days: 7

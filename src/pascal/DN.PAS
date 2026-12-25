@@ -163,6 +163,9 @@ uses
      DNUtil,
      XDblWnd,
      Histries,
+{$IF DEFINED(MSWINDOWS) OR DEFINED(UNIX)}
+     dngcli,   { graphical and command-line interfaces }
+{$ENDIF}
      CCalc;
 
   {!$O DNApp}
@@ -966,6 +969,9 @@ begin
 end;
 {$ENDIF}
 begin
+{$IF DEFINED(MSWINDOWS) OR DEFINED(UNIX)}
+  DispatchInterface; { returns only when the terminal interface is wanted }
+{$ENDIF}
   if (FindParam('/?') > 0) or (FindParam('/H') > 0) or
      (FindParam('-H') > 0) or (FindParam('--HELP') > 0) then
   begin
@@ -977,6 +983,9 @@ begin
     WriteLn('  /C<file>        Specify configuration file');
     WriteLn('  /S<dir>         Specify swap directory');
     WriteLn('  /P<file>        Specify palette file');
+{$IF DEFINED(MSWINDOWS) OR DEFINED(UNIX)}
+    PrintCommandHelp;
+{$ENDIF}
     Halt(0);
   end;
   if (FindParam('-V') > 0) or (FindParam('--VERSION') > 0) then

@@ -579,6 +579,11 @@ CONST
   cmQuickChange8    = 11107;
   cmQuickChange9    = 11108;
 
+  cmFileTags        = 11110;  { TMSU }
+  cmFindTag         = 11111;
+  cmMetadata        = 11112;  { ExifTool }
+  { 11120..11124 belong to the dialogs in TAGMETA.PAS }
+
   {  Additional Commands   }
   cmRunAmin         = 11202;
   cmNothing         = 11203;
