@@ -1,0 +1,2011 @@
+{/////////////////////////////////////////////////////////////////////////
+//
+//  DOS Navigator Revived (DNR) - GUI: the application
+//
+//  Drawn from scratch every frame from plain state; the only thing a frame
+//  leaves behind is the list of clickable areas. Anything the mouse can do
+//  goes through the same command or key handler the keyboard uses.
+//
+//  dngapp.pas    state, panels, commands, main loop
+//  dngover.inc   menu, command search, dialogs, progress, help
+//  dngview.inc   viewer, editor, command output, preview
+//
+/////////////////////////////////////////////////////////////////////////}
+unit dngapp;
+{$MODE OBJFPC}{$H+}{$PACKRECORDS C}
+
+interface
+
+uses dngfs;
+
+const
+  GuiVersion = '1.0';
+
+{ What is wrong with the arguments after "gui"; '' when nothing is. Asked before
+  the program leaves the console, where the message can still be read. }
+function GuiArgsError(const A: TStrings_): AnsiString;
+
+{ A holds the arguments after "gui". Returns the process exit code. }
+function RunGui(const A: TStrings_): Integer;
+
+implementation
+
+uses SysUtils, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob;
+
+type
+  TSort = (soName, soExt, soSize, soTime);
+
+  TPanel = class
+    Path, Quick, Filter: AnsiString;
+    E: TEntries;                       { everything in the folder }
+    V: array of Integer;               { visible entries, in display order }
+    Cur, Top, Rows, Cols: Integer;     { Rows/Cols: set by the last frame }
+    Sort: TSort;
+    Desc, Brief: Boolean;
+    Avail, Total, MaxSize: Int64;
+    Hist: TStrings_;
+    HistAt: Integer;
+    function  At(I: Integer): PEntry;  { nil when out of range }
+    function  Now_: PEntry;
+    function  Marked: Integer;
+    function  MarkedSize: Int64;
+    function  Selection: TStrings_;    { marked entries, else the current one }
+    procedure Focus(const Name: AnsiString);
+  end;
+
+  TScreen = (scPanels, scView, scEdit, scOutput);
+  TOverlay = (ovNone, ovMenu, ovPalette, ovPrompt, ovConfirm, ovPlaces, ovHelp, ovJob, ovAsk,
+              ovFind, ovErrors);
+
+  TPrompt = (prCopy, prMove, prDuplicate, prRename, prMkDir, prNewFile, prGoto, prMark, prUnmark,
+             prFilter, prFindText, prShell);
+  TConfirm = (cfTrash, cfDelete, cfCloseEdit, cfQuitJob, cfOverwrite);
+
+  THitKind = (hkCmd, hkKey, hkRow, hkPanel, hkCrumb, hkSort, hkMenu, hkItem, hkList, hkButton,
+              hkPlace, hkOutside, hkText);
+  THit = record R: TRect; Kind: THitKind; A, B: Integer end;
+
+  TPalItem = record Cmd: TCmd; Path: AnsiString; Score: Integer end;
+
+  TApp = class
+  private
+    Win: TWindow;
+    C: TCanvas;
+    T: TTheme;
+    ThemeNo: Integer;
+    S, Zoom: Single;
+    P: array[0..1] of TPanel;
+    Act: Integer;
+    Hidden, Preview, Dirty, Quit, Headless, AltTap, Persist: Boolean;
+    Screen: TScreen;
+    Ov: TOverlay;
+    Hits: array of THit;
+    NHits: Integer;
+    MX, MY: Integer;
+    Mods: Byte;
+    MouseUsed: Boolean;                { hover highlights only while the mouse is in use }
+    Msg: AnsiString;                   { status line message }
+    MsgBad: Boolean;
+    MsgAt: QWord;
+    Marks: TStrings_;                  { bookmarks }
+    ClipFiles: TStrings_;
+    ClipCut: Boolean;
+    CfgFile: AnsiString;
+
+    { overlays }
+    MenuNo, ItemNo, MenuX, MenuY: Integer;
+    Inp: TInput;
+    List, ListTop, ListRows: Integer;
+    Pal: array of TPalItem;
+    PrTitle, PrHint, PrOk: AnsiString;
+    PrKind: TPrompt;
+    PrErr: AnsiString;
+    CfKind: TConfirm;
+    CfTitle: AnsiString;
+    CfLines, CfButtons: TStrings_;
+    CfDanger: Boolean;
+    Btn: Integer;
+    Plc: TPlaces;
+    PlcSide, HelpTop: Integer;
+    Job: TJob;
+    JobSrcs: TStrings_;
+    Errs: TStrings_;
+    ErrTitle: AnsiString;
+    FindStack: TStrings_;
+    Found: TStrings_;
+    FindMask, FindRoot, FindNow: AnsiString;
+    FindOn: Boolean;
+
+    { viewer, editor, output }
+    Doc: TDoc;
+    Hex, Wrap: Boolean;
+    VTop, VSub, VLeft, VRows, VCols: Integer;
+    FindStr: AnsiString;
+    Sh: TShellRun;
+    ShCmd, ShTail: AnsiString;
+    ShLines, ShHist: TStrings_;
+    ShCount, ShTop, ShHistAt: Integer;
+    ShFollow: Boolean;
+    PvPath: AnsiString;                { what the preview cache holds }
+    PvTime: TDateTime;
+    PvDoc: TDoc;
+    PvList: TEntries;
+    TxArea: TRect;                     { where document text was last drawn }
+    TxLeft, HexPer, LCX, LCY, ShCode: Integer;
+    JobShown: QWord;
+    JobFocus: AnsiString;
+    AskAll: Boolean;
+
+    { geometry helpers }
+    function  D(V: Single): Integer;
+    function  R_(V: Single): Single;
+    procedure Hit(const R: TRect; K: THitKind; A, B: Integer);
+    function  Hot(const R: TRect): Boolean;
+    function  Txt(Face: TFace; Size, X, Y: Single; const Str: AnsiString; Col: TColor; Tab: Boolean = False): Single;
+    function  TxtR(Face: TFace; Size, X, Y: Single; const Str: AnsiString; Col: TColor; Tab: Boolean = False): Single;
+    function  TW(Face: TFace; Size: Single; const Str: AnsiString): Single;
+    function  Cap(X, Y: Integer; const Str: AnsiString; Fg: TColor; Right: Boolean): Integer;
+    procedure ScaleBar(X, Y, W_, H_: Integer; Used: Double; Col: TColor);
+    procedure Say(const M: AnsiString; Bad: Boolean = False);
+
+    { panels }
+    function  Load(I: Integer; const Path, Focus: AnsiString; Record_: Boolean = True): Boolean;
+    procedure Rebuild(I: Integer; const Want: AnsiString);
+    procedure Refresh;
+    procedure Reveal(I: Integer);
+    procedure GoUp;
+    procedure OpenCur;
+    procedure QuickTo(Dir: Integer; FromHere: Boolean);
+    procedure MarkWhere(const Mask: AnsiString; Set_: Boolean);
+    procedure Compare;
+    procedure Measure;
+    procedure HistGo(Dir: Integer);
+
+    { drawing }
+    procedure Draw;
+    procedure DrawTop;
+    procedure DrawPanel(I: Integer; const R: TRect);
+    procedure DrawRow(I, Idx: Integer; const R: TRect; ShowBar: Boolean; WSize, WTime, WBar: Integer);
+    procedure DrawPreview(const R: TRect);
+    procedure DrawShell(Y: Integer);
+    procedure DrawBar;
+    procedure BarCells(const Keys, Labels: array of AnsiString);
+    procedure DrawPanels;
+    procedure DrawDocHead(Ic: TIcon; const Name, Info: AnsiString; Col: TColor);
+    procedure DrawCode(X, Y, FirstCol, NCols: Integer; const Line: AnsiString; const Sp: TSpans; Base: TColor);
+    procedure DrawView;
+    procedure DrawEdit;
+    procedure DrawOutput;
+    procedure DrawTextArea(const R: TRect; DC: TDoc; TopLine, LeftCol: Integer; Nums, Caret: Boolean);
+    procedure DrawHex(const R: TRect; const Raw: RawByteString; TopRow: Integer);
+    procedure DrawTrack(X, Y, H_: Integer; Pos0, Page, Total_: Int64; Active: Boolean);
+
+    procedure DrawOverlay;
+    procedure DrawMenu;
+    procedure DrawPalette;
+    procedure DrawPrompt;
+    procedure DrawConfirm;
+    procedure DrawPlaces;
+    procedure DrawHelp;
+    procedure DrawJob;
+    procedure DrawAsk;
+    procedure DrawFind;
+    procedure DrawErrors;
+    function  Sheet(W_, H_: Integer; TopFrac: Single): TRect;
+    procedure Field(const R: TRect; const I: TInput; const Ghost: AnsiString; Face: TFace);
+    procedure Buttons(const R: TRect; const L: TStrings_; Sel: Integer; Danger: Boolean);
+
+    { actions }
+    procedure Exec(Cm: TCmd);
+    function  Enabled(Cm: TCmd): Boolean;
+    function  Checked(Cm: TCmd): Boolean;
+    procedure SetTheme(N: Integer);
+    procedure Ask(K: TPrompt; const Title, Hint, Ok, Text: AnsiString; SelName: Boolean = False);
+    procedure AcceptPrompt;
+    procedure Confirm(K: TConfirm; const Title: AnsiString; const Lines, Btns: array of AnsiString; Danger: Boolean);
+    procedure AcceptConfirm(B: Integer);
+    procedure FillPalette;
+    procedure RunPalette;
+    procedure OpenPlaces(Side: Integer);
+    procedure StartJob(K: TJobKind; const Src: TStrings_; const Dir, NewName: AnsiString);
+    procedure JobTick;
+    procedure JobDone;
+    procedure StartFind;
+    procedure FindTick;
+    procedure Shell(const Cmd: AnsiString);
+    procedure ShellTick;
+    procedure ShowDoc(const Path: AnsiString; Edit: Boolean);
+    procedure CloseDoc;
+    procedure SaveDoc(Force: Boolean = False);
+    procedure FindInDoc(Next_: Boolean);
+    procedure ScrollText(N: Integer);
+    procedure ClickText(X, Y: Integer; Extend: Boolean);
+
+    { input }
+    procedure Event(const E: TEvent);
+    function  Key(K: Word; M: Byte): Boolean;
+    function  PanelKey(K: Word; M: Byte): Boolean;
+    function  ViewKey(K: Word; M: Byte): Boolean;
+    function  EditKey(K: Word; M: Byte): Boolean;
+    function  OutputKey(K: Word; M: Byte): Boolean;
+    function  OverlayKey(K: Word; M: Byte): Boolean;
+    function  ListKey(K: Word; N: Integer): Boolean;
+    procedure Typed(const Str: AnsiString);
+    procedure Click(const E: TEvent);
+    procedure Wheel(const E: TEvent);
+    procedure Repaint;
+    function  ClipGet: AnsiString;
+    procedure ClipPut(const Str: AnsiString);
+
+    { life cycle }
+    procedure LoadCfg;
+    procedure SaveCfg;
+    procedure MakeIcon;
+    function  Busy: Boolean;
+    procedure Tick;
+    procedure Loop;
+    function  Script(const L: TStrings_; From: Integer): Integer;
+    function  Dump: AnsiString;
+  public
+    function Run(const A: TStrings_): Integer;
+  end;
+
+const
+  fs = 13.5;               { body text }
+  fsS = 11.5;              { captions and keycaps }
+  RowH = 26;
+
+{ ---- TPanel --------------------------------------------------------------- }
+
+function TPanel.At(I: Integer): PEntry;
+begin
+  if (I < 0) or (I > High(V)) then Result := nil else Result := @E[V[I]];
+end;
+
+function TPanel.Now_: PEntry;
+begin
+  Result := At(Cur);
+end;
+
+function TPanel.Marked: Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to High(V) do if E[V[I]].Marked then Inc(Result);
+end;
+
+function TPanel.MarkedSize: Int64;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to High(V) do
+    if E[V[I]].Marked and (E[V[I]].Size > 0) then Inc(Result, E[V[I]].Size);
+end;
+
+function TPanel.Selection: TStrings_;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to High(V) do
+    if E[V[I]].Marked then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := JoinPath(Path, E[V[I]].Name);
+    end;
+  if (Result = nil) and (Now_ <> nil) and (Now_^.Kind <> kUp) then
+  begin
+    SetLength(Result, 1);
+    Result[0] := JoinPath(Path, Now_^.Name);
+  end;
+end;
+
+procedure TPanel.Focus(const Name: AnsiString);
+var
+  I: Integer;
+begin
+  for I := 0 to High(V) do
+    if SameName(E[V[I]].Name, Name) then begin Cur := I; Exit end;
+end;
+
+{ ---- helpers --------------------------------------------------------------- }
+
+function TApp.D(V: Single): Integer;
+begin
+  Result := Round(V * S);
+end;
+
+function TApp.R_(V: Single): Single;
+begin
+  Result := V * S * T.Radius;
+end;
+
+procedure TApp.Hit(const R: TRect; K: THitKind; A, B: Integer);
+begin
+  if NHits > High(Hits) then SetLength(Hits, NHits * 2 + 64);
+  Hits[NHits].R := R; Hits[NHits].Kind := K; Hits[NHits].A := A; Hits[NHits].B := B;
+  Inc(NHits);
+end;
+
+function TApp.Hot(const R: TRect): Boolean;
+begin
+  Result := MouseUsed and InRect(R, MX, MY);
+end;
+
+function TApp.Txt(Face: TFace; Size, X, Y: Single; const Str: AnsiString; Col: TColor; Tab: Boolean): Single;
+begin
+  Result := C.Text(Face, Size * S, X, Y, Str, Col, Tab);
+end;
+
+function TApp.TW(Face: TFace; Size: Single; const Str: AnsiString): Single;
+begin
+  Result := TextW(Face, Size * S, Str);
+end;
+
+function TApp.TxtR(Face: TFace; Size, X, Y: Single; const Str: AnsiString; Col: TColor; Tab: Boolean): Single;
+begin
+  Result := TextW(Face, Size * S, Str, Tab);
+  C.Text(Face, Size * S, X - Result, Y, Str, Col, Tab);
+end;
+
+{ A keycap: how every shortcut is written, everywhere. Y is the text baseline.
+  Returns the width used. }
+function TApp.Cap(X, Y: Integer; const Str: AnsiString; Fg: TColor; Right: Boolean): Integer;
+var
+  W_: Integer;
+begin
+  Result := 0;
+  if Str = '' then Exit;
+  W_ := Round(TW(faSemi, 10.5, Str)) + D(10);
+  if W_ < D(20) then W_ := D(20);
+  if Right then Dec(X, W_);
+  C.Round(X, Y - D(12.5), W_, D(17), R_(4), WithAlpha(Fg, 30));
+  C.Frame(X, Y - D(12.5), W_, D(17), R_(4), S, WithAlpha(Fg, 90));
+  Txt(faSemi, 10.5, X + (W_ - TW(faSemi, 10.5, Str)) / 2, Y - D(0.3), Str, Fg);
+  Result := W_;
+end;
+
+{ The graduated bar printed along the edge of a chart. It stands for every
+  proportion in the program: disk use, progress, scroll position. }
+procedure TApp.ScaleBar(X, Y, W_, H_: Integer; Used: Double; Col: TColor);
+var
+  I, N, X0, X1, U, Half: Integer;
+begin
+  if Used < 0 then Used := 0;
+  if Used > 1 then Used := 1;
+  U := X + Round(W_ * Used);
+  N := W_ div D(10);
+  if N < 4 then N := 4;
+  Half := H_ div 2;
+  C.Fill(X, Y, W_, H_, WithAlpha(T.Dim, 45));
+  for I := 0 to N - 1 do
+  begin
+    X0 := X + I * W_ div N; X1 := X + (I + 1) * W_ div N;
+    if X0 >= U then Break;
+    if X1 > U then X1 := U;
+    C.Fill(X0, Y, X1 - X0, H_, WithAlpha(Col, 110));
+    C.Fill(X0, Y + Ord(Odd(I)) * Half, X1 - X0, H_ - Half, Col);
+  end;
+end;
+
+procedure TApp.Say(const M: AnsiString; Bad: Boolean);
+begin
+  Msg := M; MsgBad := Bad; MsgAt := NowMs;
+  Dirty := True;
+end;
+
+function TApp.ClipGet: AnsiString;
+begin
+  Result := Win.GetClip;
+end;
+
+procedure TApp.ClipPut(const Str: AnsiString);
+begin
+  Win.SetClip(Str);
+end;
+
+function Lst(const A: array of AnsiString): TStrings_;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(A));
+  for I := 0 to High(A) do Result[I] := A[I];
+end;
+
+procedure Push(var L: TStrings_; const Str: AnsiString);
+begin
+  SetLength(L, Length(L) + 1);
+  L[High(L)] := Str;
+end;
+
+function Plural(N: Int64; const One, Many: AnsiString): AnsiString;
+begin
+  if N = 1 then Result := '1 ' + One else Result := Grouped(N) + ' ' + Many;
+end;
+
+function When(X: TDateTime): AnsiString;
+begin
+  if X = 0 then Exit('');
+  if Trunc(X) = Trunc(Now) then Result := FormatDateTime('hh:nn', X)
+  else if FormatDateTime('yyyy', X) = FormatDateTime('yyyy', Now) then
+    Result := FormatDateTime('d mmm hh:nn', X)
+  else Result := FormatDateTime('d mmm yyyy', X);
+end;
+
+{ "Report.docx" or "3 items" }
+function Describe(const L: TStrings_): AnsiString;
+begin
+  if Length(L) = 1 then Result := NameOf(L[0]) else Result := IntToStr(Length(L)) + ' items';
+end;
+
+{ ---- panels ---------------------------------------------------------------- }
+
+var
+  SortBy: TSort;
+  SortDesc: Boolean;
+  SortE: TEntries;
+
+function Order(A, B: Integer): Integer;
+var
+  X, Y: PEntry;
+begin
+  X := @SortE[A]; Y := @SortE[B];
+  if (X^.Kind = kUp) <> (Y^.Kind = kUp) then
+    if X^.Kind = kUp then Exit(-1) else Exit(1);
+  if X^.IsDir <> Y^.IsDir then
+    if X^.IsDir then Exit(-1) else Exit(1);
+  Result := 0;
+  case SortBy of
+    soExt: if not X^.IsDir then Result := CompareStr(ExtOf(X^.Name), ExtOf(Y^.Name));
+    { biggest and newest first: that is what one looks for }
+    soSize: if X^.Size > Y^.Size then Result := -1 else if X^.Size < Y^.Size then Result := 1;
+    soTime: if X^.Time > Y^.Time then Result := -1 else if X^.Time < Y^.Time then Result := 1;
+  end;
+  if Result = 0 then Result := NatCompare(X^.Name, Y^.Name);
+  if SortDesc then Result := -Result;
+end;
+
+procedure MergeSort(var A: array of Integer; L, R: Integer; var Tmp: array of Integer);
+var
+  M, I, J, K: Integer;
+begin
+  if L >= R then Exit;
+  M := (L + R) div 2;
+  MergeSort(A, L, M, Tmp);
+  MergeSort(A, M + 1, R, Tmp);
+  if Order(A[M], A[M + 1]) <= 0 then Exit;
+  for I := L to R do Tmp[I] := A[I];
+  I := L; J := M + 1;
+  for K := L to R do
+    if (J > R) or ((I <= M) and (Order(Tmp[I], Tmp[J]) <= 0)) then begin A[K] := Tmp[I]; Inc(I) end
+    else begin A[K] := Tmp[J]; Inc(J) end;
+end;
+
+procedure TApp.Rebuild(I: Integer; const Want: AnsiString);
+var
+  K, N, Old: Integer;
+  Tmp: array of Integer;
+begin
+  with P[I] do
+  begin
+    Old := Cur;
+    SetLength(V, Length(E));
+    N := 0; MaxSize := 0;
+    for K := 0 to High(E) do
+    begin
+      if E[K].Hidden and not Hidden and (E[K].Kind <> kUp) then begin E[K].Marked := False; Continue end;
+      if (Filter <> '') and not E[K].IsDir and not MaskMatch(Filter, E[K].Name) then
+      begin E[K].Marked := False; Continue end;
+      if E[K].Size > MaxSize then MaxSize := E[K].Size;
+      V[N] := K; Inc(N);
+    end;
+    SetLength(V, N);
+    SetLength(Tmp, N);
+    SortBy := Sort; SortDesc := Desc; SortE := E;
+    if N > 1 then MergeSort(V, 0, N - 1, Tmp);
+    SortE := nil;
+    Cur := Old;
+    if Want <> '' then Focus(Want);
+    if Cur > High(V) then Cur := High(V);
+    if Cur < 0 then Cur := 0;
+  end;
+  Reveal(I);
+end;
+
+function TApp.Load(I: Integer; const Path, Focus: AnsiString; Record_: Boolean): Boolean;
+var
+  L: TEntries;
+  K, J: Integer;
+  Same: Boolean;
+  Old: TEntries;
+begin
+  Result := ListDir(Path, L);
+  if not Result then begin Say('Cannot open ' + Path + ': ' + LastErr, True); Exit end;
+  Same := SameName(P[I].Path, Path);
+  Old := nil;
+  if Same then Old := P[I].E;
+  if ParentOf(Path) <> '' then
+  begin
+    SetLength(L, Length(L) + 1);
+    L[High(L)] := Default(TEntry);
+    with L[High(L)] do begin Name := '..'; Kind := kUp; IsDir := True; Size := -1 end;
+  end;
+  { a refresh keeps marks and measured folder sizes }
+  for K := 0 to High(Old) do
+    if Old[K].Marked or (Old[K].IsDir and (Old[K].Size >= 0)) then
+      for J := 0 to High(L) do
+        if L[J].Name = Old[K].Name then
+        begin
+          L[J].Marked := Old[K].Marked;
+          if L[J].IsDir then L[J].Size := Old[K].Size;
+          Break;
+        end;
+  P[I].E := L;
+  P[I].Path := Path;
+  if not Same then
+  begin
+    P[I].Cur := 0; P[I].Top := 0; P[I].Quick := ''; P[I].Filter := '';
+    if Record_ then
+      with P[I] do
+      begin
+        SetLength(Hist, HistAt + 1);
+        if (Hist = nil) or not SameName(Hist[High(Hist)], Path) then Push(Hist, Path);
+        if Length(Hist) > 60 then Hist := Copy(Hist, Length(Hist) - 60, 60);
+        HistAt := High(Hist);
+      end;
+  end;
+  Space(Path, P[I].Avail, P[I].Total);
+  Rebuild(I, Focus);
+  Dirty := True;
+end;
+
+procedure TApp.Refresh;
+var
+  I: Integer;
+  N, Up: AnsiString;
+begin
+  for I := 0 to 1 do
+  begin
+    N := '';
+    if P[I].Now_ <> nil then N := P[I].Now_^.Name;
+    { the folder may have been deleted: climb to the nearest survivor }
+    Up := P[I].Path;
+    while not DirExists_(Up) and (ParentOf(Up) <> '') do Up := ParentOf(Up);
+    if not DirExists_(Up) then Up := HomeDir;
+    Load(I, Up, N);
+  end;
+  PvPath := '';
+end;
+
+procedure TApp.Reveal(I: Integer);
+var
+  Page: Integer;
+begin
+  with P[I] do
+  begin
+    if Rows < 1 then Exit;
+    if Brief then
+    begin
+      Page := Rows * Cols;
+      Top := Top div Rows * Rows;
+      while Cur < Top do Dec(Top, Rows);
+      while Cur >= Top + Page do Inc(Top, Rows);
+    end
+    else begin
+      { keep two rows of context around the cursor }
+      Page := 2;
+      if Rows < 8 then Page := 0;
+      if Cur - Page < Top then Top := Cur - Page;
+      if Cur + Page >= Top + Rows then Top := Cur + Page - Rows + 1;
+      if Top > Length(V) - Rows then Top := Length(V) - Rows;
+    end;
+    if Top < 0 then Top := 0;
+  end;
+end;
+
+procedure TApp.GoUp;
+var
+  U: AnsiString;
+begin
+  U := ParentOf(P[Act].Path);
+  if U <> '' then Load(Act, U, NameOf(P[Act].Path)) else OpenPlaces(Act);
+end;
+
+procedure TApp.HistGo(Dir: Integer);
+begin
+  with P[Act] do
+  begin
+    if (HistAt + Dir < 0) or (HistAt + Dir > High(Hist)) then Exit;
+    if Load(Act, Hist[HistAt + Dir], NameOf(Path), False) then Inc(HistAt, Dir);
+  end;
+end;
+
+procedure TApp.OpenCur;
+var
+  E: PEntry;
+  F: AnsiString;
+begin
+  E := P[Act].Now_;
+  if E = nil then Exit;
+  if E^.Kind = kUp then begin GoUp; Exit end;
+  F := JoinPath(P[Act].Path, E^.Name);
+  if E^.IsDir then begin Load(Act, F, ''); Exit end;
+  P[Act].Quick := '';
+  if Headless then begin Say('Opened ' + E^.Name); Exit end;
+  if OpenWithSystem(F) then Say('Opened ' + E^.Name)
+  else Say('Cannot open ' + E^.Name + ': ' + LastErr, True);
+end;
+
+{ Moves to the next entry containing the typed text; names starting with it win. }
+procedure TApp.QuickTo(Dir: Integer; FromHere: Boolean);
+var
+  I, K, N, Pass: Integer;
+  Q, Nm: AnsiString;
+begin
+  N := Length(P[Act].V);
+  Q := LowerU(P[Act].Quick);
+  if (N = 0) or (Q = '') then Exit;
+  for Pass := Ord(not FromHere) to 1 do
+    for I := Ord(not FromHere) to N do
+    begin
+      K := ((P[Act].Cur + I * Dir) mod N + N) mod N;
+      Nm := LowerU(P[Act].At(K)^.Name);
+      if (Pos(Q, Nm) = 1) or ((Pass = 1) and (Pos(Q, Nm) > 0)) then
+      begin
+        P[Act].Cur := K;
+        Reveal(Act);
+        Exit;
+      end;
+    end;
+end;
+
+procedure TApp.MarkWhere(const Mask: AnsiString; Set_: Boolean);
+var
+  I, N: Integer;
+begin
+  N := 0;
+  for I := 0 to High(P[Act].V) do
+    with P[Act].At(I)^ do
+      if (Kind <> kUp) and (Marked <> Set_) and MaskMatch(Mask, Name) then
+      begin Marked := Set_; Inc(N) end;
+  if Set_ then Say('Marked ' + Plural(N, 'item', 'items'))
+  else Say('Unmarked ' + Plural(N, 'item', 'items'));
+end;
+
+{ Marks files that are missing, differ in size, or are newer than on the other side. }
+procedure TApp.Compare;
+var
+  Side, I, J, N: Integer;
+  A, B: PEntry;
+  Diff: Boolean;
+begin
+  N := 0;
+  for Side := 0 to 1 do
+    for I := 0 to High(P[Side].V) do
+    begin
+      A := P[Side].At(I);
+      if A^.IsDir then Continue;
+      Diff := True;
+      for J := 0 to High(P[1 - Side].V) do
+      begin
+        B := P[1 - Side].At(J);
+        if B^.IsDir or not SameName(A^.Name, B^.Name) then Continue;
+        { two seconds of slack: FAT stores times that coarsely }
+        Diff := (A^.Size <> B^.Size) or (A^.Time > B^.Time + 2.5 / 86400);
+        Break;
+      end;
+      A^.Marked := Diff;
+      if Diff then Inc(N);
+    end;
+  if N = 0 then Say('Both panels hold the same files')
+  else Say('Marked ' + Plural(N, 'file that differs', 'files that differ'));
+end;
+
+procedure TApp.Measure;
+var
+  I, J: Integer;
+  Stack: TStrings_;
+  L: TEntries;
+  Sum: Int64;
+  T0: QWord;
+  Cut: Boolean;
+  Dir: AnsiString;
+  E: PEntry;
+begin
+  T0 := NowMs;
+  Cut := False;
+  for I := 0 to High(P[Act].V) do
+  begin
+    E := P[Act].At(I);
+    if not E^.IsDir or (E^.Kind = kUp) then Continue;
+    if not (E^.Marked or (I = P[Act].Cur)) then Continue;
+    Sum := 0;
+    Stack := Lst([JoinPath(P[Act].Path, E^.Name)]);
+    while Stack <> nil do
+    begin
+      if NowMs - T0 > 8000 then begin Cut := True; Break end;
+      Dir := Stack[High(Stack)];
+      SetLength(Stack, High(Stack));
+      if not ListDir(Dir, L) then Continue;
+      for J := 0 to High(L) do
+        if L[J].IsLink then Continue
+        else if L[J].IsDir then Push(Stack, JoinPath(Dir, L[J].Name))
+        else Inc(Sum, L[J].Size);
+    end;
+    if Cut then Break;
+    E^.Size := Sum;
+  end;
+  if Cut then Say('This folder is too large to measure quickly', True)
+  else Say('Measured');
+  if P[Act].Now_ <> nil then Rebuild(Act, P[Act].Now_^.Name);
+end;
+
+{$I dngview.inc}
+{$I dngover.inc}
+
+{ ---- drawing: main screen -------------------------------------------------- }
+
+procedure TApp.DrawTop;
+var
+  I, X, W_, Y: Integer;
+  R: TRect;
+  K: AnsiString;
+begin
+  Y := D(28);
+  C.Icon(icCompass, D(14), D(11), D(22), T.Text);
+  X := D(46);
+  for I := 0 to High(Menus) do
+  begin
+    W_ := Round(TW(faSans, fs, Menus[I].Title)) + D(20);
+    R := RectOf(X, D(8), W_, D(28));
+    if (Ov = ovMenu) and (MenuNo = I) and (MenuX < 0) then C.Round(R.X, R.Y, R.W, R.H, R_(6), T.Raised)
+    else if Hot(R) then C.Round(R.X, R.Y, R.W, R.H, R_(6), WithAlpha(T.Text, 18));
+    Txt(faSans, fs, X + D(10), Y - D(1), Menus[I].Title, T.Text);
+    if (Mods and kmAlt <> 0) or (Ov = ovMenu) then
+      C.Fill(X + D(10), Y + D(1.5), Round(TW(faSans, fs, Menus[I].Title[1])), D(1), T.Text);
+    Hit(R, hkMenu, I, 0);
+    Inc(X, W_);
+  end;
+  { the one place that leads everywhere }
+  W_ := D(280);
+  if C.W - X < D(420) then W_ := D(150);
+  R := RectOf(C.W - D(12) - W_, D(8), W_, D(28));
+  C.Round(R.X, R.Y, R.W, R.H, R_(7), Mix(T.Bg, T.Raised, 170));
+  if Hot(R) then C.Frame(R.X, R.Y, R.W, R.H, R_(7), S, T.Dim)
+  else C.Frame(R.X, R.Y, R.W, R.H, R_(7), S, T.Line);
+  C.Icon(icSearch, R.X + D(9), R.Y + D(6), D(16), T.Dim);
+  K := CmdKey(cmPalette);
+  Cap(R.X + R.W - D(7), Y - D(1), K, T.Dim, True);
+  if W_ > D(200) then Txt(faSans, fs, R.X + D(32), Y - D(1), 'Search commands', T.Dim);
+  Hit(R, hkCmd, Ord(cmPalette), 0);
+end;
+
+procedure TApp.DrawTrack(X, Y, H_: Integer; Pos0, Page, Total_: Int64; Active: Boolean);
+var
+  I, N, Y0, Y1, W_: Integer;
+begin
+  if (Total_ <= Page) or (Total_ <= 0) then Exit;
+  W_ := D(4);
+  { chart-edge graduation, with the visible part marked on it }
+  N := 20;
+  for I := 0 to N - 1 do
+    if Odd(I) then
+      C.Fill(X + W_ div 2 - D(0.5), Y + I * H_ div N, D(1), (I + 1) * H_ div N - I * H_ div N, T.Line);
+  Y0 := Y + Round(H_ * (Pos0 / Total_));
+  Y1 := Round(H_ * (Page / Total_));
+  if Y1 < D(18) then Y1 := D(18);
+  if Y0 + Y1 > Y + H_ then Y0 := Y + H_ - Y1;
+  if Active then C.Round(X, Y0, W_, Y1, R_(2), T.Dim) else C.Round(X, Y0, W_, Y1, R_(2), T.Line);
+end;
+
+procedure TApp.DrawRow(I, Idx: Integer; const R: TRect; ShowBar: Boolean; WSize, WTime, WBar: Integer);
+var
+  E: PEntry;
+  Fg, Sub, Ico: TColor;
+  Face: TFace;
+  Base, X, NameW, A, B, Q: Integer;
+  Nm, Low: AnsiString;
+  IsCur: Boolean;
+begin
+  E := P[I].At(Idx);
+  IsCur := Idx = P[I].Cur;
+  Fg := T.Text; Sub := T.Dim; Ico := KindColor(T, E^.Kind);
+  if E^.Hidden or (E^.Kind = kUp) then Fg := T.Dim;
+  if E^.Marked then begin Fg := T.Mark; Ico := T.Mark end;
+  if (P[I].Quick <> '') and (Pos(LowerU(P[I].Quick), LowerU(E^.Name)) = 0) then
+  begin Fg := T.Faint; Ico := T.Faint; Sub := T.Faint end;
+  if IsCur and (I = Act) then
+  begin
+    C.Round(R.X, R.Y, R.W, R.H, R_(6), T.Accent);
+    Fg := T.OnAccent; Sub := T.OnAccent; Ico := T.OnAccent;
+  end
+  else if IsCur then C.Frame(R.X, R.Y, R.W, R.H, R_(6), S, T.Faint)
+  else if Hot(R) then C.Round(R.X, R.Y, R.W, R.H, R_(6), WithAlpha(T.Text, 14));
+  Hit(R, hkRow, I, Idx);
+  Base := R.Y + R.H div 2 + D(4.8);
+  if E^.Marked then C.Icon(icCheck, R.X + D(8), R.Y + (R.H - D(17)) div 2, D(17), Ico)
+  else C.Icon(KindIcon(E^.Kind), R.X + D(8), R.Y + (R.H - D(17)) div 2, D(17), Ico);
+  X := R.X + D(33);
+  Face := faSans;
+  if T.Radius = 0 then Face := faMono
+  else if E^.IsDir and (E^.Kind <> kUp) then Face := faSemi;
+  NameW := R.X + R.W - D(10) - X;
+  if WSize > 0 then Dec(NameW, WSize + WTime + WBar + D(8));
+  if E^.IsLink then Dec(NameW, D(20));
+  Nm := E^.Name;
+  if E^.Kind = kUp then Nm := 'Parent folder';
+  Nm := FitText(Face, fs * S, Nm, NameW, fitMiddle);
+  if (P[I].Quick <> '') and (I = Act) then
+  begin
+    { show which part of the name matched }
+    Low := LowerU(Nm);
+    Q := Pos(LowerU(P[I].Quick), Low);
+    if (Q > 0) and (E^.Kind <> kUp) then
+    begin
+      A := Round(TW(Face, fs, Copy(Nm, 1, Q - 1)));
+      B := Round(TW(Face, fs, Copy(Nm, 1, Q - 1 + Length(P[I].Quick))));
+      if IsCur then C.Fill(X + A, Base + D(2.5), B - A, D(1.6), T.OnAccent)
+      else C.Round(X + A - D(1), R.Y + D(4), B - A + D(2), R.H - D(8), R_(3), WithAlpha(T.Text, 40));
+    end;
+  end;
+  A := Round(Txt(Face, fs, X, Base, Nm, Fg));
+  if E^.IsLink then C.Icon(icLink, X + A + D(5), R.Y + (R.H - D(13)) div 2, D(13), Sub);
+  if WSize = 0 then Exit;
+  X := R.X + R.W - D(10);
+  if WTime > 0 then TxtR(faSans, fs - 0.5, X, Base, When(E^.Time), Sub, True);
+  Dec(X, WTime);
+  if WBar > 0 then
+  begin
+    if (E^.Size > 0) and (P[I].MaxSize > 0) then
+    begin
+      A := Round((WBar - D(16)) * (E^.Size / P[I].MaxSize));
+      if A < 1 then A := 1;
+      C.Fill(X - WBar + D(10), R.Y + R.H div 2 - D(1.5), A, D(3), WithAlpha(Sub, 170));
+    end;
+    Dec(X, WBar);
+  end;
+  if E^.Size >= 0 then TxtR(faSans, fs - 0.5, X, Base, HumanSize(E^.Size), Sub, True);
+end;
+
+procedure TApp.DrawPanel(I: Integer; const R: TRect);
+type
+  TCrumb = record S: AnsiString; Path: AnsiString; W: Integer end;
+const
+  SortName: array[TSort] of AnsiString = ('Name', 'Type', 'Size', 'Modified');
+var
+  X, Y, K, J, W_, Base, WSize, WTime, WBar, RowsY, FootY, CW: Integer;
+  Cr: array of TCrumb;
+  Pth, St: AnsiString;
+  RR: TRect;
+  Active: Boolean;
+  E: PEntry;
+  Mk: Integer;
+  Col: TColor;
+
+  procedure Head(So: TSort; Lab: AnsiString; XR: Integer; Right: Boolean);
+  var
+    W0, X0: Integer;
+    F: TColor;
+  begin
+    F := T.Dim;
+    if P[I].Sort = So then F := T.Text;
+    W0 := Round(TW(faSans, fsS, Lab));
+    if Right then X0 := XR - W0 else X0 := XR;
+    Txt(faSans, fsS, X0, Y + D(16), Lab, F);
+    if P[I].Sort = So then
+    begin
+      if Right then J := X0 - D(14) else J := X0 + W0 + D(3);
+      { an arrow pointing the way values grow }
+      if P[I].Desc xor (So in [soSize, soTime]) then C.Icon(icDown, J, Y + D(6), D(12), F)
+      else C.Icon(icUp, J, Y + D(6), D(12), F);
+    end;
+    Hit(RectOf(X0 - D(16), Y, W0 + D(32), D(22)), hkSort, I, Ord(So));
+  end;
+
+begin
+  Active := I = Act;
+  if Active then Col := T.Panel else Col := T.PanelOff;
+  C.Round(R.X, R.Y, R.W, R.H, R_(10), Col);
+  if Active then C.Frame(R.X, R.Y, R.W, R.H, R_(10), 1.5 * S, Mix(T.Line, T.Accent, 190))
+  else C.Frame(R.X, R.Y, R.W, R.H, R_(10), S, T.Line);
+  Hit(R, hkPanel, I, 0);
+
+  { --- where: drive, then the path as steps you can click --- }
+  Base := R.Y + D(26);
+  Cr := nil;
+  Pth := P[I].Path;
+  repeat
+    SetLength(Cr, Length(Cr) + 1);
+    Cr[High(Cr)].Path := Pth;
+    Cr[High(Cr)].S := NameOf(Pth);
+    Pth := ParentOf(Pth);
+  until Pth = '';
+  St := Cr[High(Cr)].S;
+{$IFDEF MSWINDOWS}
+  if (Length(St) = 3) and (St[2] = ':') then St := Copy(St, 1, 2);
+{$ENDIF}
+  W_ := Round(TW(faSemi, fs, St)) + D(46);
+  RR := RectOf(R.X + D(10), R.Y + D(8), W_, D(26));
+  C.Round(RR.X, RR.Y, RR.W, RR.H, R_(6), Mix(Col, T.Raised, 200));
+  if Hot(RR) then C.Frame(RR.X, RR.Y, RR.W, RR.H, R_(6), S, T.Dim);
+  C.Icon(icDrive, RR.X + D(8), RR.Y + D(5), D(16), T.Dim);
+  Txt(faSemi, fs, RR.X + D(28), Base - D(0.5), St, T.Text);
+  C.Icon(icDown, RR.X + RR.W - D(16), RR.Y + D(7), D(12), T.Dim);
+  if I = 0 then Hit(RR, hkCmd, Ord(cmPlacesL), 0) else Hit(RR, hkCmd, Ord(cmPlacesR), 0);
+
+  X := R.X + R.W - D(12);
+  if P[I].Filter <> '' then
+  begin
+    W_ := Round(TW(faSemi, fsS, P[I].Filter)) + D(16);
+    C.Round(X - W_, R.Y + D(11), W_, D(20), R_(10), WithAlpha(T.Mark, 40));
+    Txt(faSemi, fsS, X - W_ + D(8), Base - D(1.5), P[I].Filter, T.Mark);
+    Dec(X, W_ + D(8));
+  end;
+  CW := X;
+  X := RR.X + RR.W + D(6);
+  { drop leading steps until the rest fits; the current folder always shows }
+  W_ := 0;
+  for K := High(Cr) - 1 downto 0 do
+  begin
+    if K = 0 then Cr[K].W := Round(TW(faSemi, fs, Cr[K].S)) else Cr[K].W := Round(TW(faSans, fs, Cr[K].S));
+    Inc(W_, Cr[K].W + D(20));
+  end;
+  J := High(Cr) - 1;
+  if W_ > CW - X then
+  begin
+    while (J > 0) and (W_ + D(28) > CW - X) do begin Dec(W_, Cr[J].W + D(20)); Dec(J) end;
+    C.Icon(icChevron, X, R.Y + D(14), D(13), T.Faint);
+    Txt(faSans, fs, X + D(15), Base - D(0.5), #$E2#$80#$A6, T.Dim);
+    if J < High(Cr) - 1 then Hit(RectOf(X, R.Y + D(8), D(30), D(26)), hkCrumb, I, J + 1);
+    Inc(X, D(30));
+  end;
+  for K := J downto 0 do
+  begin
+    C.Icon(icChevron, X, R.Y + D(14), D(13), T.Faint);
+    Inc(X, D(15));
+    RR := RectOf(X - D(3), R.Y + D(9), Cr[K].W + D(6), D(24));
+    if (K > 0) and Hot(RR) then C.Round(RR.X, RR.Y, RR.W, RR.H, R_(5), WithAlpha(T.Text, 20));
+    if K = 0 then
+      Txt(faSemi, fs, X, Base - D(0.5), FitText(faSemi, fs * S, Cr[0].S, CW - X, fitMiddle), T.Text)
+    else Txt(faSans, fs, X, Base - D(0.5), Cr[K].S, T.Dim);
+    if K > 0 then Hit(RR, hkCrumb, I, K);
+    Inc(X, Cr[K].W + D(5));
+  end;
+
+  { --- columns --- }
+  Y := R.Y + D(41);
+  WSize := 0; WTime := 0; WBar := 0;
+  if not P[I].Brief then
+  begin
+    WSize := D(66); WTime := D(108);
+    if R.W < D(430) then WTime := 0;
+    if R.W > D(560) then WBar := D(74);
+  end;
+  C.Fill(R.X + D(12), Y + D(23), R.W - D(24), D(1), T.Line);
+  Head(soName, 'Name', R.X + D(41), False);
+  Head(soExt, 'Type', R.X + D(41) + D(66), False);
+  X := R.X + R.W - D(24);
+  if WTime > 0 then Head(soTime, 'Modified', X, True);
+  if WSize > 0 then Head(soSize, 'Size', X - WTime - WBar, True)
+  else if P[I].Sort in [soSize, soTime] then Head(P[I].Sort, SortName[P[I].Sort], X, True);
+
+  { --- rows --- }
+  RowsY := Y + D(28);
+  FootY := R.Y + R.H - D(34);
+  P[I].Rows := (FootY - RowsY - D(2)) div D(RowH);
+  if P[I].Rows < 1 then P[I].Rows := 1;
+  P[I].Cols := 1;
+  if P[I].Brief then
+  begin
+    P[I].Cols := (R.W - D(20)) div D(190);
+    if P[I].Cols < 1 then P[I].Cols := 1;
+  end;
+  Reveal(I);
+  CW := (R.W - D(22)) div P[I].Cols;
+  C.Clip(RectOf(R.X, RowsY, R.W, FootY - RowsY));
+  for K := 0 to P[I].Rows * P[I].Cols - 1 do
+  begin
+    J := P[I].Top + K;
+    if J > High(P[I].V) then Break;
+    DrawRow(I, J, RectOf(R.X + D(8) + K div P[I].Rows * CW, RowsY + (K mod P[I].Rows) * D(RowH),
+      CW - D(4) * Ord(P[I].Cols > 1), D(RowH)), WBar > 0, WSize, WTime, WBar);
+  end;
+  C.NoClip;
+  DrawTrack(R.X + R.W - D(10), RowsY, P[I].Rows * D(RowH), P[I].Top, P[I].Rows * P[I].Cols,
+            Length(P[I].V), Active);
+  if (Length(P[I].V) = 0) or ((Length(P[I].V) = 1) and (P[I].At(0)^.Kind = kUp)) then
+  begin
+    if P[I].Filter <> '' then St := 'Nothing here matches ' + P[I].Filter
+    else St := 'This folder is empty';
+    Txt(faSans, fs, R.X + (R.W - TW(faSans, fs, St)) / 2, RowsY + D(70), St, T.Dim);
+  end;
+
+  { --- foot: what is chosen, and the room left --- }
+  C.Fill(R.X + D(12), FootY, R.W - D(24), D(1), T.Line);
+  Base := FootY + D(22);
+  X := R.X + R.W - D(14);
+  if (P[I].Total > 0) and (R.W > D(330)) then
+  begin
+    ScaleBar(X - D(90), FootY + D(14), D(90), D(7), 1 - P[I].Avail / P[I].Total, T.Dim);
+    Dec(X, D(98));
+    Dec(X, Round(TxtR(faSans, fsS + 0.5, X, Base, HumanSize(P[I].Avail) + ' free', T.Dim, True)) + D(14));
+  end;
+  Mk := P[I].Marked;
+  Col := T.Dim;
+  E := P[I].Now_;
+  if (P[I].Quick <> '') and Active then
+  begin
+    J := 0;
+    for K := 0 to High(P[I].V) do
+      if Pos(LowerU(P[I].Quick), LowerU(P[I].At(K)^.Name)) > 0 then Inc(J);
+    C.Icon(icSearch, R.X + D(14), FootY + D(10), D(15), T.Text);
+    K := Round(Txt(faSemi, fs, R.X + D(34), Base, P[I].Quick, T.Text));
+    C.Fill(R.X + D(35) + K, FootY + D(9), D(2), D(17), T.Accent);
+    Col := T.Dim;
+    St := Plural(J, 'match', 'matches');
+    if J = 0 then begin Col := T.Bad; St := 'No match' end;
+    Txt(faSans, fsS + 0.5, R.X + D(46) + K, Base, St, Col);
+    Exit;
+  end;
+  if Mk > 0 then
+  begin
+    St := Plural(Mk, 'item marked', 'items marked');
+    if P[I].MarkedSize > 0 then St := St + ', ' + HumanSize(P[I].MarkedSize);
+    Col := T.Mark;
+  end
+  else if (E = nil) or (E^.Kind = kUp) then
+    St := Plural(Length(P[I].V) - Ord(E <> nil), 'item', 'items')
+  else begin
+    St := E^.Name;
+    if E^.Size >= 0 then St := Grouped(E^.Size) + ' bytes'
+    else St := 'Folder';
+    if E^.Time <> 0 then St := St + ', ' + FormatDateTime('d mmm yyyy hh:nn', E^.Time);
+    if E^.ReadOnly and not E^.IsDir then St := St + ', read-only';
+  end;
+  Txt(faSans, fsS + 0.5, R.X + D(14), Base,
+      FitText(faSans, (fsS + 0.5) * S, St, X - R.X - D(14), fitEnd), Col, True);
+end;
+
+procedure TApp.DrawShell(Y: Integer);
+var
+  R: TRect;
+  Base, X: Integer;
+begin
+  R := RectOf(D(12), Y, C.W - D(24), D(30));
+  Base := R.Y + D(20);
+  if (Msg <> '') and (MsgBad or (NowMs - MsgAt < 5000) or Headless) then
+  begin
+    if MsgBad then
+    begin
+      C.Icon(icWarn, R.X + D(4), R.Y + D(7), D(16), T.Bad);
+      Txt(faSans, fs, R.X + D(28), Base, FitText(faSans, fs * S, Msg, R.W - D(40), fitEnd), T.Bad);
+    end
+    else begin
+      C.Icon(icCheck, R.X + D(4), R.Y + D(7), D(16), T.Good);
+      Txt(faSans, fs, R.X + D(28), Base, FitText(faSans, fs * S, Msg, R.W - D(40), fitEnd), T.Text);
+    end;
+    Exit;
+  end;
+  if Hot(R) then C.Round(R.X, R.Y, R.W, R.H, R_(6), WithAlpha(T.Text, 12));
+  C.Icon(icTerminal, R.X + D(4), R.Y + D(7), D(16), T.Dim);
+  if Sh <> nil then
+    X := Round(Txt(faSans, fs, R.X + D(28), Base, 'Running ' + ShCmd, T.Dim))
+  else
+    X := Round(Txt(faSans, fs, R.X + D(28), Base, 'Type to find a file. Run a command here with', T.Dim));
+  if Sh = nil then Cap(R.X + D(36) + X, Base, CmdKey(cmShell), T.Dim, False)
+  else Cap(R.X + D(36) + X, Base, CmdKey(cmOutput), T.Dim, False);
+  if Sh = nil then Hit(R, hkCmd, Ord(cmShell), 0) else Hit(R, hkCmd, Ord(cmOutput), 0);
+end;
+
+{ Keys and Labels run in parallel; an empty label leaves a quiet cell. }
+procedure TApp.BarCells(const Keys, Labels: array of AnsiString);
+var
+  I, N, X0, X1, Y, W_, Base: Integer;
+  R: TRect;
+  L: AnsiString;
+  K: Word;
+  M: Byte;
+  Fg: TColor;
+begin
+  N := Length(Keys);
+  Y := C.H - D(42);
+  Base := Y + D(20);
+  for I := 0 to N - 1 do
+  begin
+    X0 := D(12) + I * (C.W - D(24) + D(6)) div N;
+    X1 := D(12) + (I + 1) * (C.W - D(24) + D(6)) div N - D(6);
+    R := RectOf(X0, Y, X1 - X0, D(30));
+    L := Labels[I];
+    Fg := T.Text;
+    if L = '' then Fg := T.Faint;
+    if L = '' then C.Round(R.X, R.Y, R.W, R.H, R_(6), Mix(T.Bg, T.Raised, 60))
+    else if Hot(R) then C.Round(R.X, R.Y, R.W, R.H, R_(6), T.Raised)
+    else C.Round(R.X, R.Y, R.W, R.H, R_(6), Mix(T.Bg, T.Raised, 150));
+    if (Screen = scPanels) and (R.W < D(100)) then
+    begin
+      { too narrow for keycaps: the plain numbers of the original key bar }
+      W_ := Round(TW(faSemi, fsS, IntToStr(I + 1))) + D(5);
+      X0 := Round(TW(faSans, fsS + 0.5, L));
+      X1 := R.X + (R.W - W_ - X0) div 2;
+      if X1 < R.X + D(3) then X1 := R.X + D(3);
+      Txt(faSemi, fsS, X1, Base - D(0.5), IntToStr(I + 1), T.Dim);
+      Txt(faSans, fsS + 0.5, X1 + W_, Base - D(0.5), FitText(faSans, (fsS + 0.5) * S, L, R.W - W_ - D(5), fitEnd), Fg);
+      if L <> '' then Hit(R, hkKey, kkF1 + I, Mods);
+      Continue;
+    end;
+    W_ := Round(TW(faSemi, 10.5, Keys[I])) + D(10);
+    if W_ < D(20) then W_ := D(20);
+    { cap and label are centred together }
+    X0 := Round(TW(faSans, fs - 0.5, L));
+    if W_ + D(7) + X0 > R.W - D(8) then
+    begin
+      L := FitText(faSans, (fs - 0.5) * S, L, R.W - W_ - D(15), fitEnd);
+      X0 := Round(TW(faSans, fs - 0.5, L));
+    end;
+    X1 := R.X + (R.W - W_ - D(7) - X0) div 2;
+    if L = '' then X1 := R.X + (R.W - W_) div 2;
+    Cap(X1, Base, Keys[I], Mix(Fg, T.Dim, 120), False);
+    Txt(faSans, fs - 0.5, X1 + W_ + D(7), Base, L, Fg);
+    if Labels[I] <> '' then
+    begin
+      K := ParseKey(Keys[I], M);
+      { with a modifier held the caps show only the F-key }
+      if Screen = scPanels then M := Mods;
+      Hit(R, hkKey, K, M);
+    end;
+  end;
+end;
+
+procedure TApp.DrawBar;
+var
+  I: Integer;
+  K, L: array[0..9] of AnsiString;
+  Cm: TCmd;
+begin
+  for I := 0 to 9 do
+  begin
+    K[I] := 'F' + IntToStr(I + 1);
+    Cm := FindCmd(kkF1 + I, Mods);
+    L[I] := Cmds[Cm].Bar;
+  end;
+  BarCells(K, L);
+end;
+
+procedure TApp.DrawPanels;
+var
+  Y, H_, W_, G: Integer;
+  R0, R1: TRect;
+begin
+  DrawTop;
+  Y := D(44);
+  H_ := C.H - Y - D(82);
+  G := D(8);
+  W_ := (C.W - D(24) - G) div 2;
+  R0 := RectOf(D(12), Y, W_, H_);
+  R1 := RectOf(D(12) + W_ + G, Y, C.W - D(24) - G - W_, H_);
+  if Preview and (Act = 1) then DrawPreview(R0) else DrawPanel(0, R0);
+  if Preview and (Act = 0) then DrawPreview(R1) else DrawPanel(1, R1);
+  DrawShell(Y + H_ + D(5));
+  DrawBar;
+end;
+
+procedure TApp.Draw;
+begin
+  S := Win.Scale * Zoom;
+  if (C.W <> Win.W) or (C.H <> Win.H) then C.Resize(Win.W, Win.H);
+  C.NoClip;
+  NHits := 0;
+  C.Fill(0, 0, C.W, C.H, T.Bg);
+  case Screen of
+    scPanels: DrawPanels;
+    scView: DrawView;
+    scEdit: DrawEdit;
+    scOutput: DrawOutput;
+  end;
+  if Ov <> ovNone then DrawOverlay;
+end;
+
+procedure TApp.Repaint;
+begin
+  Draw;
+  Win.Present(C);
+  Dirty := False;
+end;
+
+{ ---- commands ------------------------------------------------------------- }
+
+function TApp.Checked(Cm: TCmd): Boolean;
+begin
+  case Cm of
+    cmHidden: Result := Hidden;
+    cmPreview: Result := Preview;
+    cmFilter: Result := P[Act].Filter <> '';
+    cmSortName: Result := P[Act].Sort = soName;
+    cmSortExt: Result := P[Act].Sort = soExt;
+    cmSortSize: Result := P[Act].Sort = soSize;
+    cmSortTime: Result := P[Act].Sort = soTime;
+  else Result := False;
+  end;
+end;
+
+function TApp.Enabled(Cm: TCmd): Boolean;
+var
+  E: PEntry;
+begin
+  E := P[Act].Now_;
+  case Cm of
+    cmView, cmEdit: Result := (E <> nil) and not E^.IsDir;
+    cmCopy, cmMove, cmDelete, cmTrashNow, cmClipCopy, cmClipCut: Result := P[Act].Selection <> nil;
+    cmRename, cmDuplicate: Result := (E <> nil) and (E^.Kind <> kUp);
+    cmClipPaste: Result := ClipFiles <> nil;
+    cmBack: Result := P[Act].HistAt > 0;
+    cmForward: Result := P[Act].HistAt < High(P[Act].Hist);
+    cmOutput: Result := ShCmd <> '';
+  else Result := True;
+  end;
+end;
+
+procedure TApp.SetTheme(N: Integer);
+begin
+  ThemeNo := (N + Length(Themes)) mod Length(Themes);
+  T := Themes[ThemeNo];
+  Win.SetChrome(T.Bg, T.Text, T.Dark);
+  Dirty := True;
+end;
+
+procedure TApp.Exec(Cm: TCmd);
+var
+  E: PEntry;
+  Sel: TStrings_;
+  Tp: TPanel;
+  I: Integer;
+  F: AnsiString;
+
+  procedure SetSort(So: TSort);
+  begin
+    { asking for the current order again reverses it }
+    if P[Act].Sort = So then P[Act].Desc := not P[Act].Desc
+    else begin P[Act].Sort := So; P[Act].Desc := False end;
+    if E <> nil then Rebuild(Act, E^.Name);
+  end;
+
+begin
+  Ov := ovNone;
+  Dirty := True;
+  E := P[Act].Now_;
+  if not Enabled(Cm) then
+  begin
+    case Cm of
+      cmView, cmEdit: Say('Choose a file first', True);
+      cmClipPaste: Say('Copy or cut files first', True);
+      cmOutput: Say('No command has been run yet', True);
+      cmBack, cmForward: ;
+    else Say('Choose a file or folder first', True);
+    end;
+    Exit;
+  end;
+  F := '';
+  if (E <> nil) and (E^.Kind <> kUp) then F := JoinPath(P[Act].Path, E^.Name);
+  Sel := P[Act].Selection;
+  case Cm of
+    cmHelp: begin Ov := ovHelp; HelpTop := 0 end;
+    cmMenu: begin Ov := ovMenu; MenuNo := 0; ItemNo := 0; MenuX := -1 end;
+    cmPalette: begin Ov := ovPalette; InputSet(Inp, ''); FillPalette end;
+    cmQuit: Quit := True;
+    cmOpen: OpenCur;
+    cmView: ShowDoc(F, False);
+    cmEdit: ShowDoc(F, True);
+    cmPreview: begin Preview := not Preview; PvPath := '' end;
+
+    cmCopy: Ask(prCopy, 'Copy ' + Describe(Sel), 'To folder', 'Copy', P[1 - Act].Path);
+    cmMove: Ask(prMove, 'Move ' + Describe(Sel), 'To folder', 'Move', P[1 - Act].Path);
+    cmRename: Ask(prRename, 'Rename', 'New name', 'Rename', E^.Name, True);
+    cmDuplicate: Ask(prDuplicate, 'Duplicate ' + E^.Name, 'Name of the copy', 'Duplicate',
+                     NameOf(FreeName(F)), True);
+    cmMkDir: Ask(prMkDir, 'New folder', 'Name', 'Create', '');
+    cmNewFile: Ask(prNewFile, 'New file', 'Name', 'Create', '');
+    cmDelete:
+      Confirm(cfTrash, 'Move ' + Describe(Sel) + ' to the trash?', Sel, ['Move to trash', 'Cancel'], False);
+    cmTrashNow:
+      Confirm(cfDelete, 'Delete ' + Describe(Sel) + ' permanently?', Sel, ['Delete', 'Cancel'], True);
+
+    cmClipCopy, cmClipCut:
+      begin
+        ClipFiles := Sel; ClipCut := Cm = cmClipCut;
+        F := '';
+        for I := 0 to High(Sel) do begin if I > 0 then F := F + LineEnding; F := F + Sel[I] end;
+        ClipPut(F);
+        if ClipCut then Say('Cut ' + Describe(Sel) + '. Paste to move.')
+        else Say('Copied ' + Describe(Sel) + '. Paste to place a copy.');
+      end;
+    cmClipPaste:
+      if ClipCut then begin Sel := ClipFiles; ClipFiles := nil; StartJob(jkMove, Sel, P[Act].Path, '') end
+      else StartJob(jkCopy, ClipFiles, P[Act].Path, '');
+    cmCopyPath:
+      begin
+        if F = '' then F := P[Act].Path;
+        ClipPut(F);
+        Say('Copied the path ' + F);
+      end;
+
+    cmMark:
+      if E <> nil then
+      begin
+        if E^.Kind <> kUp then E^.Marked := not E^.Marked;
+        if P[Act].Cur < High(P[Act].V) then Inc(P[Act].Cur);
+        Reveal(Act);
+      end;
+    cmMarkAll, cmMarkNone, cmMarkInvert:
+      for I := 0 to High(P[Act].V) do
+        with P[Act].At(I)^ do
+          if Kind <> kUp then
+            case Cm of
+              cmMarkAll: Marked := True;
+              cmMarkNone: Marked := False;
+            else Marked := not Marked;
+            end;
+    cmMarkMask: Ask(prMark, 'Mark by pattern', 'Pattern, for example *.txt;*.md', 'Mark', '*');
+    cmUnmarkMask: Ask(prUnmark, 'Unmark by pattern', 'Pattern, for example *.txt;*.md', 'Unmark', '*');
+    cmCompare: Compare;
+    cmDirSize: Measure;
+
+    cmSwitch: Act := 1 - Act;
+    cmUp: GoUp;
+    cmBack: HistGo(-1);
+    cmForward: HistGo(1);
+    cmRoot:
+      begin
+        F := P[Act].Path;
+        while ParentOf(F) <> '' do F := ParentOf(F);
+        Load(Act, F, '');
+      end;
+    cmHome: Load(Act, HomeDir, '');
+    cmPlacesL: OpenPlaces(0);
+    cmPlacesR: OpenPlaces(1);
+    cmGoto: Ask(prGoto, 'Go to folder', 'Path', 'Go', P[Act].Path);
+    cmBookmark:
+      begin
+        for I := 0 to High(Marks) do
+          if SameName(Marks[I], P[Act].Path) then
+          begin
+            Delete(Marks, I, 1);
+            Say('Removed the bookmark for ' + P[Act].Path);
+            Exit;
+          end;
+        Push(Marks, P[Act].Path);
+        Say('Bookmarked ' + P[Act].Path);
+      end;
+    cmSwap: begin Tp := P[0]; P[0] := P[1]; P[1] := Tp; Act := 1 - Act end;
+    cmMirror: Load(1 - Act, P[Act].Path, '');
+
+    cmFind:
+      begin
+        Ov := ovFind;
+        InputSet(Inp, '');
+        Found := nil; FindStack := nil; FindOn := False; FindMask := '';
+        FindRoot := P[Act].Path;
+        List := 0; ListTop := 0;
+      end;
+    cmShell: Ask(prShell, 'Run a command', P[Act].Path, 'Run', '');
+    cmOutput: Screen := scOutput;
+    cmRefresh: begin Refresh; Say('Refreshed') end;
+
+    cmBrief: P[Act].Brief := not P[Act].Brief;
+    cmHidden:
+      begin
+        Hidden := not Hidden;
+        for I := 0 to 1 do
+          if P[I].Now_ <> nil then Rebuild(I, P[I].Now_^.Name) else Rebuild(I, '');
+        if Hidden then Say('Showing hidden files') else Say('Hidden files are hidden');
+      end;
+    cmFilter: Ask(prFilter, 'Show only matching files', 'Pattern. Leave empty to show everything.', 'Show', P[Act].Filter);
+    cmSortName: SetSort(soName);
+    cmSortExt: SetSort(soExt);
+    cmSortSize: SetSort(soSize);
+    cmSortTime: SetSort(soTime);
+    cmTheme: begin SetTheme(ThemeNo + 1); Say('Theme: ' + T.Title) end;
+    cmBigger: if Zoom < 2.4 then Zoom := Zoom + 0.1;
+    cmSmaller: if Zoom > 0.75 then Zoom := Zoom - 0.1;
+    cmNormalSize: Zoom := 1;
+  end;
+  if Cm in [cmMark, cmMarkAll, cmMarkNone, cmMarkInvert, cmSwitch] then Msg := '';
+end;
+
+{ ---- input ------------------------------------------------------------------ }
+
+function TApp.PanelKey(K: Word; M: Byte): Boolean;
+var
+  Cm: TCmd;
+  N, Step: Integer;
+
+  procedure Go(I: Integer);
+  begin
+    if I > High(P[Act].V) then I := High(P[Act].V);
+    if I < 0 then I := 0;
+    P[Act].Cur := I;
+    Reveal(Act);
+  end;
+
+  { Shift with a movement key marks what the cursor passes over }
+  procedure Sweep(ToI: Integer);
+  var
+    A, B, J: Integer;
+  begin
+    A := P[Act].Cur;
+    Go(ToI);
+    B := P[Act].Cur;
+    if A > B then begin J := A; A := B; B := J end;
+    for J := A to B do
+      if P[Act].At(J)^.Kind <> kUp then P[Act].At(J)^.Marked := True;
+  end;
+
+begin
+  Result := True;
+  N := Length(P[Act].V);
+  Step := P[Act].Rows * P[Act].Cols;
+  if P[Act].Quick <> '' then
+    case K of
+      kkEsc: begin P[Act].Quick := ''; Exit end;
+      kkBack:
+        begin
+          SetLength(P[Act].Quick, PrevCh(P[Act].Quick, Length(P[Act].Quick)));
+          QuickTo(1, True);
+          Exit;
+        end;
+      kkUp: if M = 0 then begin QuickTo(-1, False); Exit end;
+      kkDown, kkTab: if M = 0 then begin QuickTo(1, False); Exit end;
+      kkSpace: if M = 0 then Exit(False);
+    end;
+  if (M and not kmShift = 0) and (N > 0) then
+  begin
+    Step := Step - 1;
+    if Step < 1 then Step := 1;
+    case K of
+      kkUp: N := P[Act].Cur - 1;
+      kkDown: N := P[Act].Cur + 1;
+      kkPgUp: N := P[Act].Cur - Step;
+      kkPgDn: N := P[Act].Cur + Step;
+      kkHome: N := 0;
+      kkEnd: N := MaxInt;
+      kkLeft: if P[Act].Brief then N := P[Act].Cur - P[Act].Rows else begin GoUp; Exit end;
+      kkRight:
+        if P[Act].Brief then N := P[Act].Cur + P[Act].Rows
+        else begin if P[Act].Now_^.IsDir and (P[Act].Now_^.Kind <> kUp) then OpenCur; Exit end;
+    else N := -MaxInt;
+    end;
+    if N <> -MaxInt then
+    begin
+      P[Act].Quick := '';
+      if M = kmShift then Sweep(N) else Go(N);
+      Exit;
+    end;
+  end;
+  if K = kkEsc then
+  begin
+    if Msg <> '' then Msg := ''
+    else if P[Act].Filter <> '' then begin P[Act].Filter := ''; Rebuild(Act, '') end;
+    Exit;
+  end;
+  if M = kmAlt then
+    for N := 0 to High(Menus) do
+      if K = Ord(UpCase(Menus[N].Title[1])) then
+      begin
+        Exec(cmMenu);
+        MenuNo := N;
+        Exit;
+      end;
+  Cm := FindCmd(K, M);
+  Result := Cm <> cmNone;
+  if Result then Exec(Cm);
+end;
+
+function TApp.Key(K: Word; M: Byte): Boolean;
+begin
+  Dirty := True;
+  if Ov <> ovNone then Exit(OverlayKey(K, M));
+  if MsgBad and (Screen = scPanels) and (K <> kkEsc) then begin Msg := ''; MsgBad := False end;
+  { size and theme work on every screen }
+  if (Screen <> scPanels) and (FindCmd(K, M) in [cmBigger, cmSmaller, cmNormalSize, cmTheme]) then
+  begin Exec(FindCmd(K, M)); Exit(True) end;
+  case Screen of
+    scView: Result := ViewKey(K, M);
+    scEdit: Result := EditKey(K, M);
+    scOutput: Result := OutputKey(K, M);
+  else Result := PanelKey(K, M);
+  end;
+end;
+
+procedure TApp.Typed(const Str: AnsiString);
+begin
+  Dirty := True;
+  case Ov of
+    ovNone: ;
+    ovPalette: begin InputInsert(Inp, Str); FillPalette; Exit end;
+    ovPrompt: begin InputInsert(Inp, Str); PrErr := ''; Exit end;
+    ovFind: begin InputInsert(Inp, Str); Exit end;
+  else
+    OverlayKey(Ord(UpCase(Str[1])), 0);
+    Exit;
+  end;
+  if Screen = scEdit then Doc.Insert_(Str, True)
+  else if Screen = scPanels then
+  begin
+    Msg := '';
+    P[Act].Quick := P[Act].Quick + Str;
+    QuickTo(1, True);
+  end;
+end;
+
+procedure TApp.Click(const E: TEvent);
+var
+  I, J: Integer;
+  H: THit;
+  Pth: AnsiString;
+begin
+  Dirty := True;
+  if (E.Button = 1) and MsgBad then begin Msg := ''; MsgBad := False end;
+  for I := NHits - 1 downto 0 do
+    if InRect(Hits[I].R, E.X, E.Y) then
+    begin
+      H := Hits[I];
+      case H.Kind of
+        hkCmd: Exec(TCmd(H.A));
+        hkKey: Key(H.A, H.B);
+        hkMenu: begin Ov := ovMenu; MenuX := -1; MenuNo := H.A; ItemNo := 0 end;
+        hkItem: Exec(Menus[MenuNo].Items[H.A]);
+        hkButton: begin Btn := H.A; Key(kkEnter, 0) end;
+        hkList, hkPlace: begin List := H.A; Key(kkEnter, 0) end;
+        hkOutside: Key(kkEsc, 0);
+        hkPanel: Act := H.A;
+        hkSort: begin Act := H.A; Exec(TCmd(Ord(cmSortName) + H.B)) end;
+        hkCrumb:
+          begin
+            Act := H.A;
+            Pth := P[Act].Path;
+            for J := 1 to H.B do Pth := ParentOf(Pth);
+            Load(Act, Pth, '');
+          end;
+        hkRow:
+          begin
+            Act := H.A;
+            P[Act].Quick := '';
+            P[Act].Cur := H.B;
+            if E.Button = 2 then
+            begin Ov := ovMenu; MenuNo := 0; ItemNo := 0; MenuX := E.X; MenuY := E.Y end
+            else if (E.Mods and kmCtrl <> 0) and (P[Act].Now_^.Kind <> kUp) then
+              P[Act].Now_^.Marked := not P[Act].Now_^.Marked
+            else if E.Clicks = 2 then OpenCur;
+          end;
+        hkText: ClickText(E.X, E.Y, E.Mods and kmShift <> 0);
+      end;
+      Exit;
+    end;
+end;
+
+procedure TApp.Wheel(const E: TEvent);
+var
+  I, N, Mx_: Integer;
+begin
+  Dirty := True;
+  N := -E.Delta;
+  if E.Mods and kmCtrl <> 0 then
+  begin
+    if N < 0 then Exec(cmBigger) else Exec(cmSmaller);
+    Exit;
+  end;
+  if Ov <> ovNone then
+  begin
+    if Ov = ovHelp then begin Inc(HelpTop, N); if HelpTop < 0 then HelpTop := 0 end
+    else for I := 1 to Abs(N) div 3 + 1 do if N > 0 then OverlayKey(kkDown, 0) else OverlayKey(kkUp, 0);
+    Exit;
+  end;
+  if Screen <> scPanels then begin ScrollText(N); Exit end;
+  for I := NHits - 1 downto 0 do
+    if (Hits[I].Kind = hkPanel) and InRect(Hits[I].R, E.X, E.Y) then
+      with P[Hits[I].A] do
+      begin
+        if Brief then N := N * Rows div 3;
+        Mx_ := Length(V) - Rows * Cols;
+        if Mx_ < 0 then Mx_ := 0;
+        Top := Top + N;
+        if Top > Mx_ then Top := Mx_;
+        if Top < 0 then Top := 0;
+        { the cursor stays in view, so the keyboard continues from here }
+        if Cur < Top + 2 then Cur := Top + 2;
+        if Cur > Top + Rows * Cols - 3 then Cur := Top + Rows * Cols - 3;
+        if Cur > High(V) then Cur := High(V);
+        if (Top = 0) and (Cur < 0) then Cur := 0;
+        Exit;
+      end;
+end;
+
+var
+  Swallow: Boolean = False;    { the key just handled also types a character }
+
+procedure TApp.Event(const E: TEvent);
+begin
+  case E.Kind of
+    evKey:
+      begin
+        AltTap := False; MouseUsed := False;
+        Mods := E.Mods;
+        Swallow := False;
+        { AltGr arrives as Ctrl+Alt and only composes characters }
+        if E.Mods and (kmCtrl or kmAlt) <> (kmCtrl or kmAlt) then Swallow := Key(E.Key, E.Mods);
+      end;
+    evText: begin if not Swallow then Typed(E.Text); Swallow := False end;
+    evMods:
+      begin
+        if (E.Mods <> Mods) then Dirty := True;
+        if (E.Mods = 0) and AltTap and (Mods = kmAlt) then
+          if (Screen = scPanels) and (Ov = ovNone) then Exec(cmMenu)
+          else if Ov = ovMenu then Ov := ovNone;
+        AltTap := (E.Mods = kmAlt) and (Mods = 0);
+        Mods := E.Mods;
+      end;
+    evDown: begin AltTap := False; MouseUsed := True; MX := E.X; MY := E.Y; Click(E) end;
+    evMove:
+      begin
+        if (E.X = MX) and (E.Y = MY) then Exit;
+        MouseUsed := True; MX := E.X; MY := E.Y; Dirty := True;
+        if (E.Button = 1) and (Screen in [scEdit]) and (Ov = ovNone) then ClickText(E.X, E.Y, True);
+      end;
+    evWheel: Wheel(E);
+    evSize, evPaint: Dirty := True;
+    evFocus:
+      begin
+        AltTap := False; Mods := 0; Dirty := True;
+        { other programs may have changed the folders meanwhile }
+        if (E.Key = 1) and (Screen = scPanels) and (Ov = ovNone) then Refresh;
+      end;
+    evClose:
+      if (Screen = scEdit) and Doc.Modified then
+        Confirm(cfCloseEdit, 'Save changes to ' + NameOf(Doc.Path) + '?', [], ['Save', 'Discard', 'Cancel'], False)
+      else if Job <> nil then
+        Confirm(cfQuitJob, 'Stop and quit?', ['Files already finished stay where they are.'],
+                ['Stop and quit', 'Keep going'], False)
+      else Quit := True;
+  end;
+end;
+
+{ ---- settings ---------------------------------------------------------------- }
+
+procedure TApp.LoadCfg;
+var
+  Raw: RawByteString;
+  L, K, V: AnsiString;
+  I, J, Cd: Integer;
+  F: Double;
+begin
+  { a file next to the program makes the whole installation portable }
+  CfgFile := JoinPath(ParentOf(ExePath), 'dn-gui.ini');
+  if not Exists(CfgFile) then CfgFile := JoinPath(ConfigDir, 'gui.ini');
+  if not Persist or not LoadBytes(CfgFile, 1024 * 1024, Raw) then Exit;
+  while Raw <> '' do
+  begin
+    I := Pos(#10, Raw);
+    if I = 0 then I := Length(Raw) + 1;
+    L := Trim(Copy(Raw, 1, I - 1));
+    System.Delete(Raw, 1, I);
+    J := Pos('=', L);
+    if J = 0 then Continue;
+    K := Copy(L, 1, J - 1); V := Copy(L, J + 1, MaxInt);
+    if K = 'theme' then begin if ThemeIndex(V) >= 0 then ThemeNo := ThemeIndex(V) end
+    else if K = 'zoom' then
+    begin
+      Val(V, F, Cd);
+      if (Cd = 0) and (F >= 0.7) and (F <= 2.5) then Zoom := F;
+    end
+    else if K = 'left' then P[0].Path := V
+    else if K = 'right' then P[1].Path := V
+    else if K = 'active' then Act := Ord(V = '1')
+    else if K = 'hidden' then Hidden := V = '1'
+    else if K = 'bookmark' then Push(Marks, V)
+    else if K = 'command' then Push(ShHist, V)
+    else if (Length(K) = 5) and (Copy(K, 1, 4) = 'view') and (K[5] in ['0', '1']) and (Length(V) = 3) and
+            (V[1] in ['0'..'3']) then
+    begin
+      J := Ord(K[5]) - 48;
+      P[J].Sort := TSort(Ord(V[1]) - 48); P[J].Desc := V[2] = '1'; P[J].Brief := V[3] = '1';
+    end;
+  end;
+end;
+
+procedure TApp.SaveCfg;
+var
+  O: RawByteString;
+  I: Integer;
+  Z: AnsiString;
+  procedure Put(const K, V: AnsiString);
+  begin
+    O := O + K + '=' + V + LineEnding;
+  end;
+begin
+  if not Persist then Exit;
+  O := '';
+  Str(Zoom:0:1, Z);
+  Put('theme', T.Id); Put('zoom', Z);
+  Put('left', P[0].Path); Put('right', P[1].Path); Put('active', IntToStr(Act));
+  Put('hidden', IntToStr(Ord(Hidden)));
+  for I := 0 to 1 do
+    Put('view' + IntToStr(I), IntToStr(Ord(P[I].Sort)) + IntToStr(Ord(P[I].Desc)) + IntToStr(Ord(P[I].Brief)));
+  for I := 0 to High(Marks) do Put('bookmark', Marks[I]);
+  for I := 0 to High(ShHist) do if I > High(ShHist) - 50 then Put('command', ShHist[I]);
+  if MakeDirs(ParentOf(CfgFile)) then SaveBytes(CfgFile, O);
+end;
+
+procedure TApp.MakeIcon;
+var
+  A: array[0..1] of TCanvas;
+  I: Integer;
+begin
+  for I := 0 to 1 do
+  begin
+    A[I] := TCanvas.Create;
+    A[I].Resize(64, 64);
+    if I = 0 then A[I].Fill(0, 0, 64, 64, $FF000000) else A[I].Fill(0, 0, 64, 64, $FFFFFFFF);
+    A[I].Round(2, 2, 60, 60, 15, $FF142231);
+    A[I].Icon(icCompass, 6, 6, 52, $FFE9B95F);
+  end;
+  Win.SetIcon(A[0], A[1]);
+  A[0].Free; A[1].Free;
+end;
+
+{ ---- running ------------------------------------------------------------------ }
+
+function TApp.Busy: Boolean;
+begin
+  Result := ((Job <> nil) and (Job.State <> jsAsk)) or FindOn or (Sh <> nil);
+end;
+
+procedure TApp.Tick;
+begin
+  if Job <> nil then JobTick;
+  if FindOn then FindTick;
+  if Sh <> nil then ShellTick;
+end;
+
+procedure TApp.Loop;
+var
+  E: TEvent;
+  Wait: Integer;
+  Fade: Boolean;
+begin
+  while not Quit do
+  begin
+    if Dirty then Repaint;
+    Fade := (Msg <> '') and not MsgBad;
+    if Busy then Wait := 4 else if Fade then Wait := 1000 else Wait := -1;
+    if Win.Next(E, Wait) then
+      repeat Event(E) until Quit or not Win.Next(E, 0)
+    else if Fade and (NowMs - MsgAt >= 5000) then begin Msg := ''; Dirty := True end;
+    Tick;
+  end;
+end;
+
+function TApp.Dump: AnsiString;
+const
+  SN: array[TScreen] of AnsiString = ('panels', 'view', 'edit', 'output');
+  ON_: array[TOverlay] of AnsiString = ('none', 'menu', 'palette', 'prompt', 'confirm', 'places', 'help',
+                                        'job', 'ask', 'find', 'errors');
+var
+  I: Integer;
+begin
+  Result := 'screen=' + SN[Screen] + #10'overlay=' + ON_[Ov] + #10'active=' + IntToStr(Act) +
+            #10'theme=' + T.Id + #10'message=' + Msg;
+  for I := 0 to 1 do
+  begin
+    Result := Result + #10'path' + IntToStr(I) + '=' + P[I].Path + #10'marked' + IntToStr(I) + '=' +
+      IntToStr(P[I].Marked) + #10'items' + IntToStr(I) + '=' + IntToStr(Length(P[I].V)) +
+      #10'cursor' + IntToStr(I) + '=';
+    if P[I].Now_ <> nil then Result := Result + P[I].Now_^.Name;
+  end;
+  if Ov in [ovPrompt, ovPalette, ovFind] then Result := Result + #10'input=' + Inp.Text;
+  if Ov = ovPrompt then Result := Result + #10'error=' + PrErr;
+  if (Ov = ovPalette) and (Pal <> nil) then Result := Result + #10'pick=' + Cmds[Pal[List].Cmd].Title;
+  if Ov = ovFind then Result := Result + #10'found=' + IntToStr(Length(Found));
+  if Ov = ovErrors then for I := 0 to High(Errs) do Result := Result + #10'problem=' + Errs[I];
+  if (Screen in [scView, scEdit]) and (Doc <> nil) then
+    Result := Result + #10'file=' + Doc.Path + #10'line=' + IntToStr(Doc.CY + 1) + #10'modified=' +
+      IntToStr(Ord(Doc.Modified)) + #10'top=' + IntToStr(VTop + 1);
+  if Screen = scOutput then
+  begin
+    Result := Result + #10'running=' + IntToStr(Ord(Sh <> nil));
+    for I := 0 to ShCount - 1 do Result := Result + #10'out=' + ShLines[I];
+  end;
+  Result := Result + #10;
+end;
+
+{ Steps: a key ("ctrl+f5"), text:..., click:X:Y, size:WxH, wait, shot:FILE, dump,
+  expect:LINE (a line of the dump) and absent:TEXT. }
+function TApp.Script(const L: TStrings_; From: Integer): Integer;
+var
+  I, J, Cd: Integer;
+  V, A: AnsiString;
+  K: Word;
+  M: Byte;
+  E: TEvent;
+  T0: QWord;
+begin
+  Result := 0;
+  Repaint;
+  for I := From to High(L) do
+  begin
+    J := Pos(':', L[I]);
+    if J > 1 then begin V := Copy(L[I], 1, J - 1); A := Copy(L[I], J + 1, MaxInt) end
+    else begin V := L[I]; A := '' end;
+    E := Default(TEvent);
+    case V of
+      'text': begin E.Kind := evText; E.Text := A; Swallow := False; Event(E) end;
+      'click', 'dblclick', 'move':
+        begin
+          E.Kind := evDown; E.Button := 1; E.Clicks := 1 + Ord(V = 'dblclick');
+          if V = 'move' then begin E.Kind := evMove; E.Button := 0 end;
+          J := Pos(':', A);
+          Val(Copy(A, 1, J - 1), E.X, Cd); Val(Copy(A, J + 1, 9), E.Y, Cd);
+          Event(E);
+        end;
+      'mods':
+        begin E.Kind := evMods; ParseKey(A + '+a', M); if A = '' then M := 0; E.Mods := M; Event(E) end;
+      'size':
+        begin
+          J := Pos('x', A);
+          Val(Copy(A, 1, J - 1), Win.W, Cd); Val(Copy(A, J + 1, 9), Win.H, Cd);
+        end;
+      'wait':
+        begin
+          T0 := NowMs;
+          while Busy and (NowMs - T0 < 30000) do begin Tick; Sleep(1) end;
+        end;
+      'shot':
+        begin
+          Repaint;
+          if not C.SavePng(A) then begin WriteLn('cannot write ', A); Exit(1) end;
+        end;
+      'pause': begin Val(A, J, Cd); Sleep(J) end;
+      'dump': Write(Dump);
+      'expect':
+        if Pos(#10 + A + #10, #10 + Dump) = 0 then
+        begin WriteLn('FAILED at step ', I - From + 1, ': expected ', A); Write(Dump); Exit(1) end;
+      'absent':
+        if Pos(A, Dump) > 0 then
+        begin WriteLn('FAILED at step ', I - From + 1, ': found ', A); Write(Dump); Exit(1) end;
+    else
+      K := ParseKey(L[I], M);
+      if K = 0 then begin WriteLn('unknown step: ', L[I]); Exit(2) end;
+      E.Kind := evKey; E.Key := K; E.Mods := M;
+      Event(E);
+      Swallow := False;
+      Mods := 0;
+    end;
+    if Quit then Exit;
+    { lay out again so page sizes and click areas are current }
+    if Dirty then Repaint;
+  end;
+end;
+
+function TApp.Run(const A: TStrings_): Integer;
+var
+  I, N, J, HW, HH, Cd: Integer;
+  Sc: Double;
+  Dirs: array[0..1] of AnsiString;
+  Th: AnsiString;
+  From: Integer;
+
+  function Val_: AnsiString;
+  begin
+    Inc(I);
+    if I > High(A) then Result := '' else Result := A[I];
+  end;
+
+begin
+  InitFonts;
+  HexPer := 16;
+  P[0] := TPanel.Create; P[1] := TPanel.Create;
+  P[0].HistAt := -1; P[1].HistAt := -1;
+  Zoom := 1; N := 0; HW := 1280; HH := 800; Sc := 1; From := -1; Th := '';
+  Persist := True;
+  Dirs[0] := ''; Dirs[1] := '';
+  I := 0;
+  while I <= High(A) do
+  begin
+    if A[I] = '--headless' then
+    begin
+      Headless := True; Persist := False;
+      Th := Val_;
+      J := Pos('x', Th);
+      HW := StrToIntDef(Copy(Th, 1, J - 1), 0); HH := StrToIntDef(Copy(Th, J + 1, 9), 0);
+      Th := '';
+    end
+    else if A[I] = '--scale' then begin Val(Val_, Sc, Cd); if (Cd <> 0) or (Sc < 0.5) or (Sc > 4) then Sc := 1 end
+    else if A[I] = '--theme' then Th := Val_
+    else if A[I] = '--script' then begin From := I + 1; Break end
+    else if N < 2 then begin Dirs[N] := FullPath(A[I], ''); Inc(N) end;
+    Inc(I);
+  end;
+  LoadCfg;
+  if Th <> '' then ThemeNo := ThemeIndex(Th);
+  if Headless then begin Win := THeadless.Create; Win.Scale := Sc end else Win := CreateNativeWindow;
+  if not Win.Open('DOS Navigator', HW, HH) then
+  begin
+    WriteLn(StdErr, 'dn gui: ', Win.Error, '.');
+    WriteLn(StdErr, 'Run "dn" without arguments for the terminal interface.');
+    Exit(1);
+  end;
+  C := TCanvas.Create;
+  Win.OnRepaint := @Repaint;
+  S := Win.Scale * Zoom;
+  SetTheme(ThemeNo);
+  MakeIcon;
+  for I := 0 to 1 do
+  begin
+    Th := Dirs[I];
+    if Th = '' then Th := P[I].Path;
+    if (Th = '') and (I = 0) then Th := FullPath('.', '');
+    if (Th = '') or not DirExists_(Th) then Th := HomeDir;
+    P[I].Path := '';
+    if not Load(I, Th, '') then Load(I, HomeDir, '');
+  end;
+  Msg := '';
+  Dirty := True;
+  if Headless then
+  begin
+    if From < 0 then Exit(0);
+    Result := Script(A, From);
+  end
+  else begin
+    Loop;
+    SaveCfg;
+    Result := 0;
+  end;
+  Win.Free;
+end;
+
+function GuiArgsError(const A: TStrings_): AnsiString;
+var
+  I, J, W_, H_, N: Integer;
+  V: AnsiString;
+begin
+  Result := '';
+  I := 0; N := 0;
+  while I <= High(A) do
+  begin
+    V := '';
+    if I < High(A) then V := A[I + 1];
+    if A[I] = '--script' then Exit
+    else if A[I] = '--headless' then
+    begin
+      J := Pos('x', V);
+      W_ := StrToIntDef(Copy(V, 1, J - 1), 0); H_ := StrToIntDef(Copy(V, J + 1, 9), 0);
+      if (W_ < 200) or (H_ < 200) or (W_ > 10000) or (H_ > 10000) then
+        Exit('--headless needs a size such as 1280x800');
+      Inc(I);
+    end
+    else if A[I] = '--theme' then
+    begin
+      if ThemeIndex(V) < 0 then Exit('unknown theme "' + V + '". Use night, chart, classic or contrast');
+      Inc(I);
+    end
+    else if A[I] = '--scale' then Inc(I)
+    else if Copy(A[I], 1, 2) = '--' then Exit('unknown option ' + A[I])
+    else begin
+      Inc(N);
+      if N > 2 then Exit('at most two folders can be shown');
+      if not DirExists_(FullPath(A[I], '')) then Exit(A[I] + ' is not a folder');
+    end;
+    Inc(I);
+  end;
+end;
+
+function RunGui(const A: TStrings_): Integer;
+var
+  App: TApp;
+begin
+  App := TApp.Create;
+  Result := App.Run(A);
+end;
+
+end.

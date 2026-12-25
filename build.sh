@@ -7,7 +7,7 @@ ROOT="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 cd "$ROOT"
 
 if [ "${1:-}" = "clean" ]; then
-    rm -rf build dist src/pascal/embedded_resources.inc
+    rm -rf build dist src/pascal/embedded_resources.inc src/pascal/embedded_fonts.inc
     echo "Cleaned build/, dist/, and src/pascal/embedded_resources.inc"
     exit 0
 fi
@@ -75,7 +75,7 @@ EOF
     PATH="${SHIM_DIR}:${PATH}"
     export PATH
 fi
-FPC_COMMON="-Mtp -CPPACKRECORD=1 -Ci- -Sg -Si -O2 -Xs -dDN -dFPC -Fisrc/pascal -Fusrc/pascal ${MACOS_FLAGS}"
+FPC_COMMON="-Mtp -CPPACKRECORD=1 -Ci- -Sg -Si -O2 -Xs -dDN -dFPC -Fisrc/pascal -Fusrc/pascal -Fusrc/pascal/gui -Fisrc/pascal/gui ${MACOS_FLAGS}"
 
 echo "=== Host: ${HOST_OS}-${HOST_CPU} | Target: ${TARGET_OS}-${TARGET_CPU} | FPC $("$FPC" -iV) ==="
 
@@ -91,6 +91,7 @@ echo "=== [2/4] Compiling English & Russian resources (.DLG, .LNG, .HLP) ==="
 
 echo "=== [3/4] Embedding resources into monolithic Pascal include ==="
 "./${HOST_DIR}/mkres${HOST_EXT}" build src/pascal/embedded_resources.inc
+"./${HOST_DIR}/mkres${HOST_EXT}" --fonts RESOURCE/FONTS src/pascal/embedded_fonts.inc
 
 echo "=== [4/4] Compiling monolithic DOS Navigator (${OUT_BIN}) ==="
 "$FPC" -T"$TARGET_OS" -P"$TARGET_CPU" $FPC_COMMON -dEMBED_RESOURCES $EXTRA_FPCFLAGS -FU"$UNIT_DIR" -o"$OUT_BIN" src/pascal/DN.PAS

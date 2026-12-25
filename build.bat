@@ -8,6 +8,7 @@ if /I "%~1"=="clean" (
     if exist build rmdir /s /q build
     if exist dist rmdir /s /q dist
     if exist src\pascal\embedded_resources.inc del /f /q src\pascal\embedded_resources.inc
+    if exist src\pascal\embedded_fonts.inc del /f /q src\pascal\embedded_fonts.inc
     echo Cleaned build, dist, and embedded_resources.inc.
     exit /b 0
 )
@@ -38,7 +39,7 @@ if /I "%~1"=="win64" (
 set "HOST_DIR=build\host-%HOST_OS%-%HOST_CPU%"
 set "UNIT_DIR=build\units-%TARGET_OS%-%TARGET_CPU%"
 set "OUT_BIN=dist\dn-%TARGET_OS%-%TARGET_CPU%.exe"
-set "FPC_COMMON=-Mtp -CPPACKRECORD=1 -Ci- -Sg -Si -O2 -Xs -dDN -dFPC -Fisrc/pascal -Fusrc/pascal"
+set "FPC_COMMON=-Mtp -CPPACKRECORD=1 -Ci- -Sg -Si -O2 -Xs -dDN -dFPC -Fisrc/pascal -Fusrc/pascal -Fusrc/pascal/gui -Fisrc/pascal/gui"
 
 if not exist "%HOST_DIR%" mkdir "%HOST_DIR%"
 if not exist "%UNIT_DIR%" mkdir "%UNIT_DIR%"
@@ -57,10 +58,8 @@ if not exist "%HOST_DIR%\tvhc.exe" (
     fpc %FPC_COMMON% -FU"%HOST_DIR%" -o"%HOST_DIR%\tvhc.exe" src\pascal\TVHC.PAS
     if errorlevel 1 exit /b 1
 )
-if not exist "%HOST_DIR%\mkres.exe" (
-    fpc -O2 -Xs -FU"%HOST_DIR%" -o"%HOST_DIR%\mkres.exe" src\pascal\MKRES.PAS
-    if errorlevel 1 exit /b 1
-)
+fpc -O2 -Xs -FU"%HOST_DIR%" -o"%HOST_DIR%\mkres.exe" src\pascal\MKRES.PAS
+if errorlevel 1 exit /b 1
 
 echo [2/4] Compiling English and Russian resources (.DLG, .LNG, .HLP)...
 "%HOST_DIR%\rcp.exe"
@@ -72,6 +71,8 @@ if errorlevel 1 exit /b 1
 
 echo [3/4] Embedding resources into monolithic Pascal include...
 "%HOST_DIR%\mkres.exe" build src/pascal/embedded_resources.inc
+if errorlevel 1 exit /b 1
+"%HOST_DIR%\mkres.exe" --fonts RESOURCE/FONTS src/pascal/embedded_fonts.inc
 if errorlevel 1 exit /b 1
 
 echo [4/4] Compiling monolithic binary (%OUT_BIN%)...

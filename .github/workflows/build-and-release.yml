@@ -105,6 +105,25 @@ jobs:
           (cd "$ISO" && ./dn --version && ./dn --help)
           rm -rf "$ISO"
 
+      - name: Test the command line and the GUI (no display)
+        run: python3 tests/test_gui_cli.py "dist/${{ matrix.artifact }}"
+
+      - name: Test the GUI in a real window
+        run: |
+          if [ "${{ matrix.kind }}" = "linux" ]; then
+            sudo apt-get install -y -qq xvfb libx11-6 libxtst6
+          fi
+          python3 tests/test_gui_window.py "dist/${{ matrix.artifact }}" window-shots
+
+      - name: Upload window screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: window-${{ matrix.artifact }}
+          path: window-shots
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -143,7 +162,7 @@ jobs:
             debian:trixie sh -eu -c '
               export DEBIAN_FRONTEND=noninteractive
               apt-get update -qq
-              apt-get install -y -qq fp-compiler fp-units-rtl fp-units-base file
+              apt-get install -y -qq fp-compiler fp-units-rtl fp-units-base file python3
               fpc -iV
               fpc -iTO
               fpc -iTP
@@ -161,6 +180,7 @@ jobs:
               cp "$DST" "$ISO/dn"
               (cd "$ISO" && ./dn --version && ./dn --help)
               rm -rf "$ISO"
+              python3 tests/test_gui_cli.py "$DST"
               ls -lh "$DST"
             '
 
@@ -223,7 +243,7 @@ jobs:
           sync: rsync
           copyback: true
           prepare: |
-            pkg install -y fpc
+            pkg install -y fpc python3
           run: |
             set -eu
             fpc -iV
@@ -238,6 +258,7 @@ jobs:
             cp dist/dn-freebsd-x86_64 "$ISO/dn"
             (cd "$ISO" && ./dn --version && ./dn --help)
             rm -rf "$ISO"
+            python3 tests/test_gui_cli.py dist/dn-freebsd-x86_64
             ls -lh dist/dn-freebsd-x86_64
 
       - name: Upload artifact
@@ -320,6 +341,16 @@ jobs:
             Remove-Item -Recurse -Force $iso
           }
 
+      - name: Test the command line and the GUI
+        shell: pwsh
+        run: |
+          foreach ($name in @("dn-windows-x86_64.exe", "dn-windows-i386.exe")) {
+            python tests/test_gui_cli.py "dist/$name"
+            if ($LASTEXITCODE -ne 0) { throw "$name failed tests/test_gui_cli.py" }
+            python tests/test_gui_window.py "dist/$name"
+            if ($LASTEXITCODE -ne 0) { throw "$name failed tests/test_gui_window.py" }
+          }
+
       - name: Upload unsigned Windows artifact for SignPath (when configured)
         if: startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != ''
         id: upload-unsigned-windows
@@ -394,7 +425,7 @@ jobs:
 
           Hardware- and vendor-agnostic standalone single-file executables compiled purely with Free Pascal (zero NASM, zero ncurses, zero external DLL/SO runtime dependencies, and all English + Russian \`.DLG\`/\`.LNG\`/\`.HLP\` resources embedded monolithically inside each binary).
 
-          No installers, no \`.zip\`, no \`.tar.gz\` — download the single standalone executable for your platform and run it directly. Set \`DNLNG=RUS\` for the embedded Russian UI and CP866 glyph table.
+          No installers, no \`.zip\`, no \`.tar.gz\` — download the single standalone executable for your platform and run it directly. The same file is the terminal interface (\`dn\`), the graphical interface (\`dn gui\`) and a command-line tool (\`dn --help\`). Set \`DNLNG=RUS\` for the embedded Russian UI and CP866 glyph table.
 
           ### Direct Downloads
 
@@ -407,9 +438,9 @@ jobs:
           | **Linux** | \`i386\` (32-bit x86) | [\`dn-linux-i386\`](${BASE}/dn-linux-i386) | Statically linked ELF (zero libc) |
           | **Linux** | \`armv7\` (\`armhf\` 32-bit ARM) | [\`dn-linux-armv7\`](${BASE}/dn-linux-armv7) | Statically linked ELF (zero libc) |
           | **Linux** | \`ppc64le\` (OpenPOWER 64-bit) | [\`dn-linux-ppc64le\`](${BASE}/dn-linux-ppc64le) | Statically linked ELF (zero libc) |
-          | **macOS** | \`universal\` (ARM64 + x86_64) | [\`dn-macos-universal\`](${BASE}/dn-macos-universal) | Fat Mach-O (\`libSystem.B.dylib\` only) |
-          | **macOS** | \`aarch64\` (Apple Silicon) | [\`dn-macos-aarch64\`](${BASE}/dn-macos-aarch64) | Mach-O arm64 (\`libSystem.B.dylib\` only) |
-          | **macOS** | \`x86_64\` (Intel) | [\`dn-macos-x86_64\`](${BASE}/dn-macos-x86_64) | Mach-O x86_64 (\`libSystem.B.dylib\` only) |
+          | **macOS** | \`universal\` (ARM64 + x86_64) | [\`dn-macos-universal\`](${BASE}/dn-macos-universal) | Fat Mach-O (system libraries only) |
+          | **macOS** | \`aarch64\` (Apple Silicon) | [\`dn-macos-aarch64\`](${BASE}/dn-macos-aarch64) | Mach-O arm64 (system libraries only) |
+          | **macOS** | \`x86_64\` (Intel) | [\`dn-macos-x86_64\`](${BASE}/dn-macos-x86_64) | Mach-O x86_64 (system libraries only) |
           | **FreeBSD** | \`x86_64\` (amd64) | [\`dn-freebsd-x86_64\`](${BASE}/dn-freebsd-x86_64) | Native FreeBSD ELF |
 
           ### Verification & Provenance
