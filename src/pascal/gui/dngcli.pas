@@ -30,7 +30,7 @@ uses
 {$IFDEF MSWINDOWS}, Windows{$ENDIF};
 
 const
-  Usage: array[0..19] of array[0..2] of AnsiString = (
+  Usage: array[0..22] of array[0..2] of AnsiString = (
     ('gui', '[LEFT [RIGHT]]', 'Open the graphical interface'),
     ('tui', '', 'Open the terminal interface (the default)'),
     ('ls', '[-a] [-l] [--json] [PATH]', 'List a folder'),
@@ -50,7 +50,10 @@ const
     ('meta', '--set NAME=VALUE FILE...', 'Change metadata; --set can be repeated'),
     ('meta', '--strip FILE...', 'Remove metadata'),
     ('meta', '--undo FILE...', 'Go back to the version before the last change'),
-    ('licenses', '', 'Print the licence of the embedded fonts'));
+    ('fd', '[ARG...]', 'Run the built-in fd with its own options'),
+    ('tmsu', '[ARG...]', 'Run the built-in TMSU'),
+    ('exiftool', '[ARG...]', 'Run the built-in ExifTool'),
+    ('licenses', '', 'Print the licences of what is built in'));
 
 procedure PrintCommandHelp;
 var
@@ -65,7 +68,7 @@ begin
   WriteLn('When a target exists: -f replaces it, -n skips it, -k keeps both.');
   WriteLn('Without one of these, cp and mv stop and report it.');
   WriteLn;
-  WriteLn('Tags use TMSU (tmsu.org) and metadata uses ExifTool (exiftool.org) when installed.');
+  WriteLn('Searching uses fd, tags use TMSU and metadata uses ExifTool. All three are built in.');
   WriteLn('Changing metadata keeps the previous version as NAME_original; --no-backup does not.');
   WriteLn('Exit codes: 0 done, 1 something failed, 2 wrong usage.');
 end;
@@ -376,6 +379,13 @@ function Need(T: TTool): Boolean;
 begin
   Result := ToolPath(T) <> '';
   if not Result then Err_(ToolMissing(T));
+end;
+
+function Pass(T: TTool; const A: TStrings_): Integer;
+begin
+  if not Need(T) then Exit(127);
+  Result := ToolPass(T, A);
+  if Result = 127 then Err_(ToolName[T] + ' could not be started');
 end;
 
 { Full paths that exist; False after reporting one that does not }
@@ -689,6 +699,9 @@ begin
   A := Args;
   if A <> nil then A := Copy(A, 1, MaxInt);
   if Cmd = 'gui' then StartGui;
+  if Cmd = 'fd' then Halt(Pass(tlFd, A));
+  if Cmd = 'tmsu' then Halt(Pass(tlTmsu, A));
+  if Cmd = 'exiftool' then Halt(Pass(tlExif, A));
   if Cmd = 'licenses' then begin Out_(FontLicence); Halt(0) end;
   if Cmd = 'selftest' then
   begin

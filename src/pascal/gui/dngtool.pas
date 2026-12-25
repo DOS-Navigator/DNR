@@ -23,7 +23,7 @@ interface
 uses dngfs;
 
 type
-  TTool = (tlTmsu, tlExif);
+  TTool = (tlTmsu, tlExif, tlFd);
 
   { A child process with separate output and error text, polled without blocking }
   TProc = class
@@ -59,13 +59,16 @@ type
   TMetaFiles = array of TMetaFile;
 
 const
-  ToolName: array[TTool] of AnsiString = ('TMSU', 'ExifTool');
+  ToolName: array[TTool] of AnsiString = ('TMSU', 'ExifTool', 'fd');
 
-{ Full path, or '' when not installed }
+{ Full path, or '' when it cannot be used. The copy inside this binary comes first;
+  DNR_TMSU, DNR_EXIFTOOL and DNR_FD name another one. }
 function  ToolPath(T: TTool): AnsiString;
 function  ToolMissing(T: TTool): AnsiString;
 { Starts a tool in Dir. False only when it cannot be started at all. }
 function  ToolStart(P: TProc; T: TTool; const Argv: TStrings_; const Dir: AnsiString): Boolean;
+{ Runs it in this console with Argv unchanged; the exit code, or 127 }
+function  ToolPass(T: TTool; const Argv: TStrings_): Integer;
 { Runs to the end. The caller frees the result. }
 function  ToolRun(T: TTool; const Argv: TStrings_; const Dir: AnsiString): TProc;
 { Why it failed, in one line; '' when it succeeded }
@@ -117,7 +120,7 @@ function  MergeMeta(const M: TMetaFiles): TMetaRows;
 implementation
 
 uses
-  SysUtils
+  SysUtils, dngpak
 {$IFDEF MSWINDOWS}, Windows{$ELSE}, BaseUnix{$ENDIF};
 
 function Lst_(const A: array of AnsiString): TStrings_;
@@ -362,6 +365,8 @@ end;
 var
   Known: array[TTool] of Boolean;
   Paths: array[TTool] of AnsiString;
+  Lead: array[TTool] of TStrings_;       { arguments that come before all others }
+  Why: array[TTool] of AnsiString;       { the copy in this binary could not be used }
 
 function IsAbs(const P: AnsiString): Boolean;
 begin
@@ -418,8 +423,9 @@ end;
 
 function ToolPath(T: TTool): AnsiString;
 const
-  Base: array[TTool] of AnsiString = ('tmsu', 'exiftool');
-  Env: array[TTool] of AnsiString = ('DNR_TMSU', 'DNR_EXIFTOOL');
+  Base: array[TTool] of AnsiString = ('tmsu', 'exiftool', 'fd');
+  Env: array[TTool] of AnsiString = ('DNR_TMSU', 'DNR_EXIFTOOL', 'DNR_FD');
+  Pak: array[TTool] of TPak = (pkTmsu, pkExif, pkFd);
 var
   L, D: AnsiString;
   I: Integer;
@@ -454,6 +460,8 @@ begin
     if IsProgram(D) then Paths[T] := D;
     Exit(Paths[T]);
   end;
+  if PakHas(Pak[T]) then
+    if PakReady(Pak[T], Paths[T], Lead[T], Why[T]) then Exit(Paths[T]);
   if Try_(ParentOf(ExePath)) then Exit(Paths[T]);
   L := EnvStr('PATH');
 {$IFDEF MSWINDOWS}
@@ -477,9 +485,68 @@ end;
 
 function ToolMissing(T: TTool): AnsiString;
 begin
-  if T = tlTmsu then Result := 'Tags need TMSU, which is not installed. Get it at tmsu.org'
+  if Why[T] <> '' then Exit(ToolName[T] + ' could not be unpacked: ' + Why[T]);
+  if T = tlFd then Result := 'This needs fd, which is not installed. Get it at github.com/sharkdp/fd'
+  else if T = tlTmsu then Result := 'Tags need TMSU, which is not installed. Get it at tmsu.org'
   else Result := 'Metadata needs ExifTool, which is not installed. Get it at exiftool.org';
 end;
+
+function WithLead(T: TTool; const Argv: TStrings_): TStrings_;
+var
+  I: Integer;
+begin
+  Result := Copy(Lead[T], 0, Length(Lead[T]));
+  for I := 0 to High(Argv) do Add_(Result, Argv[I]);
+end;
+
+{$IFDEF MSWINDOWS}
+function IgnoreBreak(Kind: DWORD): BOOL; stdcall;
+begin
+  Result := Kind <= 1;                   { Ctrl+C is for the program, which then ends }
+end;
+
+function ToolPass(T: TTool; const Argv: TStrings_): Integer;
+var
+  SI: TStartupInfoW;
+  PI: TProcessInformation;
+  L, WX: UnicodeString;
+  A: TStrings_;
+  I: Integer;
+  G: DWORD;
+begin
+  if ToolPath(T) = '' then Exit(127);
+  A := WithLead(T, Argv);
+  WX := UTF8Decode(ToolPath(T));
+  L := Quote(WX);
+  for I := 0 to High(A) do L := L + ' ' + Quote(UTF8Decode(A[I]));
+  UniqueString(L);
+  FillChar(SI, SizeOf(SI), 0);
+  SI.cb := SizeOf(SI);
+  SetConsoleCtrlHandler(@IgnoreBreak, True);
+  if not CreateProcessW(PWideChar(WX), PWideChar(L), nil, nil, True, 0, nil, nil, SI, PI) then Exit(127);
+  CloseHandle(PI.hThread);
+  WaitForSingleObject(PI.hProcess, INFINITE);
+  GetExitCodeProcess(PI.hProcess, G);
+  CloseHandle(PI.hProcess);
+  Result := LongInt(G);
+end;
+{$ELSE}
+function ToolPass(T: TTool; const Argv: TStrings_): Integer;
+var
+  L: TStrings_;
+  A: array of PChar;
+  I: Integer;
+begin
+  Result := 127;
+  if ToolPath(T) = '' then Exit;
+  L := WithLead(T, Argv);
+  SetLength(A, Length(L) + 2);
+  A[0] := PChar(Paths[T]);
+  for I := 0 to High(L) do A[I + 1] := PChar(L[I]);
+  A[High(A)] := nil;
+  fpExecve(PChar(Paths[T]), @A[0], envp);
+end;
+{$ENDIF}
 
 function ToolStart(P: TProc; T: TTool; const Argv: TStrings_; const Dir: AnsiString): Boolean;
 {$IFDEF MSWINDOWS}
@@ -500,10 +567,10 @@ begin
       if (Pos(#10, Argv[I]) > 0) or (Pos(#13, Argv[I]) > 0) then Exit(False);
       S := S + Argv[I] + #10;
     end;
-    Exit(P.Start(ToolPath(T), Lst_(['-charset', 'filename=UTF8', '-@', '-']), Dir, S));
+    Exit(P.Start(ToolPath(T), WithLead(T, Lst_(['-charset', 'filename=UTF8', '-@', '-'])), Dir, S));
   end;
 {$ENDIF}
-  Result := P.Start(ToolPath(T), Argv, Dir, '');
+  Result := P.Start(ToolPath(T), WithLead(T, Argv), Dir, '');
 end;
 
 function ToolRun(T: TTool; const Argv: TStrings_; const Dir: AnsiString): TProc;

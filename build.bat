@@ -78,7 +78,20 @@ if errorlevel 1 exit /b 1
 echo [4/4] Compiling monolithic binary (%OUT_BIN%)...
 windres -I src/pascal -i src/pascal/dn_win.rc -O res -o build/dn_win.res
 if errorlevel 1 exit /b 1
-fpc -T%TARGET_OS% -P%TARGET_CPU% %FPC_COMMON% -Fibuild -dEMBED_RESOURCES -dDN_WIN_RES %EXTRA_FPCFLAGS% -FU"%UNIT_DIR%" -o"%OUT_BIN%" src\pascal\DN.PAS
+rem The programs dn carries: build\tools\<target>\*.pak, made by tools\bundle
+set "TOOLS_FLAG="
+if exist "build\tools\%TARGET_OS%-%TARGET_CPU%\fd.pak" (
+    python tools\bundle\pack.py rc "build\tools\%TARGET_OS%-%TARGET_CPU%" build\dn_tools.rc
+    if errorlevel 1 exit /b 1
+    windres -i build/dn_tools.rc -O res -o build/dn_tools.res
+    if errorlevel 1 exit /b 1
+    set "TOOLS_FLAG=-dDN_TOOLS"
+) else (
+    echo NOTE: no built-in fd, TMSU and ExifTool in this build, see tools\bundle.
+)
+rem Units compiled with and without the tools differ
+del /q "%UNIT_DIR%\dngpak.*" 2>nul
+fpc -T%TARGET_OS% -P%TARGET_CPU% %FPC_COMMON% -Fibuild -dEMBED_RESOURCES -dDN_WIN_RES %TOOLS_FLAG% %EXTRA_FPCFLAGS% -FU"%UNIT_DIR%" -o"%OUT_BIN%" src\pascal\DN.PAS
 if errorlevel 1 exit /b 1
 
 copy /y "%OUT_BIN%" build\dn.exe >nul
