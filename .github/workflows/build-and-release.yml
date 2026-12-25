@@ -322,6 +322,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { echo "::warning::no ExifTool, so the metadata tests are skipped" }
           $env:GOBIN = "$env:RUNNER_TEMP\tools"
           $env:CGO_ENABLED = "1"
+          # Free Pascal brings a gcc without C headers, which must not be found first
+          $env:PATH = ($env:PATH -split ";" | Where-Object { $_ -notlike "C:\FPC\*" }) -join ";"
+          (Get-Command gcc).Source
           go install "github.com/oniony/TMSU@$env:TMSU_COMMIT"
           if ($LASTEXITCODE -ne 0) { throw "TMSU did not build" }
           & "$env:GOBIN\TMSU.exe" --version
