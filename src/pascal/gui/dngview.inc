@@ -633,6 +633,12 @@ begin
     else begin
       PvDoc := TDoc.Create;
       if not PvDoc.Load(F, 65536) then FreeAndNil(PvDoc);
+      PvAsk := 0;
+      if (F <> PvMetaOf) or (E^.Time <> PvMetaTime) then
+      begin
+        PvMeta := nil;
+        if (PvDoc <> nil) and PvDoc.IsBinary and (ToolPath(tlExif) <> '') then PvAsk := NowMs;
+      end;
     end;
   end;
   C.Icon(KindIcon(E^.Kind), R.X + D(14), R.Y + D(11), D(20), KindColor(T, E^.Kind));
@@ -676,6 +682,12 @@ begin
     Exit;
   end;
   if PvDoc.Raw = '' then Txt(faSans, fs, R.X + D(16), Body.Y + D(26), 'This file is empty', T.Dim)
-  else if PvDoc.IsBinary then DrawHex(Body, PvDoc.Raw, 0)
+  else if PvDoc.IsBinary then
+  begin
+    if (PvMeta <> nil) and (PvMetaOf = PvPath) then DrawPeek(Body)
+    else if (PvAsk <> 0) or Waiting(tlExif, tkPeek) then
+      Txt(faSans, fs, R.X + D(16), Body.Y + D(26), 'Reading metadata', T.Dim)
+    else DrawHex(Body, PvDoc.Raw, 0);
+  end
   else DrawTextArea(Body, PvDoc, 0, 0, False, False);
 end;

@@ -25,6 +25,7 @@ type
     Time: TDateTime;      { local time, 0 when unavailable }
     Kind: TKind;
     IsDir, IsLink, Hidden, ReadOnly, Marked: Boolean;
+    Tags: AnsiString;     { TMSU tags separated by tabs, filled in by the GUI }
   end;
   PEntry = ^TEntry;
   TEntries = array of TEntry;
@@ -52,6 +53,8 @@ function  ExtOf(const Name: AnsiString): AnsiString;     { lower case, no dot }
 function  FullPath(const P, Base: AnsiString): AnsiString;
 function  IsInside(const Child, Dir: AnsiString): Boolean;
 function  SameName(const A, B: AnsiString): Boolean;
+{ The spelling on disk. Windows opens SUB and sub alike; a tag database does not. }
+function  RealCase(const P: AnsiString): AnsiString;
 
 function  Stat(const P: AnsiString; out E: TEntry; Follow: Boolean): Boolean;
 function  Exists(const P: AnsiString): Boolean;
@@ -219,7 +222,8 @@ procedure FillEntry(var E: TEntry; Attr: DWORD; SizeHi, SizeLo: DWORD; const T: 
 begin
   E.IsDir := Attr and FILE_ATTRIBUTE_DIRECTORY <> 0;
   E.IsLink := Attr and FILE_ATTRIBUTE_REPARSE_POINT <> 0;
-  E.Hidden := Attr and (FILE_ATTRIBUTE_HIDDEN or FILE_ATTRIBUTE_SYSTEM) <> 0;
+  { dot names are ordinary on Windows, but nobody opens the tag database by hand }
+  E.Hidden := (Attr and (FILE_ATTRIBUTE_HIDDEN or FILE_ATTRIBUTE_SYSTEM) <> 0) or (E.Name = '.tmsu');
   E.ReadOnly := Attr and FILE_ATTRIBUTE_READONLY <> 0;
   E.Marked := False;
   E.Time := LocalTime_(T);
@@ -234,6 +238,29 @@ begin
   E.Name := NameOf(P);
   Result := Ok(GetFileAttributesExW(PWideChar(WP(P)), GetFileExInfoStandard, @D));
   if Result then FillEntry(E, D.dwFileAttributes, D.nFileSizeHigh, D.nFileSizeLow, D.ftLastWriteTime);
+end;
+
+function RealCase(const P: AnsiString): AnsiString;
+var
+  F: TWin32FindDataW;
+  H: THandle;
+  D: AnsiString;
+begin
+  D := ParentOf(P);
+  if D = '' then
+  begin
+    Result := P;
+    if (Length(P) > 1) and (P[2] = ':') then Result[1] := UpCase(P[1]);
+    Exit;
+  end;
+  Result := NameOf(P);
+  H := FindFirstFileW(PWideChar(WP(P)), F);
+  if H <> INVALID_HANDLE_VALUE then
+  begin
+    Windows.FindClose(H);
+    Result := U(UnicodeString(PWideChar(@F.cFileName[0])));
+  end;
+  Result := JoinPath(RealCase(D), Result);
 end;
 
 { OneDrive placeholders and dedup files are reparse points too; only junctions
@@ -642,6 +669,11 @@ end;
 function EnvStr(const Name: AnsiString): AnsiString;
 begin
   Result := AnsiString(fpGetEnv(PChar(Name)));
+end;
+
+function RealCase(const P: AnsiString): AnsiString;
+begin
+  Result := P;
 end;
 
 procedure FillEntry(var E: TEntry; const S: BaseUnix.Stat);

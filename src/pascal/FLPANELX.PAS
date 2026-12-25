@@ -133,6 +133,7 @@ uses
 
   CmdLine, ArcView, Archiver, UUcode, DiskImg, DiskInfo,
   FileCopy, DnUtil
+  {$IFNDEF CPUI8086}, TagMeta {$ENDIF}
   {DNApp, Startup, Memory, FileCopy, DnMessages, Menus, DiskInfo, Validate,
   Dialogs, Commands, HistList, Tree, FBB, RStrings, UUCode, Swe,
   ArcView, CmdLine, Histries, Archiver, Gauges, Gauge, FileFind, FlPanel,
@@ -1560,6 +1561,11 @@ begin
               cmCloseLinked: _CloseLinked;
               cmGetDirName: begin PString(Event.InfoPtr)^ := DirectoryName end;
               cmSetFAttr,cmSingleAttr: begin CM_SetAttributes(@Self, Event.Command=cmSingleAttr,CurPos); CE end;
+{$IFNDEF CPUI8086}
+              cmFileTags: begin CM_Tags(@Self); CE end;
+              cmFindTag: begin CM_FindTag(@Self); CE end;
+              cmMetadata: begin CM_Metadata(@Self); CE end;
+{$ENDIF}
               cmPanelLongCopy: begin CM_LongCopy(@Self); CE end;
               cmEnableView: begin ViewEnabled := On; SendLocated; end;
               cmDisableView: begin ViewEnabled := Off; end;

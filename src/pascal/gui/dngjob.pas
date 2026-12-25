@@ -54,6 +54,7 @@ type
     Failed: array of AnsiString;     { sources that must survive }
     procedure Add(K: TOpKind; const S, D: AnsiString; Size: Int64);
     procedure Err(const P, Why: AnsiString);
+    procedure Went(const A, B: AnsiString);
     procedure ScanStep;
     procedure ScanItem(const S, D: AnsiString; const E: TEntry);
     procedure RunStep;
@@ -71,6 +72,7 @@ type
     Started: QWord;
     Current: AnsiString;             { path being worked on }
     AskSrc, AskDst: AnsiString;
+    Moved: TStrings_;                { from, to, from, to... }
     { NewName: rename a single source on the way; '' keeps names }
     constructor Create(AKind: TJobKind; const ASrcs: TStrings_; const ADir, ANewName: AnsiString);
     destructor Destroy; override;
@@ -201,6 +203,13 @@ begin
   Stack[High(Stack)] := F;
 end;
 
+procedure TJob.Went(const A, B: AnsiString);
+begin
+  SetLength(Moved, Length(Moved) + 2);
+  Moved[High(Moved) - 1] := A;
+  Moved[High(Moved)] := B;
+end;
+
 procedure TJob.ScanStep;
 var
   N: Integer;
@@ -240,7 +249,7 @@ begin
       { same file: only a change of letter case is meaningful }
       if (D <> S) and SameName(D, S) then
       begin
-        if Rename_(S, D, False) then Inc(FilesDone) else Err(S, LastErr);
+        if Rename_(S, D, False) then begin Inc(FilesDone); Went(S, D) end else Err(S, LastErr);
       end
       else Err(S, 'source and destination are the same');
       Exit;
@@ -252,6 +261,7 @@ begin
   if (Kind = jkMove) and not Exists(D) and MakeDirs(DstDir) and Rename_(S, D, False) then
   begin
     Inc(FilesTotal); Inc(FilesDone);
+    Went(S, D);
     Exit;
   end;
   ScanItem(S, D, E);
@@ -304,12 +314,14 @@ begin
   begin
     if TargetOld and not RemoveFile(Target) then Err(Current, LastErr)
     else if not CopyLink(Current, Target) then Err(Current, LastErr)
-    else if (Kind = jkMove) and not RemoveFile(Current) then Err(Current, LastErr);
+    else if Kind = jkMove then
+      if RemoveFile(Current) then Went(Current, Target) else Err(Current, LastErr);
     Inc(FilesDone); Inc(OpI);
     Exit;
   end;
   if (Kind = jkMove) and Rename_(Current, Target, TargetOld) then
   begin
+    Went(Current, Target);
     Inc(FilesDone); Inc(BytesDone, Ops[OpI].Size); Inc(OpI);
     Exit;
   end;
@@ -343,7 +355,8 @@ begin
   if not Good then Err(Current, LastErr);
   if Good then Temp := '';
   Drop;
-  if Good and (Kind = jkMove) and not RemoveFile(Current) then Err(Current, LastErr);
+  if Good and (Kind = jkMove) then
+    if RemoveFile(Current) then Went(Current, Target) else Err(Current, LastErr);
   Inc(FilesDone);
   Inc(OpI);
 end;

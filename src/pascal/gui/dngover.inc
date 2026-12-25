@@ -104,6 +104,9 @@ begin
     ovAsk: DrawAsk;
     ovFind: DrawFind;
     ovErrors: DrawErrors;
+    ovTags: DrawTagEdit;
+    ovByTag: DrawByTag;
+    ovMeta: DrawMeta;
   end;
 end;
 
@@ -414,6 +417,7 @@ begin
         Refresh;
         P[Act].Focus(X); Reveal(Act);
         Say('Renamed to ' + X);
+        TagsFollow(Lst([JoinPath(P[Act].Path, Old), JoinPath(P[Act].Path, X)]));
       end;
     prMkDir:
       begin
@@ -458,6 +462,11 @@ begin
       end;
     prFindText: begin FindStr := X; if X <> '' then FindInDoc(False) end;
     prShell: Shell(X);
+    prMeta:
+      begin
+        BackToMeta;
+        with MtRows[MtView[List]] do WriteMeta(MetaSetArgs(Lst([Group + ':' + Name + '=' + X]), MtFiles, True));
+      end;
   end;
 end;
 
@@ -516,6 +525,8 @@ begin
     cfCloseEdit:
       if B = 0 then begin SaveDoc; if (Ov = ovNone) and not Doc.Modified then CloseDoc end
       else if B = 1 then CloseDoc;
+    cfTagDb: if B = 0 then Queue(tlTmsu, tkInit, Lst(['init', P[Act].Path]), nil, P[Act].Path);
+    cfStrip: begin BackToMeta; if B = 0 then WriteMeta(MetaStripArgs(MtFiles, True)) end;
     cfQuitJob: if B = 0 then begin if Job <> nil then Job.Cancel; Quit := True end;
   end;
 end;
@@ -724,6 +735,7 @@ begin
     List := 0; ListTop := 0;
   end
   else Say(M);
+  if J.Moved <> nil then TagsFollow(J.Moved);
   J.Free;
 end;
 
@@ -913,6 +925,15 @@ begin
       FitText(faSans, (fsS + 0.5) * S, L, R.W - D(48), fitMiddle), T.Dim);
 end;
 
+{ Shows a file found by a search in its folder }
+procedure TApp.Visit(const Path: AnsiString);
+begin
+  Ov := ovNone;
+  if not Load(Act, ParentOf(Path), NameOf(Path)) then Exit;
+  if (P[Act].Now_ <> nil) and not SameName(P[Act].Now_^.Name, NameOf(Path)) and not Hidden then
+  begin Hidden := True; Rebuild(Act, NameOf(Path)); Rebuild(1 - Act, '') end;
+end;
+
 { ---- keys for all of the above ---- }
 
 function TApp.OverlayKey(K: Word; M: Byte): Boolean;
@@ -987,9 +1008,9 @@ begin
       end;
     ovPrompt:
       case K of
-        kkEsc: Ov := ovNone;
+        kkEsc: if PrKind = prMeta then BackToMeta else Ov := ovNone;
         kkEnter:
-          if (NHits > 0) and (Btn = 1) and MouseUsed then begin Btn := 0; Ov := ovNone end
+          if (NHits > 0) and (Btn = 1) and MouseUsed then begin Btn := 0; OverlayKey(kkEsc, 0) end
           else AcceptPrompt;
         kkTab: if PrKind in [prCopy, prMove, prGoto] then Complete(Inp, P[Act].Path);
         kkUp, kkDown:
@@ -1075,16 +1096,15 @@ begin
           else if List <= High(Found) then
           begin
             FindOn := False;
-            Ov := ovNone;
-            X := Found[List];
-            Load(Act, ParentOf(X), NameOf(X));
-            if (P[Act].Now_ <> nil) and not SameName(P[Act].Now_^.Name, NameOf(X)) and not Hidden then
-            begin Hidden := True; Rebuild(Act, NameOf(X)); Rebuild(1 - Act, '') end;
+            Visit(Found[List]);
           end;
       else
         if (Found = nil) or not ListKey(K, Length(Found)) then
           Result := InputKey(Inp, K, M, @ClipGet, @ClipPut);
       end;
+    ovTags: Result := TagKey(K, M);
+    ovByTag: Result := ByTagKey(K, M);
+    ovMeta: Result := MetaKey(K, M);
     ovErrors:
       if K in [kkEsc, kkEnter, kkSpace, Ord('C')] then Ov := ovNone
       else ListKey(K, Length(Errs) - ListRows + 1);

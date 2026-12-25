@@ -1,0 +1,1144 @@
+{/////////////////////////////////////////////////////////////////////////
+//
+//  DOS Navigator Revived (DNR) - tags (TMSU) and metadata (ExifTool)
+//
+//  Both are separate programs, found when installed and never required. This
+//  unit finds them, runs them without a shell and understands what they print.
+//  The command line, the terminal interface and the GUI all go through it.
+//
+//  Safety rules:
+//   - a tool is never taken from the folder being browsed
+//   - arguments are passed as a list; no shell sees a file name
+//   - ExifTool keeps the previous version of a file as NAME_original
+//
+//  All text is UTF-8. Tags are kept as "name" or "name=value" with a literal
+//  equals sign in the name written \=.
+//
+/////////////////////////////////////////////////////////////////////////}
+unit dngtool;
+{$MODE OBJFPC}{$H+}{$PACKRECORDS C}
+
+interface
+
+uses dngfs;
+
+type
+  TTool = (tlTmsu, tlExif);
+
+  { A child process with separate output and error text, polled without blocking }
+  TProc = class
+  private
+{$IFDEF MSWINDOWS}
+    HProc, HOut, HErr, HJob: THandle;
+{$ELSE}
+    Pid, FOut, FErr: LongInt;
+{$ENDIF}
+    procedure Drain;
+  public
+    Running: Boolean;
+    ExitCode: Integer;
+    Out_, Err_: RawByteString;
+    function  Start(const Exe: AnsiString; const Argv: TStrings_; const Dir: AnsiString;
+                    const Input: RawByteString): Boolean;
+    function  Done: Boolean;             { polls; True once finished }
+    procedure Wait;
+    procedure Kill_;
+    destructor Destroy; override;
+  end;
+
+  TTagged = record Path: AnsiString; Tags: TStrings_ end;
+  TTaggedList = array of TTagged;
+
+  TMetaRow = record
+    Group, Name: AnsiString;             { as ExifTool writes them }
+    Title, Value: AnsiString;
+    CanEdit, Common: Boolean;
+  end;
+  TMetaRows = array of TMetaRow;
+  TMetaFile = record Path: AnsiString; Rows: TMetaRows end;
+  TMetaFiles = array of TMetaFile;
+
+const
+  ToolName: array[TTool] of AnsiString = ('TMSU', 'ExifTool');
+
+{ Full path, or '' when not installed }
+function  ToolPath(T: TTool): AnsiString;
+function  ToolMissing(T: TTool): AnsiString;
+{ Starts a tool in Dir. False only when it cannot be started at all. }
+function  ToolStart(P: TProc; T: TTool; const Argv: TStrings_; const Dir: AnsiString): Boolean;
+{ Runs to the end. The caller frees the result. }
+function  ToolRun(T: TTool; const Argv: TStrings_; const Dir: AnsiString): TProc;
+{ Why it failed, in one line; '' when it succeeded }
+function  ToolError(P: TProc): AnsiString;
+{ A warning worth showing after success, else '' }
+function  ToolWarning(P: TProc): AnsiString;
+
+{ A tag database belongs to a folder, so TMSU runs once per folder of the files }
+type
+  TBatch = record Dir: AnsiString; Files: TStrings_ end;
+  TBatches = array of TBatch;
+
+function  Batches(const L: TStrings_): TBatches;
+function  Lst_(const A: array of AnsiString): TStrings_;
+procedure Add_(var L: TStrings_; const S: AnsiString);
+{ Adds paths spelled as they are on disk }
+procedure AddReal(var L: TStrings_; const Files: TStrings_);
+
+{ --- tags --- }
+{ Folder whose database covers Dir; '' when there is none }
+function  TagRoot(const Dir: AnsiString): AnsiString;
+function  TagSplit(const Tag: AnsiString; out Name, Value: AnsiString): Boolean;
+{ What people type: "year=2026", "two words" }
+function  TagProblem(const Tag: AnsiString): AnsiString;
+function  TagArgs(Add: Boolean; const Tags, Files: TStrings_): TStrings_;
+function  TagListArgs(const Files: TStrings_; Explicit_: Boolean): TStrings_;
+function  ParseTagged(const S: RawByteString; const Dir: AnsiString): TTaggedList;
+function  ParseTagNames(const S: RawByteString): TStrings_;
+function  QueryArgs(const Query: AnsiString): TStrings_;
+function  QueryWord(const Tag: AnsiString): AnsiString;     { a tag as it must appear in a query }
+function  ParseFiles(const S: RawByteString; const Dir: AnsiString): TStrings_;
+{ After a rename or move. Quiet: a file without tags is not an error. }
+function  KeepTagsArgs(const A, B: AnsiString; out Args: TStrings_; out Dir: AnsiString): Boolean;
+procedure KeepTags(const A, B: AnsiString);
+
+{ --- metadata --- }
+function  MetaReadArgs(const Files: TStrings_): TStrings_;
+function  ParseMeta(const S: RawByteString): TMetaFiles;
+{ Pairs are "NAME=VALUE" }
+function  MetaSetArgs(const Pairs, Files: TStrings_; Backup: Boolean): TStrings_;
+function  MetaStripArgs(const Files: TStrings_; Backup: Boolean): TStrings_;
+function  MetaUndoArgs(const Files: TStrings_): TStrings_;
+function  MetaNameProblem(const Name: AnsiString): AnsiString;
+function  GroupTitle(const Group: AnsiString): AnsiString;
+const
+  Differ = #1;                           { a value that is not the same in all files }
+function  MergeMeta(const M: TMetaFiles): TMetaRows;
+
+implementation
+
+uses
+  SysUtils
+{$IFDEF MSWINDOWS}, Windows{$ELSE}, BaseUnix{$ENDIF};
+
+function Lst_(const A: array of AnsiString): TStrings_;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(A));
+  for I := 0 to High(A) do Result[I] := A[I];
+end;
+
+procedure Add_(var L: TStrings_; const S: AnsiString);
+begin
+  SetLength(L, Length(L) + 1);
+  L[High(L)] := S;
+end;
+
+{ ===== processes ======================================================== }
+
+{$IFDEF MSWINDOWS}
+function CreateJobObjectW(SA: Pointer; Name: PWideChar): THandle; stdcall; external 'kernel32.dll';
+function AssignProcessToJobObject(J, P: THandle): BOOL; stdcall; external 'kernel32.dll';
+function TerminateJobObject(J: THandle; Code: UINT): BOOL; stdcall; external 'kernel32.dll';
+
+{ The quoting rules of CommandLineToArgvW and the C runtime }
+function Quote(const S: UnicodeString): UnicodeString;
+var
+  I, N: Integer;
+begin
+  if (S <> '') and (Pos(' ', S) = 0) and (Pos(#9, S) = 0) and (Pos('"', S) = 0) then Exit(S);
+  Result := '"';
+  N := 0;
+  for I := 1 to Length(S) do
+  begin
+    if S[I] = '\' then begin Inc(N); Continue end;
+    if S[I] = '"' then N := N * 2 + 1;
+    Result := Result + StringOfChar(WideChar('\'), N) + S[I];
+    N := 0;
+  end;
+  Result := Result + StringOfChar(WideChar('\'), N * 2) + '"';
+end;
+
+function TProc.Start(const Exe: AnsiString; const Argv: TStrings_; const Dir: AnsiString;
+                     const Input: RawByteString): Boolean;
+var
+  SA: TSecurityAttributes;
+  SI: TStartupInfoW;
+  PI: TProcessInformation;
+  WOut, WErr, RIn, WIn: THandle;
+  L, WD, WX: UnicodeString;
+  I: Integer;
+  N: DWORD;
+
+  procedure Shut(var H: THandle);
+  begin
+    if H <> 0 then CloseHandle(H);
+    H := 0;
+  end;
+
+begin
+  Out_ := ''; Err_ := ''; ExitCode := -1;
+  WOut := 0; WErr := 0; RIn := 0; WIn := 0;
+  FillChar(SA, SizeOf(SA), 0);
+  SA.nLength := SizeOf(SA); SA.bInheritHandle := True;
+  Result := CreatePipe(HOut, WOut, @SA, 65536) and CreatePipe(HErr, WErr, @SA, 65536);
+  { the pipe holds all of the input, so writing it never blocks }
+  if Result then Result := CreatePipe(RIn, WIn, @SA, Length(Input) + 4096);
+  if Result then
+  begin
+    SetHandleInformation(HOut, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(HErr, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(WIn, HANDLE_FLAG_INHERIT, 0);
+    if Input <> '' then WriteFile(WIn, Input[1], Length(Input), N, nil);
+    Shut(WIn);
+    FillChar(SI, SizeOf(SI), 0);
+    SI.cb := SizeOf(SI);
+    SI.dwFlags := STARTF_USESTDHANDLES;
+    SI.hStdInput := RIn; SI.hStdOutput := WOut; SI.hStdError := WErr;
+    WX := UTF8Decode(Exe);
+    L := Quote(WX);
+    for I := 0 to High(Argv) do L := L + ' ' + Quote(UTF8Decode(Argv[I]));
+    UniqueString(L);
+    WD := UTF8Decode(Dir);
+    Result := CreateProcessW(PWideChar(WX), PWideChar(L), nil, nil, True, CREATE_NO_WINDOW or CREATE_SUSPENDED,
+                             nil, PWideChar(WD), SI, PI);
+  end;
+  Shut(WOut); Shut(WErr); Shut(RIn); Shut(WIn);
+  if not Result then begin Shut(HOut); Shut(HErr); Exit end;
+  { launchers start the real program as a child: the job stops both }
+  HJob := CreateJobObjectW(nil, nil);
+  if HJob <> 0 then AssignProcessToJobObject(HJob, PI.hProcess);
+  ResumeThread(PI.hThread);
+  CloseHandle(PI.hThread);
+  HProc := PI.hProcess;
+  Running := True;
+end;
+
+procedure TProc.Drain;
+
+  procedure Take(H: THandle; var S: RawByteString);
+  var
+    N, G: DWORD;
+    L: Integer;
+  begin
+    N := 0;
+    while PeekNamedPipe(H, nil, 0, nil, @N, nil) and (N > 0) do
+    begin
+      L := Length(S);
+      SetLength(S, L + LongInt(N));
+      G := 0;
+      ReadFile(H, S[L + 1], N, G, nil);
+      SetLength(S, L + LongInt(G));
+      if G = 0 then Break;
+      N := 0;
+    end;
+  end;
+
+begin
+  Take(HOut, Out_);
+  Take(HErr, Err_);
+end;
+
+function TProc.Done: Boolean;
+var
+  G: DWORD;
+  Over: Boolean;
+begin
+  if not Running then Exit(True);
+  { ask first, drain after: nothing written before the exit can be missed }
+  Over := WaitForSingleObject(HProc, 0) = WAIT_OBJECT_0;
+  Drain;
+  if Over then
+  begin
+    GetExitCodeProcess(HProc, G);
+    ExitCode := LongInt(G);
+    CloseHandle(HProc); CloseHandle(HOut); CloseHandle(HErr);
+    if HJob <> 0 then CloseHandle(HJob);
+    Running := False;
+  end;
+  Result := Over;
+end;
+
+procedure TProc.Kill_;
+begin
+  if not Running then Exit;
+  if (HJob = 0) or not TerminateJobObject(HJob, 130) then TerminateProcess(HProc, 130);
+end;
+{$ELSE}
+function TProc.Start(const Exe: AnsiString; const Argv: TStrings_; const Dir: AnsiString;
+                     const Input: RawByteString): Boolean;
+var
+  PO, PE: TFilDes;
+  A: array of PChar;
+  I, N: LongInt;
+begin
+  Out_ := ''; Err_ := ''; ExitCode := -1;
+  { built before the fork: the child must not allocate }
+  SetLength(A, Length(Argv) + 2);
+  A[0] := PChar(Exe);
+  for I := 0 to High(Argv) do A[I + 1] := PChar(Argv[I]);
+  A[High(A)] := nil;
+  if fpPipe(PO) <> 0 then Exit(False);
+  if fpPipe(PE) <> 0 then begin fpClose(PO[0]); fpClose(PO[1]); Exit(False) end;
+  Pid := fpFork;
+  if Pid = 0 then
+  begin
+    fpSetSid;
+    if fpChDir(PChar(Dir)) <> 0 then fpExit(126);
+    N := fpOpen('/dev/null', O_RDONLY);
+    fpDup2(N, 0); fpDup2(PO[1], 1); fpDup2(PE[1], 2);
+    for N := 3 to 63 do fpClose(N);
+    fpExecve(PChar(Exe), @A[0], envp);
+    fpExit(127);
+  end;
+  fpClose(PO[1]); fpClose(PE[1]);
+  if Pid < 0 then begin fpClose(PO[0]); fpClose(PE[0]); Exit(False) end;
+  FOut := PO[0]; FErr := PE[0];
+  fpFcntl(FOut, F_SETFL, fpFcntl(FOut, F_GETFL, 0) or O_NONBLOCK);
+  fpFcntl(FErr, F_SETFL, fpFcntl(FErr, F_GETFL, 0) or O_NONBLOCK);
+  Running := True;
+  Result := True;
+end;
+
+procedure TProc.Drain;
+
+  procedure Take(F: LongInt; var S: RawByteString);
+  var
+    B: array[0..16383] of Char;
+    N, L: LongInt;
+  begin
+    repeat
+      N := fpRead(F, @B[0], SizeOf(B));
+      if N <= 0 then Break;
+      L := Length(S);
+      SetLength(S, L + N);
+      Move(B[0], S[L + 1], N);
+    until False;
+  end;
+
+begin
+  Take(FOut, Out_);
+  Take(FErr, Err_);
+end;
+
+function TProc.Done: Boolean;
+var
+  St: LongInt;
+  Over: Boolean;
+begin
+  if not Running then Exit(True);
+  St := 0;
+  Over := fpWaitPid(Pid, St, WNOHANG) = Pid;
+  Drain;
+  if Over then
+  begin
+    if wIfExited(St) then ExitCode := wExitStatus(St) else ExitCode := 128 + wTermSig(St);
+    fpClose(FOut); fpClose(FErr);
+    Running := False;
+  end;
+  Result := Over;
+end;
+
+procedure TProc.Kill_;
+begin
+  if Running then fpKill(-Pid, SIGTERM);
+end;
+{$ENDIF}
+
+procedure TProc.Wait;
+begin
+  while not Done do SysUtils.Sleep(2);
+end;
+
+destructor TProc.Destroy;
+begin
+  if Running then begin Kill_; Wait end;
+  inherited Destroy;
+end;
+
+{ ===== finding the tools ================================================ }
+
+var
+  Known: array[TTool] of Boolean;
+  Paths: array[TTool] of AnsiString;
+
+function IsAbs(const P: AnsiString): Boolean;
+begin
+{$IFDEF MSWINDOWS}
+  Result := ((Length(P) > 3) and (P[2] = ':') and (P[3] in ['\', '/'])) or (Copy(P, 1, 2) = '\\');
+{$ELSE}
+  Result := (P <> '') and (P[1] = '/');
+{$ENDIF}
+end;
+
+function IsProgram(const P: AnsiString): Boolean;
+var
+  E: TEntry;
+begin
+  Result := IsAbs(P) and dngfs.Stat(P, E, True) and not E.IsDir;
+{$IFDEF UNIX}
+  Result := Result and (fpAccess(PChar(P), X_OK) = 0);
+{$ENDIF}
+end;
+
+{$IFDEF MSWINDOWS}
+{ Batch files cannot be handed arbitrary file names safely: cmd would interpret
+  them. The usual one-line launcher only names the real program, so that is
+  started instead; any other script is left alone. }
+function Launcher(const P: AnsiString): AnsiString;
+var
+  S: RawByteString;
+  L, X: AnsiString;
+  I, N: Integer;
+begin
+  Result := '';
+  if not LoadBytes(P, 4096, S) then Exit;
+  N := 0;
+  while S <> '' do
+  begin
+    I := Pos(#10, S);
+    if I = 0 then I := Length(S) + 1;
+    L := Trim(Copy(S, 1, I - 1));
+    System.Delete(S, 1, I);
+    if (L <> '') and (L[1] = '@') then System.Delete(L, 1, 1);
+    X := LowerCase(L);
+    if (L = '') or (Copy(X, 1, 4) = 'rem ') or (X = 'rem') or (Copy(X, 1, 2) = '::') or
+       (X = 'echo off') or (X = 'setlocal') then Continue;
+    Inc(N);
+    if Copy(L, Length(L) - 1, 2) <> '%*' then Exit('');
+    L := Trim(Copy(L, 1, Length(L) - 2));
+    if (Length(L) > 2) and (L[1] = '"') and (L[Length(L)] = '"') then L := Copy(L, 2, Length(L) - 2);
+    if (Pos('"', L) > 0) or (Pos('%', L) > 0) or (ExtOf(L) <> 'exe') then Exit('');
+    Result := L;
+  end;
+  if (N <> 1) or not IsProgram(Result) then Result := '';
+end;
+{$ENDIF}
+
+function ToolPath(T: TTool): AnsiString;
+const
+  Base: array[TTool] of AnsiString = ('tmsu', 'exiftool');
+  Env: array[TTool] of AnsiString = ('DNR_TMSU', 'DNR_EXIFTOOL');
+var
+  L, D: AnsiString;
+  I: Integer;
+
+  function Try_(const Dir: AnsiString): Boolean;
+  var
+    P: AnsiString;
+  begin
+    Result := False;
+    { a relative entry in PATH would mean the folder being browsed }
+    if not IsAbs(Dir + Sep) then Exit;
+    P := JoinPath(Dir, Base[T]);
+{$IFDEF MSWINDOWS}
+    if IsProgram(P + '.exe') then P := P + '.exe'
+    else if IsProgram(P + '.cmd') then P := Launcher(P + '.cmd')
+    else if IsProgram(P + '.bat') then P := Launcher(P + '.bat')
+    else Exit;
+{$ENDIF}
+    if (P = '') or not IsProgram(P) then Exit;
+    Paths[T] := P;
+    Result := True;
+  end;
+
+begin
+  if Known[T] then Exit(Paths[T]);
+  Known[T] := True;
+  Paths[T] := '';
+  D := EnvStr(Env[T]);
+  if D <> '' then
+  begin
+    { an explicit choice is final, so "" can also switch a tool off by naming nothing real }
+    if IsProgram(D) then Paths[T] := D;
+    Exit(Paths[T]);
+  end;
+  if Try_(ParentOf(ExePath)) then Exit(Paths[T]);
+  L := EnvStr('PATH');
+{$IFDEF MSWINDOWS}
+  L := L + ';';
+{$ELSE}
+  { a program started from the desktop gets a shorter PATH than a shell }
+  L := L + ':/usr/local/bin:/opt/homebrew/bin:/usr/bin:/opt/local/bin:' + JoinPath(HomeDir, '.local/bin') + ':' +
+       JoinPath(HomeDir, 'go/bin') + ':';
+{$ENDIF}
+  while L <> '' do
+  begin
+    I := Pos({$IFDEF MSWINDOWS}';'{$ELSE}':'{$ENDIF}, L);
+    if I = 0 then I := Length(L) + 1;
+    D := Copy(L, 1, I - 1);
+    System.Delete(L, 1, I);
+    if (Length(D) > 1) and (D[1] = '"') then D := Copy(D, 2, Length(D) - 2);
+    if (D <> '') and Try_(D) then Exit(Paths[T]);
+  end;
+  Result := '';
+end;
+
+function ToolMissing(T: TTool): AnsiString;
+begin
+  if T = tlTmsu then Result := 'Tags need TMSU, which is not installed. Get it at tmsu.org'
+  else Result := 'Metadata needs ExifTool, which is not installed. Get it at exiftool.org';
+end;
+
+function ToolStart(P: TProc; T: TTool; const Argv: TStrings_; const Dir: AnsiString): Boolean;
+{$IFDEF MSWINDOWS}
+var
+  S: RawByteString;
+  I: Integer;
+{$ENDIF}
+begin
+  if ToolPath(T) = '' then Exit(False);
+{$IFDEF MSWINDOWS}
+  if T = tlExif then
+  begin
+    { ExifTool reads its Windows command line in the ANSI code page; an argument
+      file is UTF-8 and has no length limit }
+    S := '';
+    for I := 0 to High(Argv) do
+    begin
+      if (Pos(#10, Argv[I]) > 0) or (Pos(#13, Argv[I]) > 0) then Exit(False);
+      S := S + Argv[I] + #10;
+    end;
+    Exit(P.Start(ToolPath(T), Lst_(['-charset', 'filename=UTF8', '-@', '-']), Dir, S));
+  end;
+{$ENDIF}
+  Result := P.Start(ToolPath(T), Argv, Dir, '');
+end;
+
+function ToolRun(T: TTool; const Argv: TStrings_; const Dir: AnsiString): TProc;
+begin
+  Result := TProc.Create;
+  if ToolStart(Result, T, Argv, Dir) then Result.Wait
+  else begin
+    Result.ExitCode := 127;
+    if ToolPath(T) = '' then Result.Err_ := ToolMissing(T) else Result.Err_ := ToolName[T] + ' could not be started';
+  end;
+end;
+
+function NextLine(var S: RawByteString; out L: AnsiString): Boolean;
+var
+  I: Integer;
+begin
+  Result := S <> '';
+  if not Result then Exit;
+  I := Pos(#10, S);
+  if I = 0 then I := Length(S) + 1;
+  L := Copy(S, 1, I - 1);
+  if (L <> '') and (L[Length(L)] = #13) then SetLength(L, Length(L) - 1);
+  System.Delete(S, 1, I);
+end;
+
+function StartsWith(const S, A: AnsiString): Boolean;
+begin
+  Result := Copy(S, 1, Length(A)) = A;
+end;
+
+function Message_(P: TProc; const Mark: AnsiString): AnsiString;
+var
+  S: RawByteString;
+  L: AnsiString;
+begin
+  Result := '';
+  S := P.Err_;
+  while NextLine(S, L) do
+  begin
+    L := Trim(L);
+    if StartsWith(L, Mark) then Exit(Trim(Copy(L, Length(Mark) + 1, MaxInt)));
+  end;
+end;
+
+function ToolError(P: TProc): AnsiString;
+var
+  S: RawByteString;
+  L: AnsiString;
+begin
+  Result := Message_(P, 'Error:');
+  if (Result <> '') or (P.ExitCode = 0) then Exit;
+  Result := Message_(P, 'Warning:');
+  if Result <> '' then Exit;
+  S := P.Err_;
+  while NextLine(S, L) do
+  begin
+    L := Trim(L);
+    { notes about tags being created are not the problem }
+    if (L = '') or StartsWith(L, 'tmsu: new ') then Continue;
+    if StartsWith(L, 'tmsu: ') then System.Delete(L, 1, 6);
+    Exit(L);
+  end;
+  Result := 'The tool stopped with code ' + IntToStr(P.ExitCode);
+end;
+
+function ToolWarning(P: TProc): AnsiString;
+begin
+  Result := '';
+  if P.ExitCode = 0 then Result := Message_(P, 'Warning:');
+  if StartsWith(Result, '[minor] ') then System.Delete(Result, 1, 8);
+end;
+
+{ ===== TMSU ============================================================= }
+
+function TagRoot(const Dir: AnsiString): AnsiString;
+var
+  P: AnsiString;
+begin
+  { the order TMSU itself uses }
+  P := EnvStr('TMSU_DB');
+  if P <> '' then
+  begin
+    if not Exists(P) then Exit('');
+    P := ParentOf(FullPath(P, Dir));
+    if NameOf(P) = '.tmsu' then P := ParentOf(P);
+    Exit(P);
+  end;
+  P := Dir;
+  while P <> '' do
+  begin
+    if Exists(JoinPath(JoinPath(P, '.tmsu'), 'db')) then Exit(P);
+    P := ParentOf(P);
+  end;
+  Result := '';
+  if Exists(JoinPath(JoinPath(HomeDir, '.tmsu'), 'default.db')) then Result := HomeDir;
+end;
+
+function Batches(const L: TStrings_): TBatches;
+const
+  Most = 24000;                       { characters; Windows allows 32767 }
+var
+  I, J, N: Integer;
+  D: AnsiString;
+begin
+  Result := nil;
+  N := 0;
+  for I := 0 to High(L) do
+  begin
+    D := ParentOf(L[I]);
+    if D = '' then D := L[I];
+    J := High(Result);
+    if (J < 0) or not SameName(Result[J].Dir, D) or (N + Length(L[I]) > Most) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      J := High(Result);
+      Result[J].Dir := D; Result[J].Files := nil;
+      N := 0;
+    end;
+    Add_(Result[J].Files, L[I]);
+    Inc(N, Length(L[I]) + 3);
+  end;
+end;
+
+{ Splits at the first equals sign that is not written \= }
+function TagSplit(const Tag: AnsiString; out Name, Value: AnsiString): Boolean;
+var
+  I: Integer;
+begin
+  Name := ''; Value := '';
+  Result := False;
+  I := 1;
+  while I <= Length(Tag) do
+  begin
+    if (Tag[I] = '\') and (I < Length(Tag)) and (Tag[I + 1] = '=') then begin Name := Name + '='; Inc(I, 2); Continue end;
+    if Tag[I] = '=' then begin Value := Copy(Tag, I + 1, MaxInt); Exit(True) end;
+    Name := Name + Tag[I];
+    Inc(I);
+  end;
+end;
+
+function TagProblem(const Tag: AnsiString): AnsiString;
+var
+  N, V: AnsiString;
+  I: Integer;
+  Eq: Boolean;
+begin
+  Eq := TagSplit(Tag, N, V);
+  if Trim(N) = '' then Exit('A tag needs a name');
+  if Eq and (Trim(V) = '') then Exit('Type a value after the equals sign');
+  if (N = '.') or (N = '..') then Exit('This name is reserved');
+  for I := 1 to Length(N) do if N[I] in ['/', '\'] then Exit('A tag cannot contain ' + N[I]);
+  for I := 1 to Length(Tag) do if Tag[I] < ' ' then Exit('A tag cannot contain a line break or tab');
+  { these are operators in searches }
+  case LowerCase(N) of
+    'and', 'or', 'not', 'eq', 'ne', 'lt', 'gt', 'le', 'ge':
+      Exit('"' + N + '" has a meaning in searches. Choose another name');
+  end;
+  Result := '';
+end;
+
+{ TMSU reads a --tags list twice: first as words, then each as NAME=VALUE }
+function Encode(const Tag: AnsiString): AnsiString;
+var
+  N, V: AnsiString;
+
+  function Inner(const S: AnsiString; Eq: Boolean): AnsiString;
+  var
+    I: Integer;
+  begin
+    Result := '';
+    for I := 1 to Length(S) do
+    begin
+      if (S[I] = '\') or (Eq and (S[I] = '=')) then Result := Result + '\';
+      Result := Result + S[I];
+    end;
+  end;
+
+  function Outer(const S: AnsiString): AnsiString;
+  var
+    I: Integer;
+  begin
+    Result := '';
+    for I := 1 to Length(S) do
+    begin
+      if S[I] in ['\', ' ', '"', ''''] then Result := Result + '\';
+      Result := Result + S[I];
+    end;
+  end;
+
+begin
+  if TagSplit(Tag, N, V) then Result := Outer(Inner(N, True) + '=' + Inner(V, False))
+  else Result := Outer(Inner(N, True));
+end;
+
+procedure AddReal(var L: TStrings_; const Files: TStrings_);
+var
+  I: Integer;
+  D, Was, Real: AnsiString;
+begin
+  Was := ''; Real := '';
+  for I := 0 to High(Files) do
+  begin
+    D := ParentOf(Files[I]);
+    if D = '' then begin Add_(L, Files[I]); Continue end;
+    if D <> Was then begin Was := D; Real := RealCase(D) end;
+    { the panels of the terminal interface show folders in capitals }
+    if DirExists_(Files[I]) then Add_(L, RealCase(Files[I])) else Add_(L, JoinPath(Real, NameOf(Files[I])));
+  end;
+end;
+
+function TagArgs(Add: Boolean; const Tags, Files: TStrings_): TStrings_;
+var
+  I: Integer;
+  T: AnsiString;
+begin
+  T := '';
+  for I := 0 to High(Tags) do begin if I > 0 then T := T + ' '; T := T + Encode(Tags[I]) end;
+  if Add then Result := Lst_(['tag', '--tags=' + T]) else Result := Lst_(['untag', '--tags=' + T]);
+  { callers pass full paths, so none can look like an option }
+  AddReal(Result, Files);
+end;
+
+function TagListArgs(const Files: TStrings_; Explicit_: Boolean): TStrings_;
+begin
+  Result := Lst_(['tags', '--name=always']);
+  if Explicit_ then Add_(Result, '--explicit');
+  AddReal(Result, Files);
+end;
+
+{ TMSU writes "path: tag tag=value", escaping what would be ambiguous }
+function ParseTagged(const S: RawByteString; const Dir: AnsiString): TTaggedList;
+var
+  R: RawByteString;
+  L, W_: AnsiString;
+  I: Integer;
+begin
+  Result := nil;
+  R := S;
+  while NextLine(R, L) do
+  begin
+    W_ := '';
+    I := 1;
+    while (I <= Length(L)) and (L[I] <> ':') do
+    begin
+      if (L[I] = '\') and (I < Length(L)) then Inc(I);
+      W_ := W_ + L[I];
+      Inc(I);
+    end;
+    if (I > Length(L)) or (W_ = '') then Continue;
+    SetLength(Result, Length(Result) + 1);
+    with Result[High(Result)] do
+    begin
+      Path := FullPath(W_, Dir);
+      Tags := nil;
+      Inc(I);
+      W_ := '';
+      while I <= Length(L) do
+      begin
+        if (L[I] = '\') and (I < Length(L)) and (L[I + 1] = ' ') then begin W_ := W_ + ' '; Inc(I, 2); Continue end;
+        if L[I] = ' ' then begin if W_ <> '' then Add_(Tags, W_); W_ := '' end
+        else W_ := W_ + L[I];
+        Inc(I);
+      end;
+      if W_ <> '' then Add_(Tags, W_);
+    end;
+  end;
+end;
+
+function ParseTagNames(const S: RawByteString): TStrings_;
+var
+  R: RawByteString;
+  L: AnsiString;
+begin
+  Result := nil;
+  R := S;
+  while NextLine(R, L) do
+    if L <> '' then Add_(Result, StringReplace(L, '\ ', ' ', [rfReplaceAll]));
+end;
+
+function QueryArgs(const Query: AnsiString): TStrings_;
+begin
+  Result := Lst_(['files', '-0', '--', Query]);
+end;
+
+function QueryWord(const Tag: AnsiString): AnsiString;
+var
+  N, V: AnsiString;
+  Eq: Boolean;
+
+  function Esc(const S: AnsiString): AnsiString;
+  var
+    I: Integer;
+  begin
+    Result := '';
+    for I := 1 to Length(S) do
+    begin
+      if S[I] in ['\', ' ', '(', ')', '<', '>', '=', '!'] then Result := Result + '\';
+      Result := Result + S[I];
+    end;
+  end;
+
+begin
+  Eq := TagSplit(Tag, N, V);
+  Result := Esc(N);
+  if Eq then Result := Result + ' = ' + Esc(V);
+end;
+
+function ParseFiles(const S: RawByteString; const Dir: AnsiString): TStrings_;
+var
+  I, A: Integer;
+begin
+  Result := nil;
+  A := 1;
+  for I := 1 to Length(S) do
+    if S[I] = #0 then
+    begin
+      if I > A then Add_(Result, FullPath(Copy(S, A, I - A), Dir));
+      A := I + 1;
+    end;
+end;
+
+function KeepTagsArgs(const A, B: AnsiString; out Args: TStrings_; out Dir: AnsiString): Boolean;
+var
+  R: AnsiString;
+begin
+  Args := nil;
+  Dir := ParentOf(A);
+  while (Dir <> '') and not DirExists_(Dir) do Dir := ParentOf(Dir);
+  Result := False;
+  if Dir = '' then Exit;
+  R := TagRoot(Dir);
+  { outside the folder the database covers, another database (or none) applies }
+  if (R = '') or not SameName(R, TagRoot(ParentOf(B))) or (ToolPath(tlTmsu) = '') then Exit;
+  R := A;
+  if ParentOf(A) <> '' then R := JoinPath(RealCase(ParentOf(A)), NameOf(A));
+  Args := Lst_(['repair', '--manual', R, RealCase(B)]);
+  Result := True;
+end;
+
+procedure KeepTags(const A, B: AnsiString);
+var
+  L: TStrings_;
+  D: AnsiString;
+begin
+  if KeepTagsArgs(A, B, L, D) then ToolRun(tlTmsu, L, D).Free;
+end;
+
+{ ===== ExifTool ========================================================= }
+
+type
+  TCommon = record Title, Name, Pdf: AnsiString end;
+
+const
+  { What people look for first, always listed even when empty. The MWG names
+    keep EXIF, IPTC and XMP copies of one fact in step. }
+  Commons: array[0..6] of TCommon = (
+    (Title: 'Title';       Name: 'XMP-dc:Title';         Pdf: 'PDF:Title'),
+    (Title: 'Description'; Name: 'MWG:Description';      Pdf: 'PDF:Subject'),
+    (Title: 'Keywords';    Name: 'MWG:Keywords';         Pdf: 'PDF:Keywords'),
+    (Title: 'Author';      Name: 'MWG:Creator';          Pdf: 'PDF:Author'),
+    (Title: 'Copyright';   Name: 'MWG:Copyright';        Pdf: 'XMP-dc:Rights'),
+    (Title: 'Date taken';  Name: 'MWG:DateTimeOriginal'; Pdf: ''),
+    (Title: 'Rating';      Name: 'MWG:Rating';           Pdf: ''));
+
+function MetaReadArgs(const Files: TStrings_): TStrings_;
+var
+  I: Integer;
+begin
+  Result := Lst_(['-use', 'MWG', '-j', '-l', '-G1', '-a', '-sep', ', ']);
+  for I := 0 to High(Files) do Add_(Result, Files[I]);
+end;
+
+function MetaNameProblem(const Name: AnsiString): AnsiString;
+var
+  I: Integer;
+  L: AnsiString;
+begin
+  Result := '';
+  if Name = '' then Exit('A field needs a name');
+  for I := 1 to Length(Name) do
+    if not (Name[I] in ['A'..'Z', 'a'..'z', '0'..'9', '_', '-', ':', '#']) then
+      Exit(Name + ' is not a field name');
+  if Name[1] = '-' then Exit(Name + ' is not a field name');
+  L := LowerCase(Name);
+  while Pos(':', L) > 0 do System.Delete(L, 1, Pos(':', L));
+  if (L <> '') and (L[Length(L)] = '#') then SetLength(L, Length(L) - 1);
+  { to ExifTool, writing these renames, moves or links the file }
+  case L of
+    'filename', 'directory', 'hardlink', 'symlink', 'testname', 'all':
+      Result := Name + ' cannot be set here';
+  end;
+end;
+
+function MetaSetArgs(const Pairs, Files: TStrings_; Backup: Boolean): TStrings_;
+var
+  I: Integer;
+begin
+  Result := Lst_(['-use', 'MWG', '-sep', ', ']);
+  if not Backup then Add_(Result, '-overwrite_original');
+  for I := 0 to High(Pairs) do Add_(Result, '-' + Pairs[I]);
+  for I := 0 to High(Files) do Add_(Result, Files[I]);
+end;
+
+function MetaStripArgs(const Files: TStrings_; Backup: Boolean): TStrings_;
+var
+  I: Integer;
+begin
+  { orientation and colour are not about anyone, and pictures look wrong without them }
+  Result := Lst_(['-all=', '-tagsfromfile', '@', '-ColorSpaceTags', '-Orientation']);
+  if not Backup then Add_(Result, '-overwrite_original');
+  for I := 0 to High(Files) do Add_(Result, Files[I]);
+end;
+
+function MetaUndoArgs(const Files: TStrings_): TStrings_;
+var
+  I: Integer;
+begin
+  Result := Lst_(['-restore_original']);
+  for I := 0 to High(Files) do Add_(Result, Files[I]);
+end;
+
+function GroupTitle(const Group: AnsiString): AnsiString;
+begin
+  case Group of
+    'IFD0': Result := 'Image (EXIF)';
+    'ExifIFD': Result := 'Camera (EXIF)';
+    'IFD1': Result := 'Thumbnail (EXIF)';
+    'GPS': Result := 'Location (GPS)';
+    'Composite': Result := 'Calculated';
+    'ExifTool': Result := 'ExifTool';
+    'MWG': Result := 'Summary';
+  else Result := StringReplace(Group, '_', ' ', [rfReplaceAll]);
+  end;
+end;
+
+{ One file: everything. Several: the summary, with what they have in common. }
+function MergeMeta(const M: TMetaFiles): TMetaRows;
+var
+  I, J, K: Integer;
+begin
+  Result := nil;
+  if M = nil then Exit;
+  if Length(M) = 1 then Exit(M[0].Rows);
+  for J := 0 to High(M[0].Rows) do
+  begin
+    if not M[0].Rows[J].Common then Break;
+    SetLength(Result, J + 1);
+    Result[J] := M[0].Rows[J];
+    for I := 1 to High(M) do
+      for K := 0 to High(M[I].Rows) do
+        if (M[I].Rows[K].Title = Result[J].Title) and M[I].Rows[K].Common then
+        begin
+          if M[I].Rows[K].Value <> Result[J].Value then Result[J].Value := Differ;
+          Break;
+        end;
+  end;
+end;
+
+function ParseMeta(const S: RawByteString): TMetaFiles;
+var
+  I: Integer;
+  Key, Sub, V: AnsiString;
+  All: TMetaRows;
+
+  procedure Blank;
+  begin
+    while (I <= Length(S)) and (S[I] in [#9, #10, #13, ' ', ',', ':']) do Inc(I);
+  end;
+
+  function Hex4(P: Integer): LongWord;
+  var
+    C: Integer;
+  begin
+    Val('$' + Copy(S, P, 4), Result, C);
+    if C <> 0 then Result := $FFFD;
+  end;
+
+  { A string, number or word. Lists were already joined by -sep; one that still
+    arrives as a list (an older ExifTool) is joined here. }
+  function Scalar: AnsiString;
+  var
+    U: LongWord;
+    N: Integer;
+  begin
+    Result := '';
+    Blank;
+    if I > Length(S) then Exit;
+    if S[I] = '"' then
+    begin
+      Inc(I);
+      while (I <= Length(S)) and (S[I] <> '"') do
+      begin
+        if S[I] <> '\' then begin Result := Result + S[I]; Inc(I); Continue end;
+        Inc(I);
+        if I > Length(S) then Break;
+        case S[I] of
+          'n', 'r', 't': Result := Result + ' ';
+          'b', 'f': ;
+          'u':
+            begin
+              U := Hex4(I + 1);
+              Inc(I, 4);
+              if (U >= $D800) and (U < $DC00) and (Copy(S, I + 1, 2) = '\u') then
+              begin
+                U := $10000 + ((U and $3FF) shl 10) or (Hex4(I + 3) and $3FF);
+                Inc(I, 6);
+              end;
+              if U < 32 then
+              else if U < $80 then Result := Result + Chr(U)
+              else if U < $800 then Result := Result + Chr($C0 or (U shr 6)) + Chr($80 or (U and $3F))
+              else if U < $10000 then
+                Result := Result + Chr($E0 or (U shr 12)) + Chr($80 or ((U shr 6) and $3F)) + Chr($80 or (U and $3F))
+              else
+                Result := Result + Chr($F0 or (U shr 18)) + Chr($80 or ((U shr 12) and $3F)) +
+                          Chr($80 or ((U shr 6) and $3F)) + Chr($80 or (U and $3F));
+            end;
+        else Result := Result + S[I];
+        end;
+        Inc(I);
+      end;
+      Inc(I);
+    end
+    else if S[I] in ['[', '{'] then
+    begin
+      Inc(I);
+      repeat
+        Blank;
+        if (I > Length(S)) or (S[I] in [']', '}']) then Break;
+        if Result <> '' then Result := Result + ', ';
+        Result := Result + Scalar;
+      until False;
+      Inc(I);
+    end
+    else begin
+      N := I;
+      while (I <= Length(S)) and not (S[I] in [',', '}', ']', #10, #13, ' ']) do Inc(I);
+      Result := Copy(S, N, I - N);
+      if I = N then Inc(I);
+    end;
+  end;
+
+  procedure Finish(const Path: AnsiString);
+  var
+    K, J: Integer;
+    R: TMetaRow;
+    Pdf: Boolean;
+    Nm: AnsiString;
+
+    function Get(const Full: AnsiString): AnsiString;
+    var
+      N: Integer;
+    begin
+      Result := '';
+      for N := 0 to High(All) do
+        if All[N].Group + ':' + All[N].Name = Full then Exit(All[N].Value);
+    end;
+
+    procedure Put_(const X: TMetaRow);
+    begin
+      with Result[High(Result)] do begin SetLength(Rows, Length(Rows) + 1); Rows[High(Rows)] := X end;
+    end;
+
+  begin
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)].Path := Path;
+    Result[High(Result)].Rows := nil;
+    Pdf := Get('File:FileType') = 'PDF';
+    for K := 0 to High(Commons) do
+    begin
+      if Pdf then Nm := Commons[K].Pdf else Nm := Commons[K].Name;
+      if Nm = '' then Continue;
+      R := Default(TMetaRow);
+      J := Pos(':', Nm);
+      R.Group := Copy(Nm, 1, J - 1); R.Name := Copy(Nm, J + 1, MaxInt);
+      R.Title := Commons[K].Title;
+      R.Value := Get(Nm);
+      { releases differ in how they label the reconciled values }
+      if (R.Value = '') and (R.Group = 'MWG') then R.Value := Get('Composite:' + R.Name);
+      R.CanEdit := True; R.Common := True;
+      Put_(R);
+    end;
+    for K := 0 to High(All) do
+      with All[K] do
+      begin
+        { the file panel already shows what the file system knows }
+        if (Group = 'System') or (Group = 'MWG') then Continue;
+        if (Group = 'ExifTool') and (Name <> 'Warning') and (Name <> 'Error') then Continue;
+        CanEdit := (Group <> 'File') and (Group <> 'ExifTool') and (Group <> 'Composite') and
+                   (Copy(Group, 1, 3) <> 'ICC') and (MetaNameProblem(Name) = '');
+        Put_(All[K]);
+      end;
+  end;
+
+var
+  Src: AnsiString;
+  R: TMetaRow;
+begin
+  Result := nil;
+  I := 1;
+  while I <= Length(S) do
+  begin
+    { one object per file }
+    if S[I] <> '{' then begin Inc(I); Continue end;
+    Inc(I);
+    All := nil; Src := '';
+    repeat
+      Blank;
+      if (I > Length(S)) or (S[I] = '}') then Break;
+      Key := Scalar;
+      Blank;
+      if I > Length(S) then Break;
+      if S[I] <> '{' then begin V := Scalar; if Key = 'SourceFile' then Src := V; Continue end;
+      Inc(I);
+      R := Default(TMetaRow);
+      R.Group := Copy(Key, 1, Pos(':', Key) - 1);
+      R.Name := Copy(Key, Pos(':', Key) + 1, MaxInt);
+      repeat
+        Blank;
+        if (I > Length(S)) or (S[I] = '}') then Break;
+        Sub := Scalar;
+        V := Scalar;
+        if Sub = 'desc' then R.Title := V
+        else if Sub = 'val' then R.Value := V;
+      until False;
+      Inc(I);
+      if R.Title = '' then R.Title := R.Name;
+      SetLength(All, Length(All) + 1);
+      All[High(All)] := R;
+    until False;
+    Inc(I);
+{$IFDEF MSWINDOWS}
+    Src := StringReplace(Src, '/', '\', [rfReplaceAll]);
+{$ENDIF}
+    if Src <> '' then Finish(Src);
+  end;
+end;
+
+end.
