@@ -58,6 +58,16 @@ make
 
 Output: `dist/dn-<os>-<cpu>` (and `build/dn`).
 
+### macOS binaries without a Mac
+
+```sh
+# On Linux x86_64 (Ubuntu/Debian):
+sudo apt-get install fp-compiler fp-units-rtl fp-units-base fpc-source
+python3 tools/macos/build.py   # dist/dn-macos-aarch64, -x86_64 and -universal
+```
+
+This is how the released macOS files are made, following [floss-macos-gui-mwe](https://github.com/Foadsf/floss-macos-gui-mwe). Zig links them, `rcodesign` signs them ad hoc, and the script checks the result; both programs are downloaded with pinned checksums. The **Check the macOS binaries on real Macs** workflow runs them on Apple hardware. It is started by hand and no release waits for it.
+
 ### Windows (CMD / PowerShell)
 
 ```cmd
