@@ -848,10 +848,21 @@ procedure TApp.StartFind;
 begin
   FindMask := Trim(Inp.Text);
   if FindMask = '' then Exit;
+  FindStop;
   Found := nil;
-  FindStack := Lst([FindRoot]);
-  FindOn := True;
+  FindNow := FindRoot;
   List := 0; ListTop := 0;
+  FindOn := True;
+  if ToolPath(tlFd) = '' then begin FindStack := Lst([FindRoot]); Exit end;
+  FindProc := TProc.Create;
+  if not ToolStart(FindProc, tlFd, FindArgs(FindMask, FindRoot, 5000), FindRoot) then
+  begin FindStop; FindWhy := 'fd could not be started' end;
+end;
+
+procedure TApp.FindStop;
+begin
+  if FindProc <> nil then FreeAndNil(FindProc);
+  FindOn := False; FindStack := nil; FindWhy := '';
 end;
 
 procedure TApp.FindTick;
@@ -861,6 +872,22 @@ var
   Dir, M: AnsiString;
   T0: QWord;
 begin
+  if FindProc <> nil then
+  begin
+    I := Length(Found);
+    if FindProc.Done then
+    begin
+      TakeFound(FindProc.Out_, Found);
+      { folders that may not be read are no failure }
+      if (Found = nil) and (FindProc.ExitCode > 0) then M := ToolError(FindProc) else M := '';
+      FindStop;
+      FindWhy := M;
+      Dirty := True;
+    end
+    else TakeFound(FindProc.Out_, Found);
+    if Length(Found) <> I then Dirty := True;
+    Exit;
+  end;
   T0 := NowMs;
   M := FindMask;
   if (Pos('*', M) = 0) and (Pos('?', M) = 0) then M := '*' + M + '*';
@@ -892,7 +919,7 @@ begin
   Txt(faSemi, 16, R.X + D(22), R.Y + D(35), 'Find files', T.Text);
   TxtR(faSans, fsS + 0.5, R.X + R.W - D(22), R.Y + D(35),
        FitText(faSans, (fsS + 0.5) * S, 'In ' + FindRoot, R.W - D(180), fitMiddle), T.Dim);
-  Field(RectOf(R.X + D(20), R.Y + D(50), R.W - D(40), D(36)), Inp, 'Part of a name, or a pattern such as *.pas;*.inc', faSans);
+  Field(RectOf(R.X + D(20), R.Y + D(50), R.W - D(40), D(36)), Inp, 'Part of a name, or *.pas;*.inc  size:+10M  newer:2d', faSans);
   Y := R.Y + D(96);
   for N := 0 to ListRows - 1 do
   begin
@@ -917,6 +944,7 @@ begin
   else begin
     L := Plural(Length(Found), 'match', 'matches');
     if FindOn then L := L + ', looking in ' + FindNow
+    else if FindWhy <> '' then L := FindWhy
     else if Length(Found) >= 5000 then L := 'The first 5,000 matches. Use a narrower pattern to see the rest.'
     else if Found <> nil then L := L + '. Enter goes to the chosen one.'
     else L := 'Nothing matches ' + FindMask;
@@ -1090,12 +1118,12 @@ begin
       end;
     ovFind:
       case K of
-        kkEsc: begin FindOn := False; Ov := ovNone end;
+        kkEsc: begin FindStop; Ov := ovNone end;
         kkEnter:
           if Trim(Inp.Text) <> FindMask then StartFind
           else if List <= High(Found) then
           begin
-            FindOn := False;
+            FindStop;
             Visit(Found[List]);
           end;
       else

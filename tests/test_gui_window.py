@@ -70,7 +70,7 @@ def linux(dn, left, right, home, out):
             return b[o:o + bpl * h_]
 
         blank = picture()
-        app = subprocess.Popen([dn, "gui", str(left), str(right)], env=env, stderr=subprocess.PIPE)
+        app = subprocess.Popen([dn, "--gui", str(left), str(right)], env=env, stderr=subprocess.PIPE)
         check(until(lambda: picture() != blank or app.poll() is not None) and app.poll() is None,
               "a window was drawn")
         time.sleep(0.7)
@@ -145,7 +145,7 @@ def windows(dn, left, right, home, out):
 
     before = set(windows_())
     t = time.time()
-    p = subprocess.run([dn, "gui", str(left), str(right)], env=dict(os.environ, APPDATA=str(home)), timeout=20)
+    p = subprocess.run([dn, "--gui", str(left), str(right)], env=dict(os.environ, APPDATA=str(home)), timeout=20)
     check(p.returncode == 0 and time.time() - t < 5, "the shell gets its prompt back")
 
     def mine():
@@ -176,7 +176,7 @@ def macos(dn, left, right, home, out):
     cf.CFNumberGetValue.argtypes = [p_, l_, p_]
     cf.CFRelease.argtypes = [p_]
     pid_key = p_.in_dll(cg, "kCGWindowOwnerPID")
-    app = subprocess.Popen([dn, "gui", str(left), str(right)], env=dict(os.environ, HOME=str(home)),
+    app = subprocess.Popen([dn, "--gui", str(left), str(right)], env=dict(os.environ, HOME=str(home)),
                            stderr=subprocess.PIPE)
 
     def has_window():

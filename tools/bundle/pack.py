@@ -70,8 +70,8 @@ def main(a):
         with open(a[2], "w", newline="\n") as f:
             f.write(".section .rodata\n" if elf else ".const\n")
             for t, p in paks(a[1]):
-                # Mach-O puts an underscore before every name
-                start = ("" if elf else "_") + "dnr_pak_" + t
+                # Free Pascal uses these names as they are, also on macOS, where C would add an underscore
+                start = "dnr_pak_" + t
                 f.write('.balign 16\n.globl %s\n%s:\n.incbin "%s"\n.globl %s_end\n%s_end:\n.byte 0\n'
                         % (start, start, p, start, start))
             if elf:

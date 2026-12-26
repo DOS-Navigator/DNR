@@ -23,12 +23,21 @@ interface
 uses dngfs;
 
 type
-  TPak = (pkTmsu, pkExif, pkFd);
+  TPak = (pkExif, pkTmsu, pkFd);
 
 { Is it inside this binary? }
 function  PakHas(P: TPak): Boolean;
 { Makes the program ready to start. False, with the reason in Why, when that failed. }
 function  PakReady(P: TPak; out Exe: AnsiString; out Lead: TStrings_; out Why: AnsiString): Boolean;
+
+{ Something still has to be unpacked. Only a quick look. }
+function  PakCold: Boolean;
+procedure PakAll;
+{ Its licences, name and source included; '' when it is not here }
+function  PakLicence(P: TPak): RawByteString;
+
+const
+  UnpackArg = '--unpack-tools';          { dn starts itself with this }
 
 implementation
 
@@ -39,7 +48,7 @@ uses
 const
   Magic: array[0..7] of AnsiChar = 'DNRPAK1'#10;
   HeadLen = 32;
-  PakName: array[TPak] of AnsiString = ('tmsu', 'exiftool', 'fd');
+  PakName: array[TPak] of AnsiString = ('exiftool', 'tmsu', 'fd');
 
 {$IFDEF DN_TOOLS}
 {$IFDEF MSWINDOWS}
@@ -126,13 +135,10 @@ begin
   Result := EnvStr('LOCALAPPDATA');
   if Result <> '' then Result := JoinPath(Result, 'DNR\tools');
 {$ELSE}
- {$IFDEF DARWIN}
-  Result := JoinPath(HomeDir, 'Library/Caches/DNR/tools');
- {$ELSE}
   Result := EnvStr('XDG_CACHE_HOME');
-  if (Result = '') or (Result[1] <> '/') then Result := JoinPath(HomeDir, '.cache');
+  if (Result = '') or (Result[1] <> '/') then
+    Result := JoinPath(HomeDir, {$IFDEF DARWIN}'Library/Caches'{$ELSE}'.cache'{$ENDIF});
   Result := JoinPath(Result, 'dnr/tools');
- {$ENDIF}
 {$ENDIF}
 end;
 
@@ -213,6 +219,9 @@ var
   Name, Ok: AnsiString;
   F: TFile_;
   Flags: Byte;
+{$IFDEF UNIX}
+  Mode: TMode;
+{$ENDIF}
 begin
   Result := False;
   Src := PakData(P, Len);
@@ -237,7 +246,8 @@ begin
       Result := (Size = 0) or WriteF(F, Q, Size);
       if not Result then Why := LastErr;
 {$IFDEF UNIX}
-      if Flags and 1 <> 0 then fpFChmod(F, &700) else fpFChmod(F, &600);
+      if Flags and 1 <> 0 then Mode := &700 else Mode := &600;
+      if (fpChmod(JoinPath(D, Native(Name)), Mode) <> 0) and Result then begin Why := SysErrorMessage(fpGetErrno); Result := False end;
 {$ELSE}
       if Flags = 0 then ;
 {$ENDIF}
@@ -335,6 +345,37 @@ begin
   end;
   Why := First;
   Exe := ''; Lead := nil;
+end;
+
+function PakCold: Boolean;
+var
+  P: TPak;
+begin
+  Result := False;
+  for P := Low(TPak) to High(TPak) do
+    if PakHas(P) and not Exists(JoinPath(JoinPath(CacheDir(False), PakName[P] + '-' + PakId(P)), '.ok')) then
+      Exit(True);
+end;
+
+procedure PakAll;
+var
+  P: TPak;
+  E, W: AnsiString;
+  L: TStrings_;
+begin
+  { the small ones first }
+  for P := High(TPak) downto Low(TPak) do PakReady(P, E, L, W);
+end;
+
+function PakLicence(P: TPak): RawByteString;
+var
+  E, W, D: AnsiString;
+  L: TStrings_;
+begin
+  Result := '';
+  if not PakReady(P, E, L, W) then Exit;
+  D := JoinPath(ParentOf(E), 'LICENSES.txt');
+  if LoadBytes(D, 1 shl 20, Result) then Result := LineEnding + StringOfChar('=', 78) + LineEnding + Result;
 end;
 
 end.

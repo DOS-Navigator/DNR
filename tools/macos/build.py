@@ -55,7 +55,8 @@ ARCHS = {
 }
 # What dn uses, and the resource unit that the compiler adds to every program.
 RTL_UNITS = ("strings unixtype baseunix unix unixutil sysctl initc ctypes dl dos sysutils sysconst rtlconsts "
-             "classes types typinfo math termio errors getopts cthreads dynlibs unixcp cwstring fpintres fpextres").split()
+             "classes types typinfo math termio errors getopts cthreads dynlibs unixcp cwstring fpintres fpextres "
+             "zuncompr").split()
 
 
 def run(cmd, **kw):
@@ -147,6 +148,7 @@ def build_rtl(cpu, ppc, src, bindir):
             *[f"-Fi{d}" for d in inc if d.is_dir()]]
     run([*base, "-Us", "-Sg", rtl / "bsd/system.pp"])
     run([*base, rtl / "darwin/sysinit.pas"])
+    units += [src / "packages/paszlib/src", src / "packages/hash/src"]
     fu = [f"-Fu{d}" for d in units if d.is_dir()]
     run([*base, *fu, rtl / "objpas/objpas.pp"])
     every = out / "every.pas"
@@ -158,7 +160,7 @@ def build_rtl(cpu, ppc, src, bindir):
 
 def build_dn(cpu, ppc, rtl, bindir):
     env = dict(os.environ, TARGET_OS="darwin", TARGET_CPU=cpu, CROSS_FPC=str(ppc), KEEP_RESOURCES="1",
-               OUT_DIR=f"build/macos/out-{cpu}",
+               OUT_DIR=f"build/macos/out-{cpu}", TOOLS_AS=str(bindir / "dnr-clang"),
                EXTRA_FPCFLAGS=" ".join(cross_flags(cpu, bindir) + [f"-Fu{rtl}"]))
     log = run(["sh", ROOT / "build.sh"], env=env)
     order = [s for s in log.splitlines() if s.startswith("order of")]

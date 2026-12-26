@@ -468,7 +468,7 @@ begin
   Ov := ovByTag;
   InputSet(Inp, '');
   PrErr := '';
-  Found := nil; TgSug := nil; TgAll := nil; TgShow := False; FindOn := False;
+  FindStop; Found := nil; TgSug := nil; TgAll := nil; TgShow := False;
   FindRoot := TagRoot(P[Act].Path);
   List := 0; ListTop := 0;
   Queue(tlTmsu, tkAll, Lst(['tags', '-1']), nil, P[Act].Path);

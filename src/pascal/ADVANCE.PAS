@@ -260,6 +260,14 @@ procedure MakeCurrency(R: Real; var S: string);
 function  KeyPressed: Boolean;
 procedure Beep(N: Byte);
 function  FindParam(const S: string): Integer;
+
+var
+  { from the command line: folders for the panels and files for the editor }
+  StartPath: array[1..2] of string;
+  StartFile: array[1..8] of string;
+const
+  StartFiles: Integer = 0;
+
 function  Chk4Dos: Boolean;
 function  FileNameOf(var F: file): string;
 function  MemAdjust(L: LongInt): LongInt;
@@ -1838,12 +1846,30 @@ begin
 end;
 
 
+  { On Unix /home is a folder, not the switch /H }
+  function IsPath(const S: string): Boolean;
+{$IFDEF UNIX}
+    var F: file; A: Word;
+  begin
+    IsPath := False;
+    if (Length(S) < 2) or (S[1] <> '/') then Exit;
+    Assign(F, S);
+    GetFAttr(F, A);
+    IsPath := DosError = 0;
+    DosError := 0;
+  end;
+{$ELSE}
+  begin
+    IsPath := False;
+  end;
+{$ENDIF}
+
   function FindParam(const S: string): Integer;
     var I: Integer;
   begin
      FindParam := 0;
      for I := 1 to ParamCount do
-       if S = Copy(UpStrg(ParamStr(I)),1,Length(S)) then
+       if (S = Copy(UpStrg(ParamStr(I)),1,Length(S))) and not IsPath(ParamStr(I)) then
          begin
            FindParam := I;
            Exit

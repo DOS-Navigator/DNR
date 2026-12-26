@@ -65,10 +65,10 @@ const
   DNR_TMSU, DNR_EXIFTOOL and DNR_FD name another one. }
 function  ToolPath(T: TTool): AnsiString;
 function  ToolMissing(T: TTool): AnsiString;
+{ Unpacks the built-in tools in the background, so that their first use is quick }
+procedure ToolWarm;
 { Starts a tool in Dir. False only when it cannot be started at all. }
 function  ToolStart(P: TProc; T: TTool; const Argv: TStrings_; const Dir: AnsiString): Boolean;
-{ Runs it in this console with Argv unchanged; the exit code, or 127 }
-function  ToolPass(T: TTool; const Argv: TStrings_): Integer;
 { Runs to the end. The caller frees the result. }
 function  ToolRun(T: TTool; const Argv: TStrings_; const Dir: AnsiString): TProc;
 { Why it failed, in one line; '' when it succeeded }
@@ -100,6 +100,14 @@ function  ParseTagNames(const S: RawByteString): TStrings_;
 function  QueryArgs(const Query: AnsiString): TStrings_;
 function  QueryWord(const Tag: AnsiString): AnsiString;     { a tag as it must appear in a query }
 function  ParseFiles(const S: RawByteString; const Dir: AnsiString): TStrings_;
+
+{ A search for files below Root. Query is part of a name, or patterns such as
+  *.pas;*.inc;-old*, in capitals or not, and may contain conditions:
+  size:+10M size:-1k newer:2d older:2026-01-31 type:folder type:file re:^a.*z$
+  Max = 0 finds everything. Nothing is left out for being hidden or ignored by git. }
+function  FindArgs(const Query, Root: AnsiString; Max: Integer): TStrings_;
+{ Takes the complete paths out of S, which may still be growing }
+procedure TakeFound(var S: RawByteString; var L: TStrings_);
 { After a rename or move. Quiet: a file without tags is not an error. }
 function  KeepTagsArgs(const A, B: AnsiString; out Args: TStrings_; out Dir: AnsiString): Boolean;
 procedure KeepTags(const A, B: AnsiString);
@@ -111,7 +119,6 @@ function  ParseMeta(const S: RawByteString): TMetaFiles;
 function  MetaSetArgs(const Pairs, Files: TStrings_; Backup: Boolean): TStrings_;
 function  MetaStripArgs(const Files: TStrings_; Backup: Boolean): TStrings_;
 function  MetaUndoArgs(const Files: TStrings_): TStrings_;
-function  MetaNameProblem(const Name: AnsiString): AnsiString;
 function  GroupTitle(const Group: AnsiString): AnsiString;
 const
   Differ = #1;                           { a value that is not the same in all files }
@@ -136,6 +143,110 @@ procedure Add_(var L: TStrings_; const S: AnsiString);
 begin
   SetLength(L, Length(L) + 1);
   L[High(L)] := S;
+end;
+
+{ ===== searching ======================================================== }
+
+function FindArgs(const Query, Root: AnsiString; Max: Integer): TStrings_;
+var
+  Mask, W, Key, V, Rx, Part: AnsiString;
+  I: Integer;
+
+  procedure Word_(const X: AnsiString);
+  var
+    N: Integer;
+  begin
+    N := Pos(':', X);
+    Key := LowerCase(Copy(X, 1, N)); V := Copy(X, N + 1, MaxInt);
+    if (V <> '') and (Key = 'size:') then
+    begin
+      if not (V[1] in ['+', '-']) then V := '+' + V;
+      Add_(Result, '--size=' + V);
+    end
+    else if (V <> '') and (Key = 'newer:') then Add_(Result, '--changed-within=' + V)
+    else if (V <> '') and (Key = 'older:') then Add_(Result, '--changed-before=' + V)
+    else if (Key = 'type:') and ((V = 'folder') or (V = 'file') or (V = 'link')) then
+    begin
+      if V = 'folder' then V := 'directory' else if V = 'link' then V := 'symlink';
+      Add_(Result, '--type=' + V);
+    end
+    else begin
+      if Mask <> '' then Mask := Mask + ' ';
+      Mask := Mask + X;
+    end;
+  end;
+
+  function Escaped(const X: AnsiString): AnsiString;
+  var
+    K: Integer;
+  begin
+    Result := '';
+    for K := 1 to Length(X) do
+      case X[K] of
+        '*': Result := Result + '.*';
+        '?': Result := Result + '.';
+        '.', '+', '(', ')', '[', ']', '{', '}', '^', '$', '|', '\', '#', '&', '-', '~':
+          Result := Result + '\' + X[K];
+      else Result := Result + X[K];
+      end;
+  end;
+
+begin
+  Result := Lst_(['--hidden', '--no-ignore', '--color=never', '--absolute-path', '--print0', '--ignore-case']);
+  if Max > 0 then Add_(Result, '--max-results=' + IntToStr(Max));
+  Mask := ''; Rx := '';
+  W := Trim(Query);
+  while W <> '' do
+  begin
+    if LowerCase(Copy(W, 1, 3)) = 're:' then begin Rx := Copy(W, 4, MaxInt); Break end;
+    I := Pos(' ', W);
+    if I = 0 then I := Length(W) + 1;
+    Word_(Copy(W, 1, I - 1));
+    System.Delete(W, 1, I);
+  end;
+  if Rx = '' then
+  begin
+    Mask := Mask + ';';
+    while Mask <> '' do
+    begin
+      I := Pos(';', Mask);
+      Part := Trim(Copy(Mask, 1, I - 1));
+      System.Delete(Mask, 1, I);
+      if Part = '' then Continue;
+      if (Part[1] = '-') and ((Pos('*', Part) > 0) or (Pos('?', Part) > 0)) then
+      begin Add_(Result, '--exclude=' + Copy(Part, 2, MaxInt)); Continue end;
+      if Rx <> '' then Rx := Rx + '|';
+      { *.* means every file, with or without a dot, as it always did in DN }
+      if Part = '*.*' then Rx := Rx + '^'
+      else if (Pos('*', Part) > 0) or (Pos('?', Part) > 0) then Rx := Rx + '^' + Escaped(Part) + '$'
+      else Rx := Rx + Escaped(Part);
+    end;
+    Rx := '(?s)' + Rx;
+  end;
+  Add_(Result, '--');
+  Add_(Result, Rx);
+  Add_(Result, Root);
+end;
+
+procedure TakeFound(var S: RawByteString; var L: TStrings_);
+var
+  I, From, N: Integer;
+  X: AnsiString;
+begin
+  From := 1; N := Length(L);
+  for I := 1 to Length(S) do
+    if S[I] = #0 then
+    begin
+      X := Copy(S, From, I - From);
+      From := I + 1;
+      { fd marks folders with a separator at the end }
+      if (Length(X) > 1) and (X[Length(X)] = Sep) and (ParentOf(X) <> '') then SetLength(X, Length(X) - 1);
+      if N = Length(L) then SetLength(L, N * 2 + 64);
+      L[N] := X;
+      Inc(N);
+    end;
+  SetLength(L, N);
+  System.Delete(S, 1, From - 1);
 end;
 
 { ===== processes ======================================================== }
@@ -483,6 +594,12 @@ begin
   Result := '';
 end;
 
+procedure ToolWarm;
+begin
+  { never freed: it may outlive this program }
+  if PakCold then TProc.Create.Start(ExePath, Lst_([UnpackArg]), ParentOf(ExePath), '');
+end;
+
 function ToolMissing(T: TTool): AnsiString;
 begin
   if Why[T] <> '' then Exit(ToolName[T] + ' could not be unpacked: ' + Why[T]);
@@ -498,55 +615,6 @@ begin
   Result := Copy(Lead[T], 0, Length(Lead[T]));
   for I := 0 to High(Argv) do Add_(Result, Argv[I]);
 end;
-
-{$IFDEF MSWINDOWS}
-function IgnoreBreak(Kind: DWORD): BOOL; stdcall;
-begin
-  Result := Kind <= 1;                   { Ctrl+C is for the program, which then ends }
-end;
-
-function ToolPass(T: TTool; const Argv: TStrings_): Integer;
-var
-  SI: TStartupInfoW;
-  PI: TProcessInformation;
-  L, WX: UnicodeString;
-  A: TStrings_;
-  I: Integer;
-  G: DWORD;
-begin
-  if ToolPath(T) = '' then Exit(127);
-  A := WithLead(T, Argv);
-  WX := UTF8Decode(ToolPath(T));
-  L := Quote(WX);
-  for I := 0 to High(A) do L := L + ' ' + Quote(UTF8Decode(A[I]));
-  UniqueString(L);
-  FillChar(SI, SizeOf(SI), 0);
-  SI.cb := SizeOf(SI);
-  SetConsoleCtrlHandler(@IgnoreBreak, True);
-  if not CreateProcessW(PWideChar(WX), PWideChar(L), nil, nil, True, 0, nil, nil, SI, PI) then Exit(127);
-  CloseHandle(PI.hThread);
-  WaitForSingleObject(PI.hProcess, INFINITE);
-  GetExitCodeProcess(PI.hProcess, G);
-  CloseHandle(PI.hProcess);
-  Result := LongInt(G);
-end;
-{$ELSE}
-function ToolPass(T: TTool; const Argv: TStrings_): Integer;
-var
-  L: TStrings_;
-  A: array of PChar;
-  I: Integer;
-begin
-  Result := 127;
-  if ToolPath(T) = '' then Exit;
-  L := WithLead(T, Argv);
-  SetLength(A, Length(L) + 2);
-  A[0] := PChar(Paths[T]);
-  for I := 0 to High(L) do A[I + 1] := PChar(L[I]);
-  A[High(A)] := nil;
-  fpExecve(PChar(Paths[T]), @A[0], envp);
-end;
-{$ENDIF}
 
 function ToolStart(P: TProc; T: TTool; const Argv: TStrings_; const Dir: AnsiString): Boolean;
 {$IFDEF MSWINDOWS}

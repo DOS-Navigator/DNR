@@ -8,7 +8,7 @@
 
 DNR compiles directly from pure portable Free Pascal into **standalone monolithic single-binary executables** for modern operating systems and CPU architectures — with **zero proprietary tools, zero external runtime libraries (no ncurses, no libc requirement on Linux), zero NASM, and zero external `.DLG`/`.LNG`/`.HLP` files required at runtime**.
 
-One file is three programs: `dn` is the classic terminal interface, `dn gui` opens a window, and `dn cp`, `dn find` and others work from scripts.
+One file is two programs: `dn` is the classic terminal interface and `dn --gui` opens a window. File search, tags and metadata are built in, so nothing has to be installed beside it.
 
 ![The graphical interface, Night Watch theme](docs/images/gui-night-watch.png)
 
@@ -16,12 +16,11 @@ One file is three programs: `dn` is the classic terminal interface, `dn gui` ope
 
 ## Highlights
 
-- **Graphical interface (`dn gui`)**, described in [docs/GUI.md](docs/GUI.md):
+- **Graphical interface (`dn --gui`)**, described in [docs/GUI.md](docs/GUI.md):
   - Two panels, viewer, editor, preview, file search, trash and command output, all usable from the keyboard alone. **F1** lists every key and **Ctrl+P** finds any command by name.
   - Four themes, sharp at any display scaling. Fonts are embedded and drawing is done in software, so it looks the same everywhere and needs no GPU, toolkit or installed font.
   - Windows, X11 (and Wayland through XWayland) and macOS.
-- **Command line** for scripts, with defined exit codes and `dn ls --json`, see [below](#command-line).
-- **Tags and metadata** in all three interfaces, through [TMSU](https://tmsu.org) and [ExifTool](https://exiftool.org) when they are installed, see [below](#tags-and-metadata).
+- **Search, tags and metadata** in both interfaces, with fd, TMSU and ExifTool built in, see [below](#search-tags-and-metadata).
 - **Cross-Platform & Architecture-Agnostic (`src/pascal/DNPLAT.PAS`)**:
   - **Windows** (`x86_64` / `i386` / `aarch64`): native Win32/Win64 Console API (`WriteConsoleOutputW` with Unicode CP437/CP866 glyph rendering, `ReadConsoleInputA` keyboard + mouse + wheel + resize, 64-bit `GetDiskFreeSpaceExA`, Win32 clipboard).
   - **Unix / Linux / macOS / FreeBSD** (`x86_64` / `aarch64` / any FPC target): raw `termios` VT100/xterm/kitty keyboard & SGR 1006 mouse + wheel + resize (`SIGWINCH` / `TIOCGWINSZ`), UTF-8 ANSI SGR alternate-screen differential renderer with zero `ncurses` dependency. On Linux, FPC produces a **statically linked ELF binary** (`ldd`: `not a dynamic executable`).
@@ -117,50 +116,39 @@ Usage: dn [options]
 
 Set `DNLNG=RUS` to switch to the embedded Russian UI and CP866 glyph table.
 
-### Command line
+### Starting it
 
 ```text
-dn gui [LEFT [RIGHT]]                  Open the graphical interface
-dn tui                                 Open the terminal interface (the default)
-dn ls [-a] [-l] [--json] [PATH]        List a folder
-dn cp [-f|-n|-k] SOURCE... TARGET      Copy files and folders
-dn mv [-f|-n|-k] SOURCE... TARGET      Move or rename
-dn rm [-r] [--trash] PATH...           Delete; -r is needed for folders
-dn mkdir PATH...                       Create folders, parents included
-dn cat FILE...                         Print files
-dn hex FILE                            Print a file as hexadecimal
-dn find PATTERN [PATH]                 Find files, for example "*.pas;*.inc"
-dn tags [--json] [FILE...]             Show the tags of files, or all tags in use
-dn tag TAG[,TAG=VALUE] FILE...         Add tags to files
-dn tag --init [FOLDER]                 Start a tag database for a folder
-dn untag TAG[,TAG=VALUE] FILE...       Remove tags; --all removes every tag
-dn tagged [--json] QUERY               Find files by tag, e.g. "boat and year > 2020"
-dn meta [--json] FILE...               Show metadata
-dn meta --set NAME=VALUE FILE...       Change metadata; --set can be repeated
-dn meta --strip FILE...                Remove metadata
-dn meta --undo FILE...                 Go back to the version before the last change
-dn licenses                            Print the licence of the embedded fonts
+dn                          Terminal interface, where you left off
+dn LEFT RIGHT               Open these folders, absolute or relative
+dn FILE...                  Open files in the terminal editor
+dn --gui [LEFT [RIGHT]]     Graphical interface
+dn --gui --theme chart      night, chart, classic or contrast
+dn --version
+dn --licenses               Licences of everything that is built in
 ```
 
-When a target exists, `-f` replaces it, `-n` skips it and `-k` keeps both. Without one of these, `cp` and `mv` stop and report it. `dn rm` deletes for good unless you add `--trash`. Exit codes: 0 done, 1 something failed, 2 wrong usage.
+The command line only starts the program. Working with files is what the two interfaces are for.
 
-### Tags and metadata
+### Search, tags and metadata
 
 ![Tags beside file names and the metadata of a photo](docs/images/gui-tags-metadata.png)
 
-[TMSU](https://tmsu.org) and [ExifTool](https://exiftool.org) are separate programs and are not part of the `dn` binary. Everything else works without them.
+[fd](https://github.com/sharkdp/fd), [TMSU](https://tmsu.org) and [ExifTool](https://exiftool.org) are inside the `dn` binary, on every platform. There is nothing to install.
 
-| | Terminal | Window | Command line |
-| :--- | :--- | :--- | :--- |
-| Tags of the chosen files | F12 | F12 or Alt+F5 | `dn tags`, `dn tag`, `dn untag` |
-| Find by tag | Alt-F12 | Alt+F12 or Alt+F6 | `dn tagged` |
-| Metadata | Shift-F12 | Shift+F12 or Alt+F3 | `dn meta` |
+| | Terminal | Window |
+| :--- | :--- | :--- |
+| Find files | Alt-F7 | Alt+F7 |
+| Tags of the chosen files | F12 | F12 or Alt+F5 |
+| Find by tag | Alt-F12 | Alt+F12 or Alt+F6 |
+| Metadata | Shift-F12 | Shift+F12 or Alt+F3 |
 
-`dn` looks for each program beside its own binary, then in `PATH`. To name one yourself, set `DNR_TMSU` or `DNR_EXIFTOOL` to its full path.
+- **Searching** takes part of a name or patterns, and conditions: `*.jpg;*.png size:+2M newer:7d`, `report older:2026-01-31`, `src type:folder`, `*.txt;-old*` (without the old ones), `re:^img_\d+` (a regular expression).
+- **Tags** are stored by TMSU in a `.tmsu` folder, not inside your files. A database covers the folder it was started in and everything below. An existing one is used as it is. Tags follow files that `dn` renames or moves inside that folder. They do not follow files moved with another program, or more than 200 at once with `dn`.
+- **Metadata** is stored inside the files. Every change first keeps the previous version as `NAME_original`, and the Undo command goes back to it. Delete those copies when you no longer need them. They still contain what you removed.
+- Removing all metadata leaves orientation and colour information. In a PDF, removed metadata can be recovered, so do not rely on it there.
 
-- **Tags** are stored by TMSU in a `.tmsu` folder, not inside your files. A database covers the folder it was started in and everything below. An existing one is used as it is. Tags follow files that `dn` renames or moves inside that folder. After moving files with another program, or more than 200 at once with `dn`, run `tmsu repair`.
-- **Metadata** is stored inside the files. Every change first keeps the previous version as `NAME_original`, and `dn meta --undo` or the Undo command goes back to it. Delete those copies when you no longer need them. They still contain what you removed.
-- `--strip` removes everything ExifTool can remove except orientation and colour information. In a PDF, removed metadata can be recovered, so do not rely on it there.
+A program can only be started from a file, so `dn` unpacks these three once into a private cache folder: `%LOCALAPPDATA%\DNR` on Windows, `~/Library/Caches/dnr` on macOS and `~/.cache/dnr` elsewhere (`XDG_CACHE_HOME` is respected). You can delete it at any time. To use another copy, set `DNR_FD`, `DNR_TMSU` or `DNR_EXIFTOOL` to its full path. How they are built is in [tools/bundle](tools/bundle/build.py).
 ---
 
 ## Automated Verification
@@ -172,7 +160,7 @@ python3 tests/test_gui_cli.py dist/dn-linux-x86_64       # behaviour, needs no d
 python3 tests/test_gui_window.py dist/dn-linux-x86_64    # a real window
 ```
 
-Tests of tags and metadata are skipped when TMSU or ExifTool is missing. They also drive the terminal interface in a pseudo-terminal, which on Windows needs `pywinpty`.
+They also drive the terminal interface in a pseudo-terminal, which on Windows needs `pywinpty`. Tests of searching, tags and metadata are skipped when `dn` was built without those programs.
 
 The TUI is verified headlessly in real pseudo-terminals using [`tools/surfaces/dn_surface.py`](tools/surfaces/dn_surface.py) (powered by `surfacekit.py`):
 

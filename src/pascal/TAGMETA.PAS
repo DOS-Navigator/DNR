@@ -19,9 +19,24 @@ interface
 procedure CM_Tags(AFP: Pointer);
 procedure CM_FindTag(AFP: Pointer);
 procedure CM_Metadata(AFP: Pointer);
+{ Between these, text in memory is UTF-8 as in the units of the GUI }
+procedure U8On;
+procedure U8Off;
+{ A UTF-8 path as the panels write it; '' when they cannot hold it. Call inside U8On. }
+function  ToPanel(const S: AnsiString): ShortString;
 { Around a rename or move, so that tags stay with the file }
 procedure TagsWillMove(const OldName: ShortString);
 procedure TagsMoved(const NewName: ShortString);
+
+{ The search of FILEFIND.PAS, done by fd. Names are as in the panels; files whose
+  name the panels cannot hold are only counted. }
+function  FdReady: Boolean;
+function  FdStart(const Dir, Query: ShortString; Deep, OneDisk: Boolean): Boolean;
+function  FdDone: Boolean;               { polls }
+function  FdCount: LongInt;
+function  FdName(I: LongInt): ShortString;
+function  FdError: ShortString;          { '' when it went well }
+procedure FdStop;
 
 implementation
 
@@ -845,8 +860,8 @@ begin
               if (M[I].Name = 'Keywords') or (M[I].Name = 'Subject') then Ask := Ask + Tr('(separate with commas) ', '(через запятую) ');
             U8Off;
             if Lossy or (Length(S) > 240) then
-              Fail_(Tr('This value has text that this screen cannot show. Change it in the GUI, or with dn meta --set',
-                       'Это значение нельзя показать целиком. Измените его в графическом режиме или командой dn meta --set'))
+              Fail_(Tr('This value has text that this screen cannot show. Change it in the GUI',
+                       'Это значение нельзя показать целиком. Измените его в графическом режиме'))
             else if (InputBox(Ask, Tr('~V~alue', '~З~начение'), S, 240, 0) = cmOK) and
                     ((S <> Old) or (M[I].Value = Differ)) then
             begin
@@ -907,6 +922,80 @@ begin
   end;
   Moving := '';
   U8Off;
+end;
+
+{ ---- searching ---- }
+
+var
+  FdProc: TProc = nil;
+  FdFound: TStrings_;
+  FdWhy: ShortString;
+
+function FdReady: Boolean;
+begin
+  U8On;
+  Result := ToolPath(tlFd) <> '';
+  U8Off;
+end;
+
+function FdStart(const Dir, Query: ShortString; Deep, OneDisk: Boolean): Boolean;
+var
+  A, B: TStrings_;
+  I: Integer;
+  R: AnsiString;
+begin
+  FdStop;
+  U8On;
+  R := FullPath(FromPanel(Dir), '');
+  A := FindArgs(FromDos(Query), R, 0);
+  { names with a dot in front are left out here, as they always were }
+  B := Lst_(['--exclude=.*']);
+  if not Deep then Add_(B, '--max-depth=1');
+  if OneDisk then Add_(B, '--one-file-system')
+  else if R = '/' then begin Add_(B, '--exclude=/proc'); Add_(B, '--exclude=/sys'); Add_(B, '--exclude=/dev') end;
+  for I := 0 to High(A) do Add_(B, A[I]);
+  FdProc := TProc.Create;
+  Result := ToolStart(FdProc, tlFd, B, R);
+  U8Off;
+  if not Result then begin FdStop; FdWhy := 'fd could not be started' end;
+end;
+
+function FdDone: Boolean;
+begin
+  if FdProc = nil then Exit(True);
+  U8On;
+  Result := FdProc.Done;
+  TakeFound(FdProc.Out_, FdFound);
+  if Result then
+  begin
+    if (FdFound = nil) and (FdProc.ExitCode > 0) then FdWhy := ToDos(ToolError(FdProc));
+    FreeAndNil(FdProc);
+  end;
+  U8Off;
+end;
+
+function FdCount: LongInt;
+begin
+  Result := Length(FdFound);
+end;
+
+function FdName(I: LongInt): ShortString;
+begin
+  U8On;
+  Result := ToPanel(FdFound[I]);
+  U8Off;
+end;
+
+function FdError: ShortString;
+begin
+  Result := FdWhy;
+end;
+
+procedure FdStop;
+begin
+  if FdProc <> nil then FreeAndNil(FdProc);
+  FdFound := nil;
+  FdWhy := '';
 end;
 
 end.

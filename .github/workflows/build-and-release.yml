@@ -17,12 +17,60 @@ permissions:
   attestations: write
 
 env:
-  # For the tag tests. The last release, 0.7.5, cannot be installed with "go install".
-  TMSU_COMMIT: 0bf4b8031cbeffc0347007d85647062953e90571
+  # Every binary carries fd, TMSU and ExifTool, so a test that misses one fails
+  DNR_REQUIRE_TOOLS: "1"
 
 jobs:
+  # fd, TMSU and ExifTool for every system, built or fetched on Linux from pinned sources
+  tools:
+    name: Tools for ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - linux-x86_64
+          - linux-aarch64
+          - linux-i386
+          - linux-arm
+          - linux-powerpc64
+          - freebsd-x86_64
+          - darwin-aarch64
+          - darwin-x86_64
+          - win64-x86_64
+          - win32-i386
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Look for the same tools from an earlier run
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: build/tools/${{ matrix.target }}/*.pak
+          key: tools-${{ matrix.target }}-${{ hashFiles('tools/bundle/*.py', 'tools/macos/build.py') }}
+
+      - name: Build and pack
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: python3 tools/bundle/build.py ${{ matrix.target }}
+
+      - name: Show the logs of a failed build
+        if: failure()
+        run: tail -n 60 build/bundle/*.log || true
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tools-${{ matrix.target }}
+          path: build/tools/${{ matrix.target }}/*.pak
+          if-no-files-found: error
+          retention-days: 7
+
   build-unix:
     name: Build ${{ matrix.artifact }}
+    needs: tools
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -40,6 +88,12 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Get the built-in tools
+        uses: actions/download-artifact@v4
+        with:
+          name: tools-${{ matrix.target_os }}-${{ matrix.target_cpu }}
+          path: build/tools/${{ matrix.target_os }}-${{ matrix.target_cpu }}
 
       - name: Install Free Pascal
         run: |
@@ -72,16 +126,6 @@ jobs:
           (cd "$ISO" && ./dn --version && ./dn --help)
           rm -rf "$ISO"
 
-      # Separate programs that dn can use. Without them their tests are skipped.
-      - name: Install TMSU and ExifTool for the tests
-        run: |
-          sudo apt-get install -y -qq libimage-exiftool-perl
-          mkdir -p "$RUNNER_TEMP/tools"
-          GOBIN="$RUNNER_TEMP/tools" go install "github.com/oniony/TMSU@$TMSU_COMMIT"
-          mv "$RUNNER_TEMP/tools/TMSU" "$RUNNER_TEMP/tools/tmsu"
-          "$RUNNER_TEMP/tools/tmsu" --version
-          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
-
       - name: Test the command line and the GUI (no display)
         run: python3 tests/test_gui_cli.py "dist/${{ matrix.artifact }}"
 
@@ -108,6 +152,7 @@ jobs:
 
   build-linux-multiarch:
     name: Build ${{ matrix.artifact }}
+    needs: tools
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -127,13 +172,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Get the built-in tools
+        uses: actions/download-artifact@v4
+        with:
+          name: tools-linux-${{ matrix.target_cpu }}
+          path: build/tools/linux-${{ matrix.target_cpu }}
+
       - name: Set up QEMU user-mode emulation
         uses: docker/setup-qemu-action@v3
 
       - name: Build and verify static ELF binary inside ${{ matrix.platform }} container
         run: |
           docker run --rm --platform "${{ matrix.platform }}" \
-            -v "$PWD:/work" -w /work \
+            -v "$PWD:/work" -w /work -e DNR_REQUIRE_TOOLS \
             debian:trixie sh -eu -c '
               export DEBIAN_FRONTEND=noninteractive
               apt-get update -qq
@@ -170,11 +221,24 @@ jobs:
   # macos-check.yml runs the result on real Macs when asked to.
   build-macos:
     name: Build macOS (aarch64, x86_64 & universal)
+    needs: tools
     runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Get the built-in tools
+        uses: actions/download-artifact@v4
+        with:
+          name: tools-darwin-aarch64
+          path: build/tools/darwin-aarch64
+
+      - name: Get the built-in tools
+        uses: actions/download-artifact@v4
+        with:
+          name: tools-darwin-x86_64
+          path: build/tools/darwin-x86_64
 
       - name: Install Free Pascal and its sources
         run: |
@@ -201,11 +265,18 @@ jobs:
 
   build-freebsd:
     name: Build dn-freebsd-x86_64
+    needs: tools
     runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Get the built-in tools
+        uses: actions/download-artifact@v4
+        with:
+          name: tools-freebsd-x86_64
+          path: build/tools/freebsd-x86_64
 
       - name: Build and verify inside FreeBSD VM
         uses: vmactions/freebsd-vm@v1
@@ -213,6 +284,7 @@ jobs:
           usesh: true
           sync: rsync
           copyback: true
+          envs: DNR_REQUIRE_TOOLS
           prepare: |
             pkg install -y fpc python3
           run: |
@@ -241,11 +313,24 @@ jobs:
 
   build-windows:
     name: Build Windows (x86_64 & i386)
+    needs: tools
     runs-on: windows-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Get the built-in tools
+        uses: actions/download-artifact@v4
+        with:
+          name: tools-win64-x86_64
+          path: build/tools/win64-x86_64
+
+      - name: Get the built-in tools
+        uses: actions/download-artifact@v4
+        with:
+          name: tools-win32-i386
+          path: build/tools/win32-i386
 
       - name: Install Free Pascal 3.2.2 (Win32 + Win64 cross)
         shell: pwsh
@@ -312,23 +397,11 @@ jobs:
             Remove-Item -Recurse -Force $iso
           }
 
-      # Separate programs that dn can use. Without them their tests are skipped.
-      - name: Install TMSU, ExifTool and pywinpty for the tests
+      - name: Install pywinpty for the terminal tests
         shell: pwsh
         run: |
           python -m pip install --quiet pywinpty
           if ($LASTEXITCODE -ne 0) { echo "::warning::no pywinpty, so the terminal tests are skipped" }
-          choco install exiftool -y --no-progress | Out-Null
-          if ($LASTEXITCODE -ne 0) { echo "::warning::no ExifTool, so the metadata tests are skipped" }
-          $env:GOBIN = "$env:RUNNER_TEMP\tools"
-          $env:CGO_ENABLED = "1"
-          # Free Pascal brings a gcc without C headers, which must not be found first
-          $env:PATH = ($env:PATH -split ";" | Where-Object { $_ -notlike "C:\FPC\*" }) -join ";"
-          (Get-Command gcc).Source
-          go install "github.com/oniony/TMSU@$env:TMSU_COMMIT"
-          if ($LASTEXITCODE -ne 0) { throw "TMSU did not build" }
-          & "$env:GOBIN\TMSU.exe" --version
-          $env:GOBIN >> $env:GITHUB_PATH
           exit 0
 
       - name: Test the command line and the GUI
@@ -415,7 +488,7 @@ jobs:
 
           Hardware- and vendor-agnostic standalone single-file executables compiled purely with Free Pascal (zero NASM, zero ncurses, zero external DLL/SO runtime dependencies, and all English + Russian \`.DLG\`/\`.LNG\`/\`.HLP\` resources embedded monolithically inside each binary).
 
-          No installers, no \`.zip\`, no \`.tar.gz\` — download the single standalone executable for your platform and run it directly. The same file is the terminal interface (\`dn\`), the graphical interface (\`dn gui\`) and a command-line tool (\`dn --help\`). Set \`DNLNG=RUS\` for the embedded Russian UI and CP866 glyph table.
+          No installers, no \`.zip\`, no \`.tar.gz\` — download the single standalone executable for your platform and run it directly. The same file is the terminal interface (\`dn\`) and the graphical interface (\`dn --gui\`); \`dn --help\` lists the few options. It carries [fd](https://github.com/sharkdp/fd), [TMSU](https://github.com/Foadsf/TMSU) and [ExifTool](https://exiftool.org) for searching, tags and metadata, so nothing else has to be installed; \`dn --licenses\` shows their terms and sources. Set \`DNLNG=RUS\` for the embedded Russian UI and CP866 glyph table.
 
           ### Direct Downloads
 
