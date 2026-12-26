@@ -58,6 +58,12 @@ elif [ "${1:-}" != "resources" ]; then
     echo "NOTE: ${TOOLS_DIR} is empty, so this dn will not carry fd, TMSU, ExifTool, ELinks and Himalaya."
     echo "      tools/bundle/build.py makes them."
 fi
+# PDFium, from the same place, is linked in
+if [ -f "${TOOLS_DIR}/libdnrpdf.a" ]; then
+    TOOLS_FLAGS="${TOOLS_FLAGS} -dDN_PDF -Fl${TOOLS_DIR}"
+elif [ "${1:-}" != "resources" ]; then
+    echo "NOTE: ${TOOLS_DIR}/libdnrpdf.a is missing, so this dn will not show PDF documents."
+fi
 
 MACOS_FLAGS=""
 if [ "$HOST_OS" = "darwin" ] && command -v xcrun >/dev/null 2>&1; then
@@ -125,7 +131,7 @@ if [ "${1:-}" = "resources" ]; then exit 0; fi
 
 echo "=== [4/4] Compiling monolithic DOS Navigator (${OUT_BIN}) ==="
 # Free Pascal does not notice that a define changed
-rm -f "${UNIT_DIR}"/dngpak.*
+rm -f "${UNIT_DIR}"/dngpak.* "${UNIT_DIR}"/dngpdf.*
 "$CROSS_FPC" -T"$TARGET_OS" -P"$TARGET_CPU" $FPC_COMMON -dEMBED_RESOURCES $TOOLS_FLAGS $EXTRA_FPCFLAGS -FU"$UNIT_DIR" -o"$OUT_BIN" src/pascal/DN.PAS
 cp -f "$OUT_BIN" "build/dn${EXE_EXT}"
 

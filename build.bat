@@ -90,8 +90,14 @@ if exist "build\tools\%TARGET_OS%-%TARGET_CPU%\fd.pak" (
 ) else (
     echo NOTE: no built-in fd, TMSU, ExifTool, ELinks and Himalaya in this build, see tools\bundle.
 )
+rem PDFium, from the same place, is linked in
+if exist "build\tools\%TARGET_OS%-%TARGET_CPU%\libdnrpdf.a" (
+    set "TOOLS_FLAG=%TOOLS_FLAG% -dDN_PDF -Flbuild\tools\%TARGET_OS%-%TARGET_CPU%"
+) else (
+    echo NOTE: no PDF documents in this build, see tools\bundle.
+)
 rem Units compiled with and without the tools differ
-del /q "%UNIT_DIR%\dngpak.*" 2>nul
+del /q "%UNIT_DIR%\dngpak.*" "%UNIT_DIR%\dngpdf.*" 2>nul
 fpc -T%TARGET_OS% -P%TARGET_CPU% %FPC_COMMON% -Fibuild -dEMBED_RESOURCES -dDN_WIN_RES %TOOLS_FLAG% %EXTRA_FPCFLAGS% -FU"%UNIT_DIR%" -o"%OUT_BIN%" src\pascal\DN.PAS
 if errorlevel 1 exit /b 1
 
