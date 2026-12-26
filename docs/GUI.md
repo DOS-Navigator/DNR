@@ -89,6 +89,27 @@ The reader is for reading: forms cannot be filled in, scripts do not run, and no
 
 While you write, **F9** or **Ctrl+Enter** sends, **F5** attaches a file and **F2** keeps a draft. **F4** in Drafts goes on with it. A message that the server refuses stays open with the reason, so nothing you wrote is lost. "Send files by mail" in the Tools menu begins a message with the files chosen in the panel.
 
+## PDF documents
+
+**F3** opens a PDF for reading, with [PDFium](https://pdfium.googlesource.com/pdfium/), which is part of `dn` itself.
+
+![A PDF in the reader](images/gui-pdf.png)
+
+| Key | Action | Key | Action |
+| :--- | :--- | :--- | :--- |
+| Left, Right | Previous, next page | Ctrl+= and Ctrl+- | Larger, smaller |
+| Space, PgDn, PgUp | Go on, go back | Ctrl+0 | Fit the page again |
+| Ctrl+L | Go to a page | F7, Shift+F7 | Find, find again |
+| Alt+F1 | Contents | Ctrl+C | Copy the selection or the page |
+| Tab, Enter | Next link, follow it | F8 | Dark or white paper |
+| Alt+Left, Alt+Right | Back, forward | F4 | All pages |
+
+**F4**, there or in the panel, shows all pages side by side. Mark some with **Space** or **Shift+arrows**, as you mark files. Then **F5** copies them into a new file, **F6** moves them, **F8** deletes them and **Ctrl+Left** and **Ctrl+Right** turn them. **Shift+F5** adds the pages of another PDF.
+
+![All pages of a PDF](images/gui-pdf-pages.png)
+
+**Ctrl+Z** takes back any step, and nothing changes on the disk until you save with **F2** or **Shift+F2**. "Join into one PDF" in the File menu makes one document of the chosen files. The [README](../README.md#pdf-documents) has the limits.
+
 ## Themes and size
 
 **Ctrl+F9** changes the theme: Night Watch, Paper Chart, Classic Blue (the colours of DN 1.51) and High Contrast. The accent colour has one meaning everywhere: you are here. `dn --selftest` checks that text in every theme meets the WCAG AA contrast ratio.
@@ -129,8 +150,11 @@ The sources are in `src/pascal/gui`, in plain Free Pascal.
 | `dngfs.pas`, `dngjob.pas` | Files, trash, copy and move |
 | `dngtool.pas`, `dngmeta.inc`, `dngweb.inc` | Running fd, TMSU, ExifTool and ELinks, and the dialogs for them. `../TAGMETA.PAS` has those of the terminal interface |
 | `dngmail.pas`, `dngmbox.inc` | Accounts, passwords and messages through Himalaya, and the screens for them. `../MAILVIEW.PAS` has those of the terminal interface |
+| `dngpdf.pas`, `dngpages.inc` | PDF documents through PDFium, and the screens for them. `../PDFVIEW.PAS` has those of the terminal interface |
 | `dngpak.pas` | The programs carried inside the binary, see `tools/bundle` |
 | `dngcli.pas` | The command line |
+
+PDFium is a library inside the binary, made by `tools/bundle/pdf.py`. A damaged document must not take the file manager down with it, so `dn` starts itself a second time to read PDFs and talks to that process through a pipe.
 
 Each platform only has to show a pixel buffer and report events, so everything above that layer is the same code on every system. X11 is spoken directly over its socket, which keeps the Linux binary static.
 

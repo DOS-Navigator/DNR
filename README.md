@@ -8,7 +8,7 @@
 
 DNR compiles directly from pure portable Free Pascal into **standalone monolithic single-binary executables** for modern operating systems and CPU architectures — with **zero proprietary tools, zero external runtime libraries (no ncurses, no libc requirement on Linux), zero NASM, and zero external `.DLG`/`.LNG`/`.HLP` files required at runtime**.
 
-One file is two programs: `dn` is the classic terminal interface and `dn --gui` opens a window. File search, tags and metadata are built in, so nothing has to be installed beside it.
+One file is two programs: `dn` is the classic terminal interface and `dn --gui` opens a window. File search, tags, metadata, web pages, mail and PDF documents are built in, so nothing has to be installed beside it.
 
 ![The graphical interface, Night Watch theme](docs/images/gui-night-watch.png)
 
@@ -23,6 +23,7 @@ One file is two programs: `dn` is the classic terminal interface and `dn --gui` 
 - **Search, tags and metadata** in both interfaces, with fd, TMSU and ExifTool built in, see [below](#search-tags-and-metadata).
 - **Web pages** as text in both interfaces, with ELinks built in, see [below](#web-pages).
 - **Mail** in both interfaces: read, search, answer and send with files, with Himalaya built in, see [below](#mail).
+- **PDF documents** in both interfaces: read them, and join, move, turn, delete and copy out pages, with PDFium built in, see [below](#pdf-documents).
 - **Cross-Platform & Architecture-Agnostic (`src/pascal/DNPLAT.PAS`)**:
   - **Windows** (`x86_64` / `i386` / `aarch64`): native Win32/Win64 Console API (`WriteConsoleOutputW` with Unicode CP437/CP866 glyph rendering, `ReadConsoleInputA` keyboard + mouse + wheel + resize, 64-bit `GetDiskFreeSpaceExA`, Win32 clipboard).
   - **Unix / Linux / macOS / FreeBSD** (`x86_64` / `aarch64` / any FPC target): raw `termios` VT100/xterm/kitty keyboard & SGR 1006 mouse + wheel + resize (`SIGWINCH` / `TIOCGWINSZ`), UTF-8 ANSI SGR alternate-screen differential renderer with zero `ncurses` dependency. On Linux, FPC produces a **statically linked ELF binary** (`ldd`: `not a dynamic executable`).
@@ -184,6 +185,33 @@ A program can only be started from a file, so `dn` unpacks these three, ELinks a
 - **Connections** are always encrypted and certificates are always checked. Nothing is sent to a server that fails the check.
 - **Messages with a web page inside** are shown as text by ELinks. Pictures and trackers on the web are not loaded, and links open only when you follow them.
 - The terminal shows the letters of its code page: CP437, or CP866 with `DNLNG=RUS`. Others appear as `?` there, and are kept as they are when you answer. The window shows them.
+
+### PDF documents
+
+![A PDF in the reader](docs/images/gui-pdf.png)
+
+**F3** on a PDF opens it for reading and **F4** opens its pages for editing, in the terminal and in the window. [PDFium](https://pdfium.googlesource.com/pdfium/), the engine of Chrome, is linked into `dn` itself, so nothing is unpacked for it. The keys are the same in both interfaces, and F1 lists them:
+
+| | Key |
+| :--- | :--- |
+| Turn pages, go to a page | Left and Right, Ctrl+L |
+| Contents, find | Alt+F1, F7 |
+| Links, and back | Tab and Enter, Alt+Left |
+| Copy the text | Ctrl+C |
+| All pages, and back to reading | F4, Enter |
+| Mark pages | Space, Shift+arrows |
+| Copy pages into a new file, add a file, move pages | F5, Shift+F5, F6 |
+| Turn or delete pages | Ctrl+Left and Ctrl+Right, F8 |
+| Undo, redo | Ctrl+Z, Ctrl+Y |
+| Save, save as | F2, Shift+F2 |
+
+"Join into one PDF" in the File menu makes one document of the PDFs and the JPEG and PNG pictures chosen in the panel.
+
+- The **window** shows the pages as they are printed. The **terminal** shows their text, and F8 switches between lines that fit the screen and every word where it stands on the page. Scanned pages have no text, so they need the window.
+- **Nothing changes until you save.** The document is written beside the old one first and then takes its place. `dn` asks before it saves a signed document, because that breaks the signature, and before it overwrites changes of another program.
+- Protected documents ask for their password. When the author does not allow changes, `dn` does not change pages or copy them out.
+- Text and pictures on a page cannot be edited, and forms cannot be filled in. Scripts inside a document never run.
+
 ---
 
 ## Automated Verification
