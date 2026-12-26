@@ -30,8 +30,8 @@ SOURCES = {
 SPARSE = {"third_party/icu": ["/LICENSE", "/source/common/"]}   # the rest of ICU is big, and not needed
 
 # (file, what is there, what takes its place): this release does not compile for Windows without these
-CHANGES = [(f"core/fxge/win32/{f}.h", "\nstruct FXDIB_ResampleOptions;\n", "\n#include \"core/fxge/dib/fx_dib.h\"\n")
-           for f in ("cgdi_display_driver", "cfx_psrenderer")]
+CHANGES = [("core/fxge/win32/cgdi_display_driver.h", "\nstruct FXDIB_ResampleOptions;\n", "\n#include \"core/fxge/dib/fx_dib.h\"\n"),
+           ("core/fxge/win32/cfx_psrenderer.h", "\nnamespace fxge {\nstruct FXDIB_ResampleOptions;\n}\n", "\n#include \"core/fxge/dib/fx_dib.h\"\n")]
 
 FREETYPE = """base/ftbase base/ftbitmap base/ftdebug base/ftfstype base/ftglyph base/ftinit base/ftmm base/ftsystem cff/cff
 cid/type1cid psaux/psaux pshinter/pshinter psnames/psmodule raster/raster sfnt/sfnt smooth/smooth truetype/truetype type1/type1""".split()
