@@ -8,7 +8,7 @@
 
 DNR compiles directly from pure portable Free Pascal into **standalone monolithic single-binary executables** for modern operating systems and CPU architectures — with **zero proprietary tools, zero external runtime libraries (no ncurses, no libc requirement on Linux), zero NASM, and zero external `.DLG`/`.LNG`/`.HLP` files required at runtime**.
 
-One file is two programs: `dn` is the classic terminal interface and `dn --gui` opens a window. File search, tags, metadata, web pages, mail and PDF documents are built in, so nothing has to be installed beside it.
+One file is two programs: `dn` is the classic terminal interface and `dn --gui` opens a window. File search, tags, metadata, web pages, mail, PDF documents and Office files are built in, so nothing has to be installed beside it.
 
 ![The graphical interface, Night Watch theme](docs/images/gui-night-watch.png)
 
@@ -24,6 +24,7 @@ One file is two programs: `dn` is the classic terminal interface and `dn --gui` 
 - **Web pages** as text in both interfaces, with ELinks built in, see [below](#web-pages).
 - **Mail** in both interfaces: read, search, answer and send with files, with Himalaya built in, see [below](#mail).
 - **PDF documents** in both interfaces: read them, and join, move, turn, delete and copy out pages, with PDFium built in, see [below](#pdf-documents).
+- **Word, Excel and PowerPoint files** in both interfaces, new and old formats, without Office, see [below](#word-excel-and-powerpoint).
 - **Cross-Platform & Architecture-Agnostic (`src/pascal/DNPLAT.PAS`)**:
   - **Windows** (`x86_64` / `i386` / `aarch64`): native Win32/Win64 Console API (`WriteConsoleOutputW` with Unicode CP437/CP866 glyph rendering, `ReadConsoleInputA` keyboard + mouse + wheel + resize, 64-bit `GetDiskFreeSpaceExA`, Win32 clipboard).
   - **Unix / Linux / macOS / FreeBSD** (`x86_64` / `aarch64` / any FPC target): raw `termios` VT100/xterm/kitty keyboard & SGR 1006 mouse + wheel + resize (`SIGWINCH` / `TIOCGWINSZ`), UTF-8 ANSI SGR alternate-screen differential renderer with zero `ncurses` dependency. On Linux, FPC produces a **statically linked ELF binary** (`ldd`: `not a dynamic executable`).
@@ -212,6 +213,30 @@ A program can only be started from a file, so `dn` unpacks these three, ELinks a
 - Protected documents ask for their password. When the author does not allow changes, `dn` does not change pages or copy them out.
 - Text and pictures on a page cannot be edited, and forms cannot be filled in. Scripts inside a document never run.
 
+### Word, Excel and PowerPoint
+
+![A workbook in the reader](docs/images/gui-excel.png)
+
+**F3** reads Word (`.docx`, `.doc`), Excel (`.xlsx`, `.xlsb`, `.xls`) and PowerPoint (`.pptx`, `.ppt`) files, their macro and template variants too, in the terminal and in the window. [office_oxide](https://github.com/yfedoseev/office_oxide) is linked into `dn` itself, so neither Office nor anything else has to be installed.
+
+Word and PowerPoint files become pages and have the keys of [PDF documents](#pdf-documents). F2 saves them as a PDF. A workbook shows its sheets:
+
+| | Key |
+| :--- | :--- |
+| Next or previous sheet, list of sheets | Tab, Shift+Tab, Alt+F1 |
+| Go to a cell, a range or a sheet, like `B12` or `B2:D9` | Ctrl+L |
+| To the end of the filled cells | Ctrl+arrows |
+| Choose cells, and see their sum | Shift+arrows, Ctrl+A |
+| Copy the chosen cells | Ctrl+C |
+| Find in all sheets | F7, Shift+F7 |
+| Follow a link | Enter |
+
+- These files can be **read, not changed**.
+- The pages look much like in Office, but lines and pages may break at other places. Charts, diagrams and shapes show their words, and pictures in the formats EMF, WMF and TIFF show their names. An old `.doc` shows few of its fonts and styles, with its pictures at the end.
+- A sheet shows the text, colours and results that the file holds. Nothing is calculated. A formula that was saved without a result shows itself, and dates are always written like 2026-12-27.
+- Files protected by a password cannot be opened, and neither can RTF and OpenDocument files.
+- The fonts inside \dn\ have Latin, Greek and Cyrillic letters. Others, like Arabic and Chinese, appear as \?\ on the pages. The terminal shows the letters of its code page, as with mail.
+
 ---
 
 ## Automated Verification
@@ -223,7 +248,7 @@ python3 tests/test_gui_cli.py dist/dn-linux-x86_64       # behaviour, needs no d
 python3 tests/test_gui_window.py dist/dn-linux-x86_64    # a real window
 ```
 
-They also drive the terminal interface in a pseudo-terminal, which on Windows needs `pywinpty`. Tests of searching, tags, metadata, web pages and mail are skipped when `dn` was built without those programs. The mail tests use servers on your own computer, need `openssl` for a certificate, and run against a real IMAP server where Dovecot is installed.
+They also drive the terminal interface in a pseudo-terminal, which on Windows needs `pywinpty`. Tests of searching, tags, metadata, web pages, mail, PDF documents and Office files are skipped when `dn` was built without those programs. The mail tests use servers on your own computer, need `openssl` for a certificate, and run against a real IMAP server where Dovecot is installed.
 
 The TUI is verified headlessly in real pseudo-terminals using [`tools/surfaces/dn_surface.py`](tools/surfaces/dn_surface.py) (powered by `surfacekit.py`):
 

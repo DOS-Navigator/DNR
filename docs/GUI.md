@@ -110,6 +110,26 @@ While you write, **F9** or **Ctrl+Enter** sends, **F5** attaches a file and **F2
 
 **Ctrl+Z** takes back any step, and nothing changes on the disk until you save with **F2** or **Shift+F2**. "Join into one PDF" in the File menu makes one document of the chosen files. The [README](../README.md#pdf-documents) has the limits.
 
+## Word, Excel and PowerPoint files
+
+**F3** opens them with [office_oxide](https://github.com/yfedoseev/office_oxide), which is part of `dn` itself. Word and PowerPoint files have pages and the keys of a PDF. They cannot be changed, and **F2** saves them as a PDF.
+
+![A Word file in the reader](images/gui-word.png)
+
+An Excel file shows its sheets. The line above the cells tells all about the chosen one: its text, formula, note and link.
+
+![A workbook in the reader](images/gui-excel.png)
+
+| Key | Action | Key | Action |
+| :--- | :--- | :--- | :--- |
+| Tab, Shift+Tab | Next, previous sheet | Shift+arrows, Ctrl+A | Choose cells and see their sum |
+| Alt+F1 | List of sheets, with the hidden ones | Ctrl+C | Copy, for a spreadsheet or as text |
+| Ctrl+L | Go to `B12`, `B2:D9` or a sheet | F7, Shift+F7 | Find, find again |
+| Ctrl+arrows | To the end of the filled cells | Enter | Follow the link |
+| Ctrl+Home, Ctrl+End | First, last cell | F8 | White paper, or the colours of the theme |
+
+The [README](../README.md#word-excel-and-powerpoint) has the limits.
+
 ## Themes and size
 
 **Ctrl+F9** changes the theme: Night Watch, Paper Chart, Classic Blue (the colours of DN 1.51) and High Contrast. The accent colour has one meaning everywhere: you are here. `dn --selftest` checks that text in every theme meets the WCAG AA contrast ratio.
@@ -151,10 +171,11 @@ The sources are in `src/pascal/gui`, in plain Free Pascal.
 | `dngtool.pas`, `dngmeta.inc`, `dngweb.inc` | Running fd, TMSU, ExifTool and ELinks, and the dialogs for them. `../TAGMETA.PAS` has those of the terminal interface |
 | `dngmail.pas`, `dngmbox.inc` | Accounts, passwords and messages through Himalaya, and the screens for them. `../MAILVIEW.PAS` has those of the terminal interface |
 | `dngpdf.pas`, `dngpages.inc` | PDF documents through PDFium, and the screens for them. `../PDFVIEW.PAS` has those of the terminal interface |
+| `dngsheet.pas`, `dngsheets.inc` | A workbook, and the screen for it. `../SHEETVW.PAS` has that of the terminal interface |
 | `dngpak.pas` | The programs carried inside the binary, see `tools/bundle` |
 | `dngcli.pas` | The command line |
 
-PDFium is a library inside the binary, made by `tools/bundle/pdf.py`. A damaged document must not take the file manager down with it, so `dn` starts itself a second time to read PDFs and talks to that process through a pipe.
+PDFium is a library inside the binary, made by `tools/bundle/pdf.py`. A damaged document must not take the file manager down with it, so `dn` starts itself a second time to read PDFs and talks to that process through a pipe. The same process reads Office files: `tools/bundle/office` lays out Word and PowerPoint files and hands them to PDFium as a PDF in memory.
 
 Each platform only has to show a pixel buffer and report events, so everything above that layer is the same code on every system. X11 is spoken directly over its socket, which keeps the Linux binary static.
 
