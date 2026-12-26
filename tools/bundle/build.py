@@ -1,0 +1,450 @@
+#!/usr/bin/env python3
+# reuse-override: compiles TMSU from source for ten platforms, it does not wrap its commands
+"""Builds the programs that dn carries inside itself, for any platform, on Linux x86_64.
+
+    python3 tools/bundle/build.py TARGET...     # writes build/tools/TARGET/{fd,tmsu,exiftool}.pak
+    python3 tools/bundle/build.py --list
+
+fd        The project's own release files, or built from source where there is none.
+TMSU      github.com/Foadsf/TMSU: the official version with fixes for Windows paths.
+          Built without its virtual file system, which dn does not use.
+ExifTool  The project's own files. For Windows they include Perl. For all other
+          systems a static Perl is built with perl-cross.
+
+Zig is the C compiler and linker for every target, so no SDK or sysroot is needed.
+Everything downloaded is pinned by SHA-256 or commit. ZIG and GO can name programs
+that are already there, DNR_DOWNLOADS a folder that already holds some of the files.
+Needed: gcc, make, patch, git, tar, and cargo with rustup for the two targets without fd releases.
+"""
+import hashlib
+import importlib.util
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import urllib.request
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+WORK = Path(os.environ.get("DNR_BUNDLE_WORK", ROOT / "build" / "bundle"))
+
+FD, EXIF, PERL, CROSS, GO = "10.5.2", "13.71", "5.42.0", "1.6.5", "1.25.7"
+TMSU_REPO, TMSU_COMMIT = "https://github.com/Foadsf/TMSU", "824c94638fa1200553e55bad8467eafe4c2c946b"
+FD_COMMIT = "b2a287b3993768e0ec52f0852916917f23fb2a38"
+
+FD_URL = f"https://github.com/sharkdp/fd/releases/download/v{FD}/"
+EXIF_URL = "https://downloads.sourceforge.net/project/exiftool/"
+FILES = {
+    f"Image-ExifTool-{EXIF}.tar.gz": (EXIF_URL, "1311af6c025f3bb998a73c874a29df5684e99b2aa2f6c6cac975fa5d287bff85"),
+    f"exiftool-{EXIF}_64.zip": (EXIF_URL, "5f3fbd6803f8e5850aa7c998e3d482b7c3cd6bd2729d642cfa3d7fd85953bd09"),
+    f"exiftool-{EXIF}_32.zip": (EXIF_URL, "7ca41832abf7fd2a0217ca5652dbfcd94e003cc8477074fb8b4eaf28d6e8ac8d"),
+    f"perl-{PERL}.tar.xz": ("https://www.cpan.org/src/5.0/",
+                            "73cf6cc1ea2b2b1c110a18c14bbbc73a362073003893ffcedc26d22ebdbdd0c3"),
+    f"perl-cross-{CROSS}.tar.gz": (f"https://github.com/arsv/perl-cross/releases/download/{CROSS}/",
+                                   "81130cd4b8c6d9eb2a1959f37d44391a46ad6a6794fc41fed5441f74e85e3dd0"),
+    f"go{GO}.linux-amd64.tar.gz": ("https://go.dev/dl/",
+                                   "12e6d6a191091ae27dc31f6efc630e3a3b8ba409baf3573d955b196fdf086005"),
+    f"fd-v{FD}-x86_64-unknown-linux-musl.tar.gz":
+        (FD_URL, "7e2d07fa2b8807642aaec67b7e2972a9fbe4db26fcb340a7372392db42b26694"),
+    f"fd-v{FD}-aarch64-unknown-linux-musl.tar.gz":
+        (FD_URL, "63ea52cb31586e6d98efa2f06d73d542f16c7d0c4af0f07b579aaf9714cf907a"),
+    f"fd-v{FD}-i686-unknown-linux-musl.tar.gz":
+        (FD_URL, "98e61a903fd3e58f92bc268e37b2cd0668195b9383d696693a1fca0b39d5a1f0"),
+    f"fd-v{FD}-arm-unknown-linux-musleabihf.tar.gz":
+        (FD_URL, "fb409ddd899e983a1141200ce94a93f3c10a809328ab7e5cb07162c675822f93"),
+    f"fd-v{FD}-aarch64-apple-darwin.tar.gz":
+        (FD_URL, "81bf98a16d3d7230e4a9123fcede243d71ea31a577113476ed43f1cdf4773162"),
+    f"fd-v{FD}-x86_64-apple-darwin.tar.gz":
+        (FD_URL, "0f02e6000a8c896cd254cf4dccc7da1e604e77a32c6783609eed5e4cb07785e3"),
+    f"fd-v{FD}-x86_64-pc-windows-msvc.zip":
+        (FD_URL, "7edac75ef96b7e9a01ebb251a21ee86ea365a09adcfb865f1ec3346a906153b6"),
+    f"fd-v{FD}-i686-pc-windows-msvc.zip":
+        (FD_URL, "71f6a859426fa23807d3c962114ceef3e57a20db0b85669c3c5c1a514cd67651"),
+}
+
+
+class T:
+    def __init__(self, zig, go, rust, gnu=None, exif=None, **goenv):
+        self.zig, self.rust, self.gnu, self.exif = zig, rust, gnu, exif
+        self.go = dict(zip(("GOOS", "GOARCH"), go.split("/")), **goenv)
+        self.exe = ".exe" if "windows" in zig else ""
+
+
+# Named as Free Pascal names them: the build scripts look for build/tools/<os>-<cpu>
+TARGETS = {
+    "linux-x86_64": T("x86_64-linux-musl", "linux/amd64", "x86_64-unknown-linux-musl", "x86_64-linux-musl"),
+    "linux-aarch64": T("aarch64-linux-musl", "linux/arm64", "aarch64-unknown-linux-musl", "aarch64-linux-musl"),
+    "linux-i386": T("x86-linux-musl", "linux/386", "i686-unknown-linux-musl", "i686-linux-musl"),
+    "linux-arm": T("arm-linux-musleabihf", "linux/arm", "arm-unknown-linux-musleabihf",
+                   "arm-linux-musleabihf", GOARM="7"),
+    "linux-powerpc64": T("powerpc64le-linux-musl", "linux/ppc64le", "powerpc64le-unknown-linux-musl",
+                         "powerpc64le-linux-musl"),
+    "freebsd-x86_64": T("x86_64-freebsd", "freebsd/amd64", "x86_64-unknown-freebsd", "x86_64-unknown-freebsd"),
+    "darwin-aarch64": T("aarch64-macos.11.0", "darwin/arm64", "aarch64-apple-darwin", "aarch64-apple-darwin"),
+    "darwin-x86_64": T("x86_64-macos.10.13", "darwin/amd64", "x86_64-apple-darwin", "x86_64-apple-darwin"),
+    "win64-x86_64": T("x86_64-windows-gnu", "windows/amd64", "x86_64-pc-windows-msvc", exif="64"),
+    "win32-i386": T("x86-windows-gnu", "windows/386", "i686-pc-windows-msvc", exif="32"),
+}
+
+# The parts of Perl's library that ExifTool can reach
+PERL_LIB = """AutoLoader.pm B.pm Carp.pm Carp Compress Config.pm Config_heavy.pl Cwd.pm Data Digest Digest.pm
+Encode Encode.pm Errno.pm Exporter Exporter.pm Fcntl.pm File/Basename.pm File/Copy.pm File/Find.pm File/Glob.pm File/GlobMapper.pm File/Path.pm
+File/Spec File/Spec.pm File/Temp.pm File/stat.pm FileHandle.pm IO IO.pm List Math MIME POSIX.pm PerlIO PerlIO.pm Scalar
+SelectSaver.pm Storable.pm Sub Symbol.pm Tie Time UNIVERSAL.pm Unicode/Normalize.pm XSLoader.pm _charnames.pm attributes.pm
+base.pm bigint.pm bytes.pm charnames.pm constant.pm encoding feature.pm fields.pm if.pm integer.pm lib.pm
+locale.pm mro.pm overload.pm overloading.pm parent.pm re.pm strict.pm unicore/Name.pl unicore/Name.pm utf8.pm vars.pm
+version version.pm warnings warnings.pm""".split()
+# What ExifTool loads. The Linux build tries them all; the files are the same everywhere.
+PERL_USES = """Compress::Zlib Data::Dumper Digest::MD5 Digest::SHA Encode Errno File::Glob File::Temp IO::Compress::RawDeflate
+IO::File IO::Uncompress::Bunzip2 IO::Uncompress::RawInflate Math::BigInt POSIX Storable Time::HiRes Time::Local Time::Piece
+Unicode::Normalize""".split()
+# Not needed; some want libraries or systems that are not there, and "re" cannot be linked statically
+PERL_WITHOUT = "DB_File,GDBM_File,NDBM_File,ODBM_File,SDBM_File,I18N-Langinfo,IPC-SysV,Sys-Syslog,Thread-Queue," \
+               "threads,threads-shared,Socket,XS-APItest,XS-Typemap,Hash-Util,Hash-Util-FieldHash,File-DosGlob," \
+               "re,Devel-Peek,PerlIO-mmap,PerlIO-via,Unicode-Collate,Sys-Hostname,Filter-Util-Call,Opcode"
+
+
+def run(cmd, log=None, **kw):
+    r = subprocess.run([str(c) for c in cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                       errors="replace", stdin=subprocess.DEVNULL, **kw)
+    if log:
+        Path(log).write_text(r.stdout)
+    if r.returncode:
+        lines = r.stdout.splitlines()
+        bad = [s for s in lines if re.search(r"error|undefined|no rule", s, re.I)][:25]
+        sys.exit("\n".join(["FAILED: " + " ".join(map(str, cmd)), *bad, "...", *lines[-15:]]))
+    return r.stdout
+
+
+def fetch(name):
+    url, sha = FILES[name]
+    path = Path(os.environ.get("DNR_DOWNLOADS", WORK / "downloads")) / name
+    if not path.exists():
+        print("downloading", url + name, flush=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        req = urllib.request.Request(url + name, headers={"User-Agent": "Wget/1.21"})
+        with urllib.request.urlopen(req, timeout=180) as r:
+            data = r.read()
+        if hashlib.sha256(data).hexdigest() != sha:
+            sys.exit(f"{name}: SHA-256 does not match")
+        path.write_bytes(data)
+    elif hashlib.sha256(path.read_bytes()).hexdigest() != sha:
+        sys.exit(f"{path}: SHA-256 does not match")
+    return path
+
+
+def unpack(name, into):
+    """Into a new folder, without the archive's top folder."""
+    if (into / ".unpacked").exists():
+        return into
+    shutil.rmtree(into, ignore_errors=True)
+    tmp = fresh(into.with_name(f"{into.name}.{os.getpid()}"))
+    src = fetch(name)
+    if src.suffix == ".zip":
+        with zipfile.ZipFile(src) as z:
+            z.extractall(tmp)
+    else:
+        with tarfile.open(src) as t:
+            t.extractall(tmp, filter="data")
+    top = list(tmp.iterdir())
+    if len(top) == 1 and top[0].is_dir():
+        top[0].rename(into)
+        tmp.rmdir()
+    else:
+        tmp.rename(into)
+    (into / ".unpacked").touch()
+    return into
+
+
+def checkout(repo, commit, into):
+    if not (into / ".git").exists():
+        into.mkdir(parents=True, exist_ok=True)
+        run(["git", "init", "-q", into])
+        run(["git", "-C", into, "fetch", "-q", "--depth", "1", repo, commit])
+        run(["git", "-C", into, "checkout", "-q", "--detach", "FETCH_HEAD"])
+    if run(["git", "-C", into, "rev-parse", "HEAD"]).strip() != commit:
+        sys.exit(f"{into} is not at {commit}")
+    return into
+
+
+def macos(name):
+    spec = importlib.util.spec_from_file_location("macos_" + name, ROOT / f"tools/macos/{name}.py")
+    mod = sys.modules[spec.name] = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def zig():
+    return macos("build").tool("ZIG")
+
+
+def script(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\n" + text + "\n")
+    path.chmod(0o755)
+    return path
+
+
+def fresh(p):
+    shutil.rmtree(p, ignore_errors=True)
+    p.mkdir(parents=True)
+    return p
+
+
+def licences(out, *parts):
+    """LICENSES.txt, which dn --licenses prints: (what it is, where its source is, the files with its terms)"""
+    text = ""
+    for what, source, files in parts:
+        text += f"{what}\nSource: {source}\n\n" + "\n".join(Path(f).read_text("utf-8").strip() + "\n" for f in files) + "\n"
+    (out / "LICENSES.txt").write_text(text, "utf-8")
+
+
+# ---- fd
+
+FREEBSD_RUST_LD = """# Rust's libc crate asks for these on FreeBSD; fd calls nothing in them and Zig has no stubs
+for a; do
+    shift
+    case "$a" in -lkvm|-lmemstat|-lprocstat|-ldevstat) ;; *) set -- "$@" "$a" ;; esac
+done
+exec "%s" "$@\""""
+
+
+def build_fd(name, t, out, cc):
+    asset = [f for f in FILES if f.startswith(f"fd-v{FD}-{t.rust}.")]
+    if asset:
+        exe = unpack(asset[0], WORK / f"fd-{name}") / ("fd" + t.exe)
+    else:
+        src = checkout("https://github.com/sharkdp/fd", FD_COMMIT, WORK / f"fd-src-{name}")
+        run(["rustup", "target", "add", t.rust], cwd=src)
+        if "freebsd" in t.zig:
+            cc = script(WORK / "cc" / (name + "-rust"), FREEBSD_RUST_LD % cc)
+        var = "CARGO_TARGET_" + t.rust.upper().replace("-", "_")
+        env = dict(os.environ, **{var + "_LINKER": str(cc), "CARGO_TARGET_DIR": str(WORK / f"fd-{name}")})
+        if "musl" in t.rust:
+            # Zig brings the C start files, Rust must not add its own
+            env[var + "_RUSTFLAGS"] = "-C link-self-contained=no -C target-feature=+crt-static"
+        run(["cargo", "build", "--release", "--locked", "--no-default-features", "--target", t.rust], cwd=src, env=env,
+            log=WORK / f"fd-{name}.log")
+        exe = WORK / f"fd-{name}" / t.rust / "release" / "fd"
+    shutil.copy2(exe, out / ("fd" + t.exe))
+    where = WORK / f"fd-{name}" if asset else src
+    licences(out, (f"fd {FD}", "https://github.com/sharkdp/fd", [where / "LICENSE-MIT"]))
+    return ["@fd" + t.exe]
+
+
+# ---- TMSU
+
+def tmsu_source(name):
+    """A copy for each target, without what the Windows version leaves out too: tags mounted as folders."""
+    src = WORK / f"tmsu-{name}"
+    shutil.rmtree(src, ignore_errors=True)
+    shutil.copytree(checkout(TMSU_REPO, TMSU_COMMIT, WORK / "tmsu-src"), src, ignore=shutil.ignore_patterns(".git"))
+    for f in ("cli/mount.go", "cli/unmount.go", "cli/vfs.go", "cli/commands.go", "vfs/fusevfs.go", "vfs/mtable.go"):
+        (src / f).unlink()
+    win = src / "cli/commands_windows.go"
+    text = win.read_text()
+    if "// +build windows" not in text:
+        sys.exit("TMSU changed: look at cli/commands_windows.go")
+    (src / "cli/commands_all.go").write_text(text.replace("// +build windows", ""))
+    win.unlink()
+    return src
+
+
+# Go names these system libraries in every macOS program with a C part. Zig has no stubs for them.
+TBD = """--- !tapi-tbd
+tbd-version: 4
+targets: [ x86_64-macos, arm64-macos ]
+install-name: '%s'
+exports:
+  - targets: [ x86_64-macos, arm64-macos ]
+    symbols: [ %s ]
+...
+"""
+
+
+def go_stubs(folder):
+    fw = folder / "CoreFoundation.framework"
+    fw.mkdir(parents=True, exist_ok=True)
+    (folder / "libresolv.tbd").write_text(
+        TBD % ("/usr/lib/libresolv.9.dylib", "_res_9_nclose, _res_9_ninit, _res_9_nsearch"))
+    # only used on iOS
+    (fw / "CoreFoundation.tbd").write_text(
+        TBD % ("/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", "_CFRelease"))
+    return folder
+
+
+def build_tmsu(name, t, out, cc):
+    src = tmsu_source(name)
+    if "macos" in t.zig:
+        stubs = go_stubs(WORK / "stubs")
+        cc = script(WORK / "cc" / (name + "-go"), f'exec "{cc}" -L"{stubs}" -F"{stubs}" "$@"')
+    go = Path(os.environ["GO"]) if os.environ.get("GO") else \
+        unpack(f"go{GO}.linux-amd64.tar.gz", WORK / "go") / "bin/go"
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GO")}
+    # Every target is little-endian, but this SQLite takes the __ppc__ of Clang for a big-endian machine
+    cflags = "-O2 -D_LARGEFILE64_SOURCE -DSQLITE_BYTEORDER=1234"
+    env.update(t.go, CC=str(cc), CGO_ENABLED="1", CGO_CFLAGS=cflags, GOFLAGS="-mod=mod -modcacherw",
+               GOTOOLCHAIN="local", GOPATH=str(WORK / "gopath"), GOCACHE=str(WORK / "gocache"))
+    run([go, "build", "-trimpath", "-ldflags", "-s -w -linkmode external", "-o", out / ("tmsu" + t.exe), "."], cwd=src,
+        env=env, log=WORK / f"tmsu-{name}.log")
+    mod = WORK / "gopath/pkg/mod"
+    licences(out, ("TMSU, with fixes for Windows and without its virtual file system",
+                   f"{TMSU_REPO}/tree/{TMSU_COMMIT}, built by tools/bundle/build.py of DNR", [src / "COPYING.md"]),
+             ("go-sqlite3, part of TMSU", "https://github.com/mattn/go-sqlite3",
+              list(mod.glob("github.com/mattn/go-sqlite3@*/LICENSE"))),
+             ("Go cryptography, part of TMSU", "https://golang.org/x/crypto", list(mod.glob("golang.org/x/crypto@*/LICENSE"))))
+    return ["@tmsu" + t.exe]
+
+
+# ---- ExifTool
+
+READELF_FOR_MACHO = r"""# perl-cross reads the size of a variable from an ELF symbol table; this gives it for macOS
+"%s" -S -o try.s try.c 2>/dev/null; sed -n \
+  -e 's/^[[:space:]]*\.zerofill .*,_foo,\([0-9]*\),.*/ 1: 00000000 \1 OBJECT foo/p' \
+  -e 's/^[[:space:]]*\.comm[[:space:]]*_foo,\([0-9]*\).*/ 1: 00000000 \1 OBJECT foo/p' try.s"""
+
+
+CPP_STDIN = """# Zig forgets the target when it reads from standard input
+t=$(mktemp -d) && cat > "$t/stdin.c" && "%s" -E "$t/stdin.c"
+s=$?; rm -r "$t"; exit $s"""
+
+
+def build_perl(name, t, zigexe):
+    """A static Perl with the modules ExifTool uses. Returns its source folder."""
+    src = WORK / f"perl-{name}"
+    b = WORK / f"bin-{name}"
+    mac = "macos" in t.zig
+    # Perl shows its build date, which Zig forbids unless told otherwise
+    cc = script(b / "cc", f'exec "{zigexe}" cc -target {t.zig} -Wno-date-time "$@"')
+    cpp = script(b / "cpp", CPP_STDIN % cc)
+    ar = script(b / "ar", f'exec "{zigexe}" ar "$@"')
+    ranlib = script(b / "ranlib", f'exec "{zigexe}" ranlib "$@"')
+    readelf = script(b / "readelf", READELF_FOR_MACHO % cc) if mac else "readelf"
+    order = "1234" if name in ("linux-i386", "linux-arm") else "12345678"
+    flags = [f"--target={t.gnu}", f"--with-cc={cc}", f"--with-cpp={cc} -E", f"--with-ranlib={ranlib}",
+             f"--with-readelf={readelf}", "--with-objdump=objdump", "--host-cc=gcc", f"-Dar={ar}", "-Dnm=nm",
+             f"-Dreadelf={readelf}", f"-Dbyteorder={order}", f"-Dcppstdin={cpp}", "-Uusedl", "--all-static", "--prefix=/dnr",
+             f"--disable-mod={PERL_WITHOUT}", "-Doptimize=-O2 -fno-strict-aliasing", "-Aldflags=-s"]
+    # ExifTool does without locales, and every C library writes the name of a mixed one differently
+    ccflags = "-DNO_LOCALE"
+    if "linux" in t.zig:
+        ccflags += " -D_GNU_SOURCE"
+    else:
+        # perl-cross does not look for these, it has them written down for Linux only
+        flags += [f"-D{k}=define" for k in ("d_nanosleep", "d_voidsig", "d_clock", "d_clock_gettime", "d_clock_getres",
+                                            "d_fcntl_can_lock", "usemallocwrap")]
+        flags += ["-Dst_ino_size=8", "-Dst_ino_sign=1", "-Dlibswanted=m"]
+    if mac:
+        flags += ["-Dosname=darwin"]
+        ccflags += " -DPERL_DARWIN -DTIME_HIRES_CLOCKID_T"
+    if "freebsd" in t.zig:
+        flags += ["-Dosname=freebsd"]
+    flags += ["-Accflags=" + ccflags]  # once: perl-cross keeps only the last -A of a name
+    done = src / ".complete"
+    if done.exists() and done.read_text().splitlines() == flags:
+        return src
+    shutil.rmtree(src, ignore_errors=True)
+    unpack(f"perl-{PERL}.tar.xz", src)
+    run(["tar", "xf", fetch(f"perl-cross-{CROSS}.tar.gz"), "-C", src, "--strip-components=1"])
+    # The error numbers must come from the target's headers, not from /usr/include
+    errno = src / "ext/Errno/Errno_pm.PL"
+    errno.chmod(0o644)
+    errno.write_text(errno.read_text().replace("$^O eq 'linux'", "$^O eq 'not here'"))
+    env = dict(os.environ, LC_ALL="C")
+    run(["./configure", *flags], cwd=src, env=env, log=WORK / f"perl-{name}-configure.log")
+    run(["make", f"-j{os.cpu_count()}"], cwd=src, env=env, log=WORK / f"perl-{name}-make.log")
+    # perl-cross links the compiled modules, but leaves their .pm files where they are until "make install"
+    mods = re.search(r"(?m)^fullpath_static_ext='([^']*)'", (src / "config.sh").read_text())[1].split()
+
+    def modules(d):
+        (src / d / "pm_to_blib").unlink(missing_ok=True)
+        run(["make", "-C", d, "PERL_CORE=1", "LIBPERL=libperl.a", "LINKTYPE=static"], cwd=src, env=env)
+
+    with ThreadPoolExecutor() as pool:
+        list(pool.map(modules, mods))
+    done.write_text("\n".join(flags))
+    return src
+
+
+def copy_perl_lib(src, dst):
+    for item in PERL_LIB:
+        p = src / "lib" / item
+        if item == "re.pm":  # its flags work without the compiled part
+            (dst / item).write_bytes((src / "ext/re/re.pm").read_bytes())
+            continue
+        if p.is_dir():
+            files = [f for f in p.rglob("*") if f.suffix in (".pm", ".pl", ".al", ".ix")]
+        elif p.exists():
+            files = [p]
+        else:
+            print("  not in this Perl:", item)
+            continue
+        for f in files:
+            to = dst / f.relative_to(src / "lib")
+            to.parent.mkdir(parents=True, exist_ok=True)
+            text = f.read_bytes()
+            # without its manual a module is a fraction of the size
+            if f.name not in ("Config_heavy.pl", "Name.pl"):
+                text = re.sub(rb"(?ms)^=(?!cut\b)[a-zA-Z]\w*.*?(^=cut\b[^\n]*\n|\Z)", b"\n", text)
+            to.write_bytes(text)
+
+
+def build_exiftool(name, t, out, zigexe):
+    terms = unpack(f"perl-{PERL}.tar.xz", WORK / "perl-terms")
+    licences(out, (f"ExifTool {EXIF}, by Phil Harvey, under the same terms as Perl", "https://exiftool.org", []),
+             ("Perl", "https://www.cpan.org/src/5.0/" if not t.exif else
+              "https://strawberryperl.com, see Licenses_Strawberry_Perl.zip beside this file in exiftool_files",
+              [terms / "Artistic", terms / "Copying"]))
+    if t.exif:
+        src = unpack(f"exiftool-{EXIF}_{t.exif}.zip", WORK / f"exiftool-{name}")
+        shutil.copy2(src / "exiftool(-k).exe", out / "exiftool.exe")
+        shutil.copytree(src / "exiftool_files", out / "exiftool_files")
+        return ["@exiftool.exe"]
+    exif = unpack(f"Image-ExifTool-{EXIF}.tar.gz", WORK / f"exiftool-{name}")
+    perl = build_perl(name, t, zigexe)
+    shutil.copy2(perl / "perl", out / "perl")
+    shutil.copy2(exif / "exiftool", out / "exiftool")
+    shutil.copytree(exif / "lib", out / "lib", ignore=shutil.ignore_patterns("*.pod"))
+    copy_perl_lib(perl, out / "perllib")
+    if name == "linux-x86_64":
+        run([out / "perl", "-f", "-I", out / "perllib", *["-M" + m for m in PERL_USES], "-e", "1"])
+        if run([out / "perl", "-f", "-I", out / "perllib", "-I", out / "lib", out / "exiftool", "-ver"]).strip() != EXIF:
+            sys.exit("ExifTool does not run")
+    # -f: no site customisation; the two folders come before the compiled-in ones, which do not exist
+    return ["@perl", "-f", "-I", "@perllib", "-I", "@lib", "@exiftool"]
+
+
+def build(name):
+    t = TARGETS[name]
+    z = zig()
+    cc = script(WORK / "cc" / name, f'exec "{z}" cc -target {t.zig} "$@"')
+    dst = ROOT / "build/tools" / name
+    dst.mkdir(parents=True, exist_ok=True)
+    for tool, make in (("fd", lambda o: build_fd(name, t, o, cc)), ("tmsu", lambda o: build_tmsu(name, t, o, cc)),
+                       ("exiftool", lambda o: build_exiftool(name, t, o, z))):
+        out = fresh(WORK / "out" / name / tool)
+        start = make(out)
+        if name == "darwin-aarch64" and not all(
+                s.signed for s in macos("macho").slices((out / start[0][1:]).read_bytes())):
+            sys.exit(f"{tool} is not signed, and Apple Silicon starts nothing that is not")
+        print(run([sys.executable, HERE / "pack.py", "pack", dst / (tool + ".pak"), out, *start]).strip(), flush=True)
+
+
+def main():
+    if sys.argv[1:] == ["--list"] or len(sys.argv) < 2:
+        print("\n".join(TARGETS))
+        return
+    for n in sys.argv[1:]:
+        if n not in TARGETS:
+            sys.exit(f"{n} is not one of: " + " ".join(TARGETS))
+    for n in sys.argv[1:]:
+        build(n)
+
+
+if __name__ == "__main__":
+    main()

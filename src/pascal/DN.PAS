@@ -164,7 +164,7 @@ uses
      XDblWnd,
      Histries,
 {$IF DEFINED(MSWINDOWS) OR DEFINED(UNIX)}
-     dngcli,   { graphical and command-line interfaces }
+     dngcli,   { the command line, and the graphical interface }
 {$ENDIF}
      CCalc;
 
@@ -968,6 +968,28 @@ begin
   Close(F);
 end;
 {$ENDIF}
+
+{ Shows the folders named on the command line }
+procedure OpenStartPaths;
+var
+  W: PDoubleWindow;
+
+  procedure Show(P: PFilePanel; Dir: string);
+  begin
+    if (Dir = '') or (P = nil) then Exit;
+    if not (Dir[Length(Dir)] in ['\', '/']) then Dir := Dir + {$IFDEF FPC}DirectorySeparator{$ELSE}'\'{$ENDIF};
+    Message(P, evCommand, cmFindGotoFile, @Dir);
+  end;
+
+begin
+  if StartPath[1] = '' then Exit;
+  W := Message(@MyApplication, evBroadcast, cmLookForPanels, nil);
+  if W = nil then Exit;
+  Show(W^.RPanel, StartPath[2]);
+  Show(W^.LPanel, StartPath[1]);
+  if W^.LeftView^.GetState(sfVisible) then W^.LeftView^.Select;
+end;
+
 begin
 {$IF DEFINED(MSWINDOWS) OR DEFINED(UNIX)}
   DispatchInterface; { returns only when the terminal interface is wanted }
@@ -977,15 +999,16 @@ begin
   begin
     WriteLn('DOS Navigator Revived (DNR) ' + VersionName + ' [' +
             {$IFDEF FPC}{$I %FPCTARGETOS%} + '-' + {$I %FPCTARGETCPU%}{$ELSE}'DOS'{$ENDIF} + ']');
+{$IF DEFINED(MSWINDOWS) OR DEFINED(UNIX)}
+    PrintCommandHelp;
+{$ELSE}
     WriteLn('Usage: dn [options]');
+{$ENDIF}
     WriteLn('  /?, -h, --help  Display this help message');
     WriteLn('  -v, --version   Display version and target info');
     WriteLn('  /C<file>        Specify configuration file');
     WriteLn('  /S<dir>         Specify swap directory');
     WriteLn('  /P<file>        Specify palette file');
-{$IF DEFINED(MSWINDOWS) OR DEFINED(UNIX)}
-    PrintCommandHelp;
-{$ENDIF}
     Halt(0);
   end;
   if (FindParam('-V') > 0) or (FindParam('--VERSION') > 0) then
@@ -1102,6 +1125,7 @@ begin
    begin
     if (Message( @MyApplication, evBroadcast, cmLookForPanels, NIL ) = NIL)
        then Message( @MyApplication, evCommand, cmFirstTimePanel, NIL );
+    OpenStartPaths;
 
     FreeStr[1] := Char(FindParam('/P'));
     if (FreeStr[1] > #0) then LoadPalFromFile(Copy(ParamStr(Byte(FreeStr[1])), 3, 255));

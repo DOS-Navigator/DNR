@@ -22,11 +22,11 @@ uses dngfs;
 const
   GuiVersion = '1.0';
 
-{ What is wrong with the arguments after "gui"; '' when nothing is. Asked before
+{ What is wrong with the arguments for the GUI; '' when nothing is. Asked before
   the program leaves the console, where the message can still be read. }
 function GuiArgsError(const A: TStrings_): AnsiString;
 
-{ A holds the arguments after "gui". Returns the process exit code. }
+{ A holds the arguments for the GUI. Returns the process exit code. }
 function RunGui(const A: TStrings_): Integer;
 
 implementation
@@ -117,7 +117,9 @@ type
     JobSrcs: TStrings_;
     Errs: TStrings_;
     ErrTitle: AnsiString;
-    FindStack: TStrings_;
+    FindStack: TStrings_;                { folders still to read, when there is no fd }
+    FindProc: TProc;
+    FindWhy: AnsiString;
     Found: TStrings_;
     FindMask, FindRoot, FindNow: AnsiString;
     FindOn: Boolean;
@@ -233,6 +235,7 @@ type
     procedure JobDone;
     procedure StartFind;
     procedure FindTick;
+    procedure FindStop;
     procedure Shell(const Cmd: AnsiString);
     procedure ShellTick;
     procedure ShowDoc(const Path: AnsiString; Edit: Boolean);
@@ -1445,7 +1448,7 @@ begin
       begin
         Ov := ovFind;
         InputSet(Inp, '');
-        Found := nil; FindStack := nil; FindOn := False; FindMask := '';
+        FindStop; Found := nil; FindMask := '';
         FindRoot := P[Act].Path;
         List := 0; ListTop := 0;
       end;
@@ -2020,7 +2023,7 @@ begin
   if Headless then begin Win := THeadless.Create; Win.Scale := Sc end else Win := CreateNativeWindow;
   if not Win.Open('DOS Navigator', HW, HH) then
   begin
-    WriteLn(StdErr, 'dn gui: ', Win.Error, '.');
+    WriteLn(StdErr, 'dn: ', Win.Error, '.');
     WriteLn(StdErr, 'Run "dn" without arguments for the terminal interface.');
     Exit(1);
   end;

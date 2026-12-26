@@ -48,10 +48,10 @@ jobs:
             "$f" --version
           done
 
-      # exiftool only, because TMSU has to be built; the tag tests are skipped
       - name: Test the command line and the GUI
+        env:
+          DNR_REQUIRE_TOOLS: "1"
         run: |
-          brew install exiftool || echo "::warning::no ExifTool, so the metadata tests are skipped"
           python3 tests/test_gui_cli.py "dist/${{ matrix.binary }}"
           python3 tests/test_gui_window.py "dist/${{ matrix.binary }}" window-shots
 

@@ -182,7 +182,7 @@ const
 
 implementation
 uses DNApp, Advance, Startup, Memory, DnMessages, HistList, Commands,
-     RStrings, FlPanel, FViewer, MicroEd, Tree, xTime, DnUtil;
+     RStrings, FlPanel, FViewer, MicroEd, Tree, xTime, DnUtil, DnPlat, TagMeta;
 
 const
   LowMemSize = $6000;  {Local setting}
@@ -220,7 +220,7 @@ begin
  II := ExecResource(dlgFileFind, FindRec);
  if II = cmCancel then Exit;
  ConfigModified := On;
- FindRec.Mask := DelSpaces(FindRec.Mask);
+ if not FdReady then FindRec.Mask := DelSpaces(FindRec.Mask);
  if FindRec.Mask = '' then FindRec.Mask := x_x;
  AMask := FindRec.Mask;
  New(Files, Init);
@@ -233,7 +233,10 @@ begin
  BB := FindFiles(Files, Directories, FindRec, PInfo);
  Desktop^.Delete(PInfo); Dec(SkyEnabled);
  Dispose(PInfo, Done);
- if not BB then MessageBox(^C+GetString(dlNoFilesFound), nil, mfError + mfOkButton);
+ if not BB then
+  if FdError <> '' then MessageBox(^C+FdError, nil, mfError + mfOkButton)
+   else MessageBox(^C+GetString(dlNoFilesFound), nil, mfError + mfOkButton);
+ FdStop;
 end;
 
 function ParseTime(S: String): LongInt;
@@ -423,6 +426,84 @@ Skip:
  end;
 
 
+{ The same search done by fd: whole names instead of 8.3, all processors at once }
+ procedure SearchFd(const Root: PathStr; OneDisk: Boolean);
+  var I, J: LongInt;
+      Over: Boolean;
+      S, Dir: String;
+      SR: SearchRec;
+      PDir: PString;
+
+  function Holds: Boolean;
+    var F: TDOSStream;
+  begin
+    if PInfo <> nil then PInfo^.Write(1, Cut(S, 50));
+    F.Init(S, stOpenRead);
+    Holds := (F.Status = stOK) and
+             ( FViewer.SearchFileStr(@F, FindRec.What, 0,
+                                     FindRec.Options and 2 <> 0,
+                                     Off,
+                                     FindRec.Options and 8 <> 0, Off) >= 0 );
+    F.Done;
+  end;
+
+  procedure Breathe;
+  begin
+    if not TimerExpired(T) then Exit;
+    DispatchEvents;
+    if PInfo <> nil then PInfo^.DrawView;
+    NewTimer(T, 1);
+  end;
+
+ begin
+  if CancelSearch or not MemOK then Exit;
+  if PInfo <> nil then PInfo^.Write(1, Cut(Root, 50));
+  if not FdStart(Root, FindRec.Mask, FindRec.Options and ffoRecursive <> 0, OneDisk) then Exit;
+  PDir := nil;
+  I := 0;
+  repeat
+   Over := FdDone;
+   while (I < FdCount) and not CancelSearch and MemOK do
+   begin
+    S := FdName(I); Inc(I);
+    J := Length(S);
+    while (J > 0) and not (S[J] in ['\', '/']) do Dec(J);
+    if J = 0 then Continue;
+    Dir := Copy(S, 1, J);
+    DosError := 0;
+    FindFirst(S, $FF and not VolumeID, SR);
+    if DosError = 0 then
+     begin
+      if (not Security or (SR.Attr and Hidden = 0))
+       and ((FindRec.Options and ffoAdvanced = 0) or (SR.Time >= DateAfter)
+            and (SR.Time <= DateBefore) and (SR.Size >= SizeGreat) and
+            (SR.Size <= SizeLess) and ((Attr = 0) or (SR.Attr and Attr <> 0)))
+       and ((FindRec.What = '') or (SR.Attr and Directory = 0) and Holds) then
+       begin
+        if (PDir = nil) or (PDir^ <> Dir) then
+         begin
+          if PDir <> nil then Directories^.Insert(PDir);
+          PDir := NewStr(Dir);
+         end;
+        if Pnl = nil then InitPanel;
+        if Pnl <> nil then Message(Pnl, evCommand, cmInsertFile,
+                                   NewFileRec(Copy(S, J + 1, 255), SR.Size, SR.Time, SR.Attr, PDir));
+        Files^.AddFile(S, SR.Size, SR.Size, SR.Time, SR.Attr);
+        if PInfo <> nil then PInfo^.Bottom := ItoS(Files^.Files) + FF;
+       end;
+     end;
+    Dos.FindClose(SR);
+    Breathe;
+   end;
+   Breathe;
+   if not Over then PlatSleepMs(5);
+  until Over or CancelSearch or not MemOK;
+  if PDir <> nil then Directories^.Insert(PDir);
+  if not MemOK then Drv^.NoMemory := True;
+  DosError := 0;
+  if PInfo <> nil then PInfo^.DrawView;
+ end;
+
 function SlowDrive(C: Char): Boolean;
 begin
   case C of
@@ -470,6 +551,27 @@ begin
  FSplit(FN, Dr, Nm, Xt);}
  GetDir(0, FN); UpStr(FN);
  if FN[Length(FN)] <> '\' then FN := FN + '\';
+ if FdReady then
+  begin
+   GetDir(0, FN);
+{$IFDEF UNIX}
+   case FindRec.Where of
+    1: SearchFd(FN, Off);
+    2: SearchFd('/', Off);
+    else SearchFd('/', On);
+   end;
+{$ELSE}
+   if not (FN[Length(FN)] in ['\', '/']) then FN := FN + '\';
+   case FindRec.Where of
+    1: SearchFd(FN, Off);
+    2: for C := 'A' to 'Z' do
+         if ValidDrive(C) then
+           if (C = UpCase(FN[1])) or (not SlowDrive(C)) then SearchFd(C + ':\', Off);
+    else SearchFd(Copy(FN, 1, 3), Off);
+   end;
+{$ENDIF}
+  end
+ else
  case FindRec.Where of
   1: SearchData(FN);
   2: for C := 'A' to 'Z' do

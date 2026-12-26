@@ -1,11 +1,11 @@
 # The graphical interface
 
-`dn gui` opens DOS Navigator Revived in a window. It is the same file as the terminal interface: nothing to install, and no toolkit, font or graphics driver to depend on.
+`dn --gui` opens DOS Navigator Revived in a window. It is the same file as the terminal interface: nothing to install, and no toolkit, font or graphics driver to depend on.
 
 ```text
-dn gui                    open where you left off
-dn gui LEFT RIGHT         open two folders
-dn gui --theme chart      night, chart, classic or contrast
+dn --gui                    open where you left off
+dn --gui LEFT RIGHT         open two folders, absolute or relative
+dn --gui --theme chart      night, chart, classic or contrast
 ```
 
 A copy or link of the binary with `gui` in its name, such as `dn-gui.exe`, opens the window directly.
@@ -36,9 +36,13 @@ The mouse works too, and calls the same commands.
 
 ![Command search](images/gui-commands.png)
 
+## Finding files
+
+**Alt+F7** searches the folder and everything below it with the built-in [fd](https://github.com/sharkdp/fd). Type part of a name, or patterns such as `*.jpg;*.png`, and add conditions if you need them: `size:+2M`, `size:-10k`, `newer:7d`, `older:2026-01-31`, `type:folder`, `-old*` to leave names out, or `re:` before a regular expression. Hidden and git-ignored files are included.
+
 ## Tags and metadata
 
-With [TMSU](https://tmsu.org) and [ExifTool](https://exiftool.org) installed, the GUI can label files and edit what is stored inside them. The [README](../README.md#tags-and-metadata) explains where both are kept.
+[TMSU](https://tmsu.org) and [ExifTool](https://exiftool.org) are built in: the GUI can label files and edit what is stored inside them. The [README](../README.md#search-tags-and-metadata) explains where both are kept.
 
 ![Tags and metadata](images/gui-tags-metadata.png)
 
@@ -46,9 +50,10 @@ With [TMSU](https://tmsu.org) and [ExifTool](https://exiftool.org) installed, th
 - **Alt+F12** or **Alt+F6** finds files by tag. Tab completes a tag. Queries can use `and`, `or`, `not` and comparisons: `boat and year > 2020`.
 - **Shift+F12** or **Alt+F3** shows metadata. Type to filter, Enter changes a value, Del clears it, F8 removes everything and F9 goes back to the previous version. With several files a change applies to all of them.
 - **F9** in the panels previews the metadata of files that are not text.
+
 ## Themes and size
 
-**Ctrl+F9** changes the theme: Night Watch, Paper Chart, Classic Blue (the colours of DN 1.51) and High Contrast. The accent colour has one meaning everywhere: you are here. `dn selftest` checks that text in every theme meets the WCAG AA contrast ratio.
+**Ctrl+F9** changes the theme: Night Watch, Paper Chart, Classic Blue (the colours of DN 1.51) and High Contrast. The accent colour has one meaning everywhere: you are here. `dn --selftest` checks that text in every theme meets the WCAG AA contrast ratio.
 
 **Ctrl+=** and **Ctrl+-** change the text size, on top of the scaling of the display.
 
@@ -84,8 +89,9 @@ The sources are in `src/pascal/gui`, in plain Free Pascal.
 | `dngapp.pas`, `dngover.inc`, `dngview.inc` | Panels, dialogs, viewer and editor |
 | `dngcmd.pas`, `dngtheme.pas` | The command table (keys, menus and help come from it) and the themes |
 | `dngfs.pas`, `dngjob.pas` | Files, trash, copy and move |
-| `dngtool.pas`, `dngmeta.inc` | TMSU and ExifTool, and the dialogs for them. `../TAGMETA.PAS` has those of the terminal interface |
-| `dngcli.pas` | `dn ls`, `dn cp` and the other commands |
+| `dngtool.pas`, `dngmeta.inc` | Running fd, TMSU and ExifTool, and the dialogs for them. `../TAGMETA.PAS` has those of the terminal interface |
+| `dngpak.pas` | The programs carried inside the binary, see `tools/bundle` |
+| `dngcli.pas` | The command line |
 
 Each platform only has to show a pixel buffer and report events, so everything above that layer is the same code on every system. X11 is spoken directly over its socket, which keeps the Linux binary static.
 
@@ -94,5 +100,5 @@ Each platform only has to show a pixel buffer and report events, so everything a
 ```sh
 python3 tests/test_gui_cli.py dist/dn-linux-x86_64       # behaviour, any system
 python3 tests/test_gui_window.py dist/dn-linux-x86_64    # a real window
-dn gui --headless 1280x800 LEFT RIGHT --script down space f5 shot:copy.png
+dn --gui --headless 1280x800 LEFT RIGHT --script down space f5 shot:copy.png
 ```

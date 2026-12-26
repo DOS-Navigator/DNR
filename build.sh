@@ -41,6 +41,24 @@ OUT_BIN="${OUT_DIR}/dn-${TARGET_OS}-${TARGET_CPU}${EXE_EXT}"
 
 mkdir -p "$HOST_DIR" "$UNIT_DIR" "$OUT_DIR"
 
+# fd, TMSU and ExifTool, packed by tools/bundle/build.py, become part of the binary.
+TOOLS_DIR="build/tools/${TARGET_OS}-${TARGET_CPU}"
+TOOLS_FLAGS=""
+if [ -f "${TOOLS_DIR}/fd.pak" ]; then
+    # TOOLS_AS assembles for the target, when that is not this system
+    if [ "$TARGET_OS" = "darwin" ]; then
+        python3 tools/bundle/pack.py macho "$TOOLS_DIR" "${TOOLS_DIR}/dn_tools.s"
+        ${TOOLS_AS:-cc -c} -o "${TOOLS_DIR}/dn_tools.o" "${TOOLS_DIR}/dn_tools.s"
+    else
+        python3 tools/bundle/pack.py elf "$TOOLS_DIR" "${TOOLS_DIR}/dn_tools.s"
+        ${TOOLS_AS:-as} -o "${TOOLS_DIR}/dn_tools.o" "${TOOLS_DIR}/dn_tools.s"
+    fi
+    TOOLS_FLAGS="-dDN_TOOLS -Fo${TOOLS_DIR}"
+elif [ "${1:-}" != "resources" ]; then
+    echo "NOTE: ${TOOLS_DIR} is empty, so this dn will not carry fd, TMSU and ExifTool."
+    echo "      tools/bundle/build.py makes them."
+fi
+
 MACOS_FLAGS=""
 if [ "$HOST_OS" = "darwin" ] && command -v xcrun >/dev/null 2>&1; then
     MACOS_SDK="$(xcrun --show-sdk-path 2>/dev/null || true)"
@@ -105,7 +123,9 @@ fi
 if [ "${1:-}" = "resources" ]; then exit 0; fi
 
 echo "=== [4/4] Compiling monolithic DOS Navigator (${OUT_BIN}) ==="
-"$CROSS_FPC" -T"$TARGET_OS" -P"$TARGET_CPU" $FPC_COMMON -dEMBED_RESOURCES $EXTRA_FPCFLAGS -FU"$UNIT_DIR" -o"$OUT_BIN" src/pascal/DN.PAS
+# Free Pascal does not notice that a define changed
+rm -f "${UNIT_DIR}"/dngpak.*
+"$CROSS_FPC" -T"$TARGET_OS" -P"$TARGET_CPU" $FPC_COMMON -dEMBED_RESOURCES $TOOLS_FLAGS $EXTRA_FPCFLAGS -FU"$UNIT_DIR" -o"$OUT_BIN" src/pascal/DN.PAS
 cp -f "$OUT_BIN" "build/dn${EXE_EXT}"
 
 echo "=== Build succeeded ==="
