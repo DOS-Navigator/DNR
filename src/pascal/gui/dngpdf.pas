@@ -116,6 +116,7 @@ const
 {$LINKLIB dnrpdf, static}
 {$IFDEF FREEBSD}
   { the library was made without the C library of the system, which has one to link }
+  {$LINKLIB m, static}
   {$LINKLIB c, static}
 {$ENDIF}
 
