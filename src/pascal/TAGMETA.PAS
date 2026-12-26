@@ -19,6 +19,7 @@ interface
 procedure CM_Tags(AFP: Pointer);
 procedure CM_FindTag(AFP: Pointer);
 procedure CM_Metadata(AFP: Pointer);
+procedure CM_WebPage(AFP: Pointer);
 { Between these, text in memory is UTF-8 as in the units of the GUI }
 procedure U8On;
 procedure U8Off;
@@ -43,10 +44,11 @@ implementation
 uses
 {$IFDEF MSWINDOWS} Windows, {$ENDIF}
   SysUtils, Objects, Advance, DnHelp, Drivers, Views, Dialogs, Scroller, DnApp, DnMessages,
-  Commands, FilesCol, FlPanelX, FlTools, Drives, DnPlat, dngfs, dngtool;
+  Commands, FilesCol, FlPanelX, FlTools, Drives, DnPlat, DnUtil, dngfs, dngtool;
 
 const
   hsTagQuery = 150;
+  hsWebAddress = 151;
 
   tcFirst  = 11120;
   tcEdit   = 11120;
@@ -503,7 +505,9 @@ begin
   Result := ToolPath(T) <> '';
   U8Off;
   if not Result then
-    if T = tlTmsu then Fail_(Tr('Tags need TMSU, which is not installed. Get it at tmsu.org',
+    if T = tlWeb then Fail_(Tr('Web pages need ELinks, which is not installed. Get it at github.com/rkd77/elinks',
+                               'Для веб-страниц нужна программа ELinks: github.com/rkd77/elinks'))
+    else if T = tlTmsu then Fail_(Tr('Tags need TMSU, which is not installed. Get it at tmsu.org',
                                 'Для меток нужна программа TMSU: tmsu.org'))
     else Fail_(Tr('Metadata needs ExifTool, which is not installed. Get it at exiftool.org',
                   'Для метаданных нужна программа ExifTool: exiftool.org'));
@@ -754,6 +758,50 @@ begin
 end;
 
 { ---- Shift-F12 ---- }
+
+{ ---- Ctrl-F12 ---- }
+
+{ The page under the cursor, or an address, in ELinks. It has the whole screen until it ends. }
+procedure CM_WebPage(AFP: Pointer);
+var
+  P: PFilePanelRoot absolute AFP;
+  Dir, Url, Why: AnsiString;
+  PF: PFileRec;
+  Q: ShortString;
+  Args: TStrings_;
+  Code: Integer;
+begin
+  if not Ready(tlWeb) then Exit;
+  Url := '';
+  U8On;
+  Dir := HomeDir;
+  if (P^.Drive <> nil) and (P^.Drive^.DriveType in [dtDisk, dtTemp, dtFind, dtList]) then
+  begin
+    if P^.Drive^.DriveType = dtDisk then Dir := FullPath(FromPanel(P^.DirectoryName), '');
+    if (P^.Files <> nil) and (P^.ScrollBar^.Value >= 0) and (P^.ScrollBar^.Value < P^.Files^.Count) then
+    begin
+      PF := P^.Files^.At(P^.ScrollBar^.Value);
+      if (PF <> nil) and (PF^.Owner <> nil) and (PF^.Attr and faDirectory = 0) and IsWebPage(FromPanel(FileRecName(PF))) then
+        Url := FileUrl(FullPath(FromPanel(MakeNormName(PF^.Owner^, FileRecName(PF))), ''));
+    end;
+  end;
+  U8Off;
+  Q := '';
+  while Url = '' do
+  begin
+    if InputBox(Tr(' Web page ', ' Веб-страница '), Tr('~A~ddress', '~А~дрес'), Q, 200, hsWebAddress) <> cmOK then Exit;
+    if Q = '' then Exit;
+    U8On;
+    Url := WebAddress(FromDos(Q), Dir, Why);
+    U8Off;
+    if Url = '' then Fail_(Tr(Why, 'Это не адрес. Пример: example.com'));
+  end;
+  U8On; Args := WebHereArgs(Url); U8Off;
+  LeaveScreen;
+  U8On; Code := ToolHere(tlWeb, Args, Dir); U8Off;
+  ReturnToScreen;
+  if Code < 0 then Fail_(Tr('ELinks could not be started', 'Не удалось запустить ELinks'));
+end;
 
 procedure CM_Metadata(AFP: Pointer);
 var

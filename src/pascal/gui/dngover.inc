@@ -462,6 +462,12 @@ begin
       end;
     prFindText: begin FindStr := X; if X <> '' then FindInDoc(False) end;
     prShell: Shell(X);
+    prWeb:
+      begin
+        Dst := WebAddress(X, P[Act].Path, Nm);
+        if Dst = '' then Bad(Nm) else WebGo(Dst, -1);
+      end;
+    prWebFind: begin WbFind := X; WbMatch := WbTop - 1; WebSearch end;
     prMeta:
       begin
         BackToMeta;

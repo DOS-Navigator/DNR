@@ -10,6 +10,7 @@
 //  dngover.inc   menu, command search, dialogs, progress, help
 //  dngview.inc   viewer, editor, command output, preview
 //  dngmeta.inc   tags and metadata
+//  dngweb.inc    web pages
 //
 /////////////////////////////////////////////////////////////////////////}
 unit dngapp;
@@ -54,16 +55,16 @@ type
     procedure Focus(const Name: AnsiString);
   end;
 
-  TScreen = (scPanels, scView, scEdit, scOutput);
+  TScreen = (scPanels, scView, scEdit, scOutput, scWeb);
   TOverlay = (ovNone, ovMenu, ovPalette, ovPrompt, ovConfirm, ovPlaces, ovHelp, ovJob, ovAsk,
               ovFind, ovErrors, ovTags, ovByTag, ovMeta);
 
   TPrompt = (prCopy, prMove, prDuplicate, prRename, prMkDir, prNewFile, prGoto, prMark, prUnmark,
-             prFilter, prFindText, prShell, prMeta);
+             prFilter, prFindText, prShell, prMeta, prWeb, prWebFind);
   TConfirm = (cfTrash, cfDelete, cfCloseEdit, cfQuitJob, cfOverwrite, cfTagDb, cfStrip);
 
   THitKind = (hkCmd, hkKey, hkRow, hkPanel, hkCrumb, hkSort, hkMenu, hkItem, hkList, hkButton,
-              hkPlace, hkOutside, hkText);
+              hkPlace, hkOutside, hkText, hkLink);
   THit = record R: TRect; Kind: THitKind; A, B: Integer end;
 
   TPalItem = record Cmd: TCmd; Path: AnsiString; Score: Integer end;
@@ -158,6 +159,14 @@ type
     MtAt: Integer;
     PvMetaTime: TDateTime;
     PvAsk: QWord;                      { when the preview asked for metadata }
+
+    { web pages }
+    Wb: TWebPage;                      { what is on screen }
+    WbProc: TProc;                     { what is loading: WbUrl, for place WbNext of the history }
+    WbHist: array of record Url: AnsiString; Top, Sel: Integer end;
+    WbAt, WbNext, WbTop, WbSel, WbCols, WbMatch: Integer;
+    WbNew: Boolean;
+    WbUrl, WbErr, WbFind: AnsiString;
 
     { geometry helpers }
     function  D(V: Single): Integer;
@@ -276,6 +285,20 @@ type
     function  TagKey(K: Word; M: Byte): Boolean;
     function  ByTagKey(K: Word; M: Byte): Boolean;
     function  MetaKey(K: Word; M: Byte): Boolean;
+
+    procedure OpenWeb(const F: AnsiString);
+    procedure AskAddress(const Text: AnsiString);
+    procedure WebGo(const Url: AnsiString; At: Integer);
+    procedure WebStop;
+    procedure WebTick;
+    procedure WebScroll(N: Integer);
+    procedure WebBack(Dir: Integer);
+    procedure WebLink(Dir: Integer);
+    procedure WebFollow;
+    procedure WebSearch;
+    procedure DrawWeb;
+    procedure CloseWeb;
+    function  WebKey(K: Word; M: Byte): Boolean;
 
     { input }
     procedure Event(const E: TEvent);
@@ -803,6 +826,7 @@ end;
 
 {$I dngview.inc}
 {$I dngmeta.inc}
+{$I dngweb.inc}
 {$I dngover.inc}
 
 { ---- drawing: main screen -------------------------------------------------- }
@@ -1266,6 +1290,7 @@ begin
     scView: DrawView;
     scEdit: DrawEdit;
     scOutput: DrawOutput;
+    scWeb: DrawWeb;
   end;
   if Ov <> ovNone then DrawOverlay;
 end;
@@ -1455,6 +1480,7 @@ begin
     cmTags: OpenTags(Sel);
     cmByTag: OpenByTag;
     cmMeta: OpenMeta(Sel);
+    cmWeb: if (E <> nil) and E^.IsDir then OpenWeb('') else OpenWeb(F);
     cmShell: Ask(prShell, 'Run a command', P[Act].Path, 'Run', '');
     cmOutput: Screen := scOutput;
     cmRefresh: begin Refresh; Say('Refreshed') end;
@@ -1580,6 +1606,7 @@ begin
     scView: Result := ViewKey(K, M);
     scEdit: Result := EditKey(K, M);
     scOutput: Result := OutputKey(K, M);
+    scWeb: Result := WebKey(K, M);
   else Result := PanelKey(K, M);
   end;
 end;
@@ -1648,6 +1675,7 @@ begin
               P[Act].Now_^.Marked := not P[Act].Now_^.Marked
             else if E.Clicks = 2 then OpenCur;
           end;
+        hkLink: begin WbSel := H.A; WebFollow end;
         hkText: ClickText(E.X, E.Y, E.Mods and kmShift <> 0);
       end;
       Exit;
@@ -1671,6 +1699,7 @@ begin
     else for I := 1 to Abs(N) div 3 + 1 do if N > 0 then OverlayKey(kkDown, 0) else OverlayKey(kkUp, 0);
     Exit;
   end;
+  if Screen = scWeb then begin WebScroll(N); Exit end;
   if Screen <> scPanels then begin ScrollText(N); Exit end;
   for I := NHits - 1 downto 0 do
     if (Hits[I].Kind = hkPanel) and InRect(Hits[I].R, E.X, E.Y) then
@@ -1828,7 +1857,7 @@ end;
 function TApp.Busy: Boolean;
 begin
   Result := ((Job <> nil) and (Job.State <> jsAsk)) or FindOn or (Sh <> nil) or
-            (Lanes[tlTmsu].Q <> nil) or (Lanes[tlExif].Q <> nil) or (PvAsk <> 0);
+            (Lanes[tlTmsu].Q <> nil) or (Lanes[tlExif].Q <> nil) or (PvAsk <> 0) or (WbProc <> nil);
 end;
 
 procedure TApp.Tick;
@@ -1836,6 +1865,7 @@ begin
   if Job <> nil then JobTick;
   if FindOn then FindTick;
   if Sh <> nil then ShellTick;
+  if WbProc <> nil then WebTick;
   LaneTick;
 end;
 
@@ -1859,7 +1889,7 @@ end;
 
 function TApp.Dump: AnsiString;
 const
-  SN: array[TScreen] of AnsiString = ('panels', 'view', 'edit', 'output');
+  SN: array[TScreen] of AnsiString = ('panels', 'view', 'edit', 'output', 'web');
   ON_: array[TOverlay] of AnsiString = ('none', 'menu', 'palette', 'prompt', 'confirm', 'places', 'help',
                                         'job', 'ask', 'find', 'errors', 'tags', 'bytag', 'meta');
 var
@@ -1907,6 +1937,13 @@ begin
   begin
     Result := Result + #10'running=' + IntToStr(Ord(Sh <> nil));
     for I := 0 to ShCount - 1 do Result := Result + #10'out=' + ShLines[I];
+  end;
+  if Screen = scWeb then
+  begin
+    Result := Result + #10'title=' + Wb.Title + #10'url=' + Wb.Url + #10'problem=' + WbErr + #10'form=' +
+      IntToStr(Ord(Wb.Form)) + #10'top=' + IntToStr(WbTop + 1) + #10'links=' + IntToStr(Length(Wb.Links)) + #10'link=';
+    if (WbSel >= 0) and (WbSel <= High(Wb.Links)) then Result := Result + Wb.Links[WbSel].Text;
+    for I := 0 to High(Wb.Lines) do Result := Result + #10'text=' + Trim(Wb.Lines[I].Text);
   end;
   Result := Result + #10;
 end;
