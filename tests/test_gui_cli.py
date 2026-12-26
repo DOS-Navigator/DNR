@@ -106,7 +106,7 @@ class Tools(Case):
     TOOL = ""
 
     def setUp(self):
-        if not carried(self.TOOL):
+        if self.TOOL and not carried(self.TOOL):
             self.skipTest("this dn was built without " + self.TOOL)
         super().setUp()
         for n in ("-dash.png", HARD, "plain.png"):
@@ -1230,6 +1230,7 @@ class Terminal:
 
 F12, SHIFT_F12, ALT_F12, ALT_F6 = "\x1b[24~", "\x1b[24;2~", "\x1b[24;3~", "\x1b[17;3~"
 CTRL_F12 = "\x1b[24;5~"
+SHIFT_F2, F3, SHIFT_F4 = "\x1b[1;2Q", "\x1bOR", "\x1b[1;2S"
 F4, F5, F8, F9, F11 = "\x1bOS", "\x1b[15~", "\x1b[19~", "\x1b[20~", "\x1b[23~"
 END, HOME, DOWN, DEL, INS = "\x1b[F", "\x1b[H", "\x1b[B", "\x1b[3~", "\x1b[2~"
 
@@ -1333,6 +1334,102 @@ class TuiStart(Tui):
         s = Terminal(self.exe, self.t, self.tmp / "one" / "alpha.txt")
         self.addCleanup(s.close)
         s.until("charlie delta")
+        self.assertTrue(s.close())
+
+
+class TuiFileDialog(Tui):
+    """The dialog of the commands that open and save, in the editor."""
+
+    def setUp(self):
+        super().setUp()
+        for name, text in (("chart north.txt", "alpha words"), ("chart south.txt", "bravo words"),
+                           ("log.csv", "charlie;1"), ("Makefile", "delta:"),
+                           ("sub folder/inner name.text", "echo words"),
+                           ("sub folder/deep.er/last one.txt", "foxtrot words")):
+            (self.t / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.t / name).write_text(text)
+
+    def open(self, key=SHIFT_F4):
+        s = self.start()
+        s.send(key)
+        s.until(lambda: s.shows("Directories", "chart north.txt"))
+        return s
+
+    def opened(self, s, words):
+        s.until(lambda: s.shows("F2 Save", words) and not s.shows("Directories"))
+
+    def test_choose_a_long_name_and_save(self):
+        s = self.open()
+        self.assertTrue(s.shows("chart south.txt", "log.csv", "Makefile", "sub folder" + os.sep, ".." + os.sep), s.screen)
+        self.assertEqual(s.shows("[-C-]"), WIN, s.screen)
+        s.send("\t")
+        s.send("chart s")
+        s.until(lambda: re.search(r"Name .*\n.* chart south\.txt .*Open", str(s.screen)))
+        s.send("\r")
+        self.opened(s, "bravo words")
+        s.send("more ")
+        s.send("\x1bOQ")
+        s.until(lambda: "more bravo words" in (self.t / "chart south.txt").read_text())
+        s.send(SHIFT_F2)
+        s.until("Directories")
+        s.send("a copy.of it.text\r")
+        s.until(lambda: "more bravo" in ((self.t / "a copy.of it.text").read_text()
+                                         if (self.t / "a copy.of it.text").exists() else ""))
+        self.assertTrue(s.close())
+        self.assertEqual(sorted(p.name for p in self.t.iterdir() if p.suffix.lower() != ".bak"),
+                         sorted(["Makefile", "a copy.of it.text", "chart north.txt", "chart south.txt", "log.csv",
+                                 "plain.png", "sub folder"]))
+
+    def test_folders(self):
+        s = self.open()
+        s.send("\t")
+        s.send("\t")
+        s.send("sub")
+        s.send("\r")
+        s.until(lambda: s.shows("inner name.text", "deep.er") and not s.shows("chart north.txt"))
+        s.send("de")
+        s.send("\r")
+        s.until(lambda: s.shows("last one.txt") and not s.shows("inner name.text"))
+        s.send("\r")               # the way up is the first row
+        s.until("inner name.text")
+        s.send("\r")
+        s.until("chart north.txt")
+        s.send("sub")
+        s.send("\r")
+        s.until("inner name.text")
+        s.send("\x1b[D")           # to the files
+        s.send("\r")
+        self.opened(s, "echo words")
+        self.assertTrue(s.close())
+
+    def test_typed_paths(self):
+        s = self.open()
+        s.send(os.path.join("sub folder", "deep.er", "last one.txt") + "\r")
+        self.opened(s, "foxtrot words")
+        s.send(F3)
+        s.until("Directories")
+        s.send(str(self.t / "Makefile") + "\r")
+        self.opened(s, "delta:")
+        s.send(F3)
+        s.until("Directories")
+        s.send(str(self.t / "sub folder") + "\r")
+        s.until("inner name.text")
+        s.send("\x1b[Z")           # back to the name
+        s.send(os.path.join("..", "log.csv") + "\r")
+        self.opened(s, "charlie;1")
+        s.send(F3)
+        s.until("Directories")
+        s.send(os.path.join("no such folder", "x.txt") + "\r")
+        s.until("Invalid drive or directory")
+        s.send("\r")
+        s.send("\x1b")
+        self.opened(s, "charlie;1")
+        s.send(F3)
+        s.until("Directories")
+        s.send("*.CSV\r")
+        s.until(lambda: s.shows("log.csv") and not s.shows("chart south.txt"))
+        s.send("\x1b")
+        self.opened(s, "charlie;1")
         self.assertTrue(s.close())
 
 

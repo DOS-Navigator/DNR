@@ -1262,7 +1262,7 @@ begin
   RulerVisible := Off;
   EnableMarking := On;
   WorkString := GetLine(0);
-  if Name <> 'Untitled.TXT' then Name := DelSpaces(FExpand(Name));
+  if Name <> 'Untitled.TXT' then Name := FExpand(Name);
   EditName := Name; DisposeStr(PWindow(Owner)^.Title);
   if SmartPad then
     begin
@@ -1279,25 +1279,6 @@ procedure TFileEditor.ScrollTo;
 begin
  if HScroll <> nil then HScroll^.SetValue(DeltaX);
  if VScroll <> nil then VScroll^.SetValue(DeltaY);
-end;
-
-function GetFileNameDialog(Mask, Title, Name: PathStr; Buttons, HistoryID: Word): PathStr;
- var S: PathStr;
-     D: PFileDialog;
-     B: Boolean;
-begin
-  S := ''; B := Off; if Mask = '' then begin Mask := x_x; B := On end;
-  D := PFileDialog(Application^.ValidView(New(PFileDialog,
-        Init(Mask, Title, Name, Buttons, HistoryID))));
-  if D = nil then Exit;
-  if B then D^.SetData(S);
-  if Desktop^.ExecView(D) <> cmCancel then
-    begin
-      D^.GetFileName(S);
-      HistoryAdd(HistoryID, S);
-    end;
-  FreeObject(D);
-  GetFileNameDialog := S;
 end;
 
 procedure TFileEditor.OpenFile;
