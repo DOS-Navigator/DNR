@@ -1069,6 +1069,11 @@ begin
   Push(mjBoxes, 'mailbox list --counts', '', '');
 end;
 
+function SessionFile: AnsiString;
+begin
+  Result := JoinPath(MailDir_, 'tmp-' + IntToStr(GetProcessID) + '-session.toml');
+end;
+
 procedure TMail.Close;
 var
   T0: QWord;
@@ -1077,8 +1082,11 @@ begin
   while Secret.Putting and Secret.Busy and (NowMs - T0 < 1000) do SysUtils.Sleep(2);
   EndLay;
   while Q <> nil do Pop;
-  if Proc <> nil then RemoveFile(JoinPath(MailDir_, 'tmp-' + IntToStr(GetProcessID) + '-session.toml'));
+  { Windows does not remove a file that is still open }
   FreeAndNil(Proc);
+  T0 := NowMs;
+  if Acc >= 0 then
+    while Exists(SessionFile) and not RemoveFile(SessionFile) and (NowMs - T0 < 1000) do SysUtils.Sleep(10);
   FreeAndNil(Build);
   Sent := False;
   Acc := -1; Boxes := nil; Box := -1; Rows := nil; Total := 0; Query := ''; Next_ := '';
@@ -1112,7 +1120,7 @@ begin
   if Accounts[Acc].Own then
   begin
     U := Accounts[Acc];
-    F := JoinPath(MailDir_, 'tmp-' + IntToStr(GetProcessID) + '-session.toml');
+    F := SessionFile;
     if Offline <> '' then begin F := JoinPath(Offline, 'offline.toml'); U.Incoming := Offline; U.Outgoing := '' end;
     if not SaveBytes(F, Settings(U)) then begin Fail('Mail cannot start: ' + LastErr); Exit(False) end;
     A := Lst_(['-c', F]);
