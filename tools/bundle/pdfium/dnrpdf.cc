@@ -49,6 +49,7 @@
 //   sheets, widths, cells, cell, look, copy, sum, edge
 //                                of a workbook, see ../office/src/lib.rs
 //
+#include <locale.h>
 #include <math.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -1515,6 +1516,8 @@ const char* dnr_pdf_start(void*(__stdcall* load_dll)(const char*), void*(__stdca
     // something that only a newer Windows has: PDFs can be read without it
     if (!*i->where) *i->where = reinterpret_cast<void*>(absent);
   }
+  // PDFium asks the C library of Windows for small letters, which has only those of ASCII before this
+  setlocale(LC_CTYPE, "");
   exit(deep_main());
 }
 #elif defined(__linux__)
