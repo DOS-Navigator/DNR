@@ -321,7 +321,7 @@ begin
     Txt(faSans, fsS + 0.5, D(20), R.Y + R.H + D(20), FitText(faSans, (fsS + 0.5) * S, Part, C.W - D(40), fitMiddle), T.Dim);
   end;
   BarCells(['Esc', 'Tab', 'Enter', 'Backspace', 'Ctrl+L', 'F4', 'F5', 'F7'],
-           ['Close', 'Next link', 'Open link', 'Back', 'Address', 'In browser', 'Reload', 'Find']);
+           ['Close', 'Next', 'Open', 'Back', 'Address', 'Browser', 'Reload', 'Find']);
 end;
 
 function TApp.WebKey(K: Word; M: Byte): Boolean;
