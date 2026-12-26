@@ -27,6 +27,7 @@ import zlib
 from pathlib import Path
 
 import mailserver
+import pdfs
 
 ROOT = Path(__file__).resolve().parents[1]
 WIN = os.name == "nt"
@@ -266,6 +267,9 @@ class Start(Case):
         if carried("fd"):
             for s in ("sharkdp/fd", "Foadsf/TMSU", "exiftool.org", "rkd77/elinks", "Mbed TLS", "GNU GENERAL PUBLIC LICENSE", "Artistic",
                       "pimalaya/himalaya", "rustls"):
+                self.assertIn(s, out)
+        if "PDFium" in out or os.environ.get("DNR_REQUIRE_TOOLS"):
+            for s in ("pdfium.googlesource.com", "FreeType", "Little CMS", "Anti-Grain Geometry"):
                 self.assertIn(s, out)
 
     def test_selftest_keys_and_contrast(self):
@@ -1063,6 +1067,199 @@ class GuiImap(GuiMail):
         pass        # there is no server for Bo
 
 
+class Engine:
+    """Talks to the part of dn that reads and changes PDF documents, see tools/bundle/pdfium/dnrpdf.cc."""
+
+    def __init__(self, path=None):
+        self.p = subprocess.Popen([str(DN), "--pdf-engine"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        if path:
+            self.ask("open", path)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        self.p.stdin.close()
+        self.p.wait(30)
+        self.p.stdout.close()
+
+    def send(self, *a):
+        """(did it work, what it said)"""
+        a = [str(x).replace("%", "%25").replace("\t", "%09").replace("\n", "%0A") for x in a]
+        self.p.stdin.write("\t".join(a).encode("utf-8") + b"\n")
+        self.p.stdin.flush()
+        kind, size = self.p.stdout.readline().split()
+        return kind == b"ok", self.p.stdout.read(int(size))
+
+    def ask(self, *a):
+        good, r = self.send(*a)
+        assert good, (a, r)
+        return r
+
+    def words(self, page):
+        return re.sub(rb"\x1b(\]8;;.*?\x1b\\\\|\[\d*m)", b"", self.ask("text", page, 80, 0)).decode("utf-8")
+
+    def pages(self):
+        n = int(re.search(rb"(?m)^pages (\d+)", self.ask("state")).group(1))
+        return [self.words(i + 1).split("\n")[0] for i in range(n)]
+
+
+class Pdf(Case):
+    """report.pdf has four pages: a report, figures, a wide page, and one that is only a picture."""
+
+    def setUp(self):
+        super().setUp()
+        if "PDFium" not in subprocess.run([str(DN), "--licenses"], capture_output=True, timeout=60).stdout.decode("utf-8", "replace"):
+            self.assertFalse(os.environ.get("DNR_REQUIRE_TOOLS"), "this dn does not read PDF documents")
+            self.skipTest("this dn was built without PDFium")
+        self.f = self.l / "report.pdf"
+        self.f.write_bytes(pdfs.report())
+
+    def pages(self, path):
+        with Engine(path) as e:
+            return e.pages()
+
+    ALL = ["Harbour report", "Figures", "Tide tables", ""]
+
+
+class PdfEngine(Pdf):
+    def test_what_is_on_the_pages(self):
+        with Engine(self.f) as e:
+            self.assertEqual(e.pages(), self.ALL)
+            self.assertEqual(e.ask("sizes", 1, 4), b"595 842\n595 842\n842 595\n595 842\n")
+            self.assertEqual(e.ask("outline").decode().splitlines(), ["0 1 Report", "0 2 Figures", "0 3 Tides"])
+            self.assertIn("February  9  2950", e.words(2))
+            self.assertRegex(e.ask("text", 2, 90, 1).decode(), r"February {5,}9 {5,}2950")
+            links = [x.split(b" ", 4)[4] for x in e.ask("links", 1).splitlines()]
+            self.assertTrue(links[0].startswith(b"#3") and links[1] == b"https://example.org/", links)
+            self.assertTrue(e.ask("find", 1, 1, 9, "FEBRUARY").startswith(b"page 2\n"))
+            self.assertEqual(e.ask("find", 1, 1, 9, "nowhere").strip(), b"none")
+            head, _, pix = e.ask("render", 4, 1000, 0, 0, 0, 0, 0).partition(b"\n")
+            self.assertEqual((head, len(pix)), (b"595 842", 595 * 842 * 4))
+            b, g, red, _ = pix[(200 * 595 + 200) * 4:][:4]
+            self.assertTrue(abs(red - 25) < 3 and abs(g - 102) < 3 and abs(b - 204) < 3, (red, g, b))
+            self.assertEqual(pix[:3], b"\xff\xff\xff")
+
+    def test_change_undo_save(self):
+        (self.l / "dot.png").write_bytes(png())
+        out = self.r / "n\u00e9w % 1.pdf"
+        with Engine(self.f) as e:
+            e.ask("order", "4,2-3")
+            e.ask("rotate", "2", 90)
+            self.assertEqual(e.pages(), ["", "Figures", "Tide tables"], "the text of a turned page is read as if it stood")
+            e.ask("insert", 2, self.l / "dot.png", "")
+            e.ask("insert", 1, self.f, "")
+            self.assertEqual(e.pages(), self.ALL + ["", "", "Figures", "Tide tables"])
+            e.ask("undo")
+            e.ask("undo")
+            e.ask("redo")
+            e.ask("save", out)
+            e.ask("extract", "3-4", self.r / "part.pdf")
+        self.assertEqual(self.pages(out), ["", "", "Figures", "Tide tables"])
+        self.assertEqual(self.pages(self.r / "part.pdf"), ["Figures", "Tide tables"])
+        self.assertNotIn(b"Harbour report)", out.read_bytes(), "the deleted page is still in the file")
+        with Engine(out) as e:
+            self.assertEqual(e.ask("sizes", 3, 1), b"842 595\n")
+
+    def test_protection(self):
+        f = self.l / "locked.pdf"
+        f.write_bytes(pdfs.report(lock=pdfs.Lock("sesame", "owner", -4)))
+        with Engine() as e:
+            self.assertEqual(e.ask("open", f).strip(), b"pass 1")
+            self.assertFalse(e.send("pages", 1)[0])
+            self.assertFalse(e.send("pass", "sesam")[0])
+            e.ask("pass", "sesame")
+            self.assertEqual(e.pages(), self.ALL)
+            e.ask("order", "2")
+            e.ask("save", self.r / "still.pdf")
+            self.assertEqual(e.ask("open", self.r / "still.pdf").strip(), b"pass 1", "saving took the password off")
+        f.write_bytes(pdfs.report(lock=pdfs.Lock("", "owner", -4 & ~8 & ~1024)))
+        with Engine(f) as e:
+            self.assertEqual(e.pages(), self.ALL)
+            self.assertIn(b"edit 0", e.ask("state"))
+
+    def test_damaged_files(self):
+        """Whatever a file holds, dn says so or shows something, and goes on."""
+        good = self.f.read_bytes()
+        for i, data in enumerate((b"", b"%PDF-1.4\n", b"no pdf at all", good[:len(good) // 2], good.replace(b"/Kids[14", b"/Kids[ 2"),
+                                  good.replace(b"stream\n", b"stream\n\xff\xfe"), good[:-40], good.replace(b"0 obj", b"9 obj"))):
+            f = self.l / f"bad{i}.pdf"
+            f.write_bytes(data)
+            with Engine() as e:
+                if e.send("open", f)[0]:
+                    for page in (1, 2, 3, 4):
+                        e.send("render", page, 500, 0, 0, 0, 0, 0)
+                        e.send("text", page, 80, 0)
+                e.ask("open", self.f)
+                self.assertEqual(e.pages(), self.ALL)
+
+
+class GuiPdf(Pdf):
+    def pdf(self, *steps, key="f3", **kw):
+        return self.gui("text:report", key, "wait", "expect:screen=pdf", *steps, **kw)
+
+    def test_read_find_follow(self):
+        s = self.pdf("f7", "text:february", "enter", "wait", "expect:at=2", "alt+f1", "expect:overlay=heads", "down", "enter", "wait",
+                     "expect:at=3", "home", "tab", "tab", "wait", "dump", "shift+tab", "wait", "enter", "wait")
+        self.assertEqual(s["hit"][-1].split("/")[0], "2:1")
+        self.assertIn("https://example.org/", s["link"])
+        self.assertEqual(s["at"][-1], "3", "the link to page 3")
+        self.assertEqual(self.pdf("ctrl+l", "text:9", "enter", "expect:overlay=prompt", "ctrl+a", "text:4", "enter", "wait")["at"], ["4"])
+
+    def test_mark_turn_delete_save(self):
+        s = self.pdf("text:+", "text:1, 3-", "enter", "ctrl+right", "wait", "dump", "f8", "wait", "expect:pages=1", "ctrl+z", "wait",
+                     "expect:pages=4", "ctrl+a", "f8", "wait", "expect:pages=4", "ctrl+shift+a", "home", "right", "f8", "wait", "f2", "wait", key="f4")
+        self.assertEqual(s["chosen"][0], "1,3-4")
+        self.assertEqual((s["changed"][-1], s["pages"][-1]), ("0", "3"))
+        self.assertEqual(self.pages(self.f), ["Harbour report", "Tide tables", ""])
+        with Engine(self.f) as e:
+            self.assertEqual(e.ask("sizes", 1, 3), b"842 595\n595 842\n842 595\n")
+        self.assertEqual(self.names(self.l), ["report.pdf"], "a helper file stayed behind")
+
+    def test_move_and_copy_out(self):
+        self.pdf("end", "space", "f6", "text:1", "enter", "wait", "home", "space", "space", "f5", "ctrl+a", "text:two", "enter", "wait",
+                 "shift+f2", "ctrl+a", "text:moved.pdf", "enter", "wait", key="f4")
+        self.assertEqual(self.pages(self.l / "moved.pdf"), ["", "Harbour report", "Figures", "Tide tables"])
+        self.assertEqual(self.pages(self.f), self.ALL)
+        self.assertEqual(self.pages(self.l / "two.pdf"), ["", "Harbour report"])
+
+    def test_leaving_asks(self):
+        was = self.f.read_bytes()
+        self.assertEqual(self.pdf("f8", "wait", "f3", "expect:overlay=confirm", "text:d", key="f4")["screen"], ["panels"])
+        self.assertEqual(self.f.read_bytes(), was)
+        self.pdf("f8", "wait", "f3", "expect:overlay=confirm", "enter", "wait", "expect:screen=panels", key="f4")
+        self.assertEqual(self.pages(self.f), self.ALL[1:])
+
+    def test_password(self):
+        self.f.write_bytes(pdfs.report(lock=pdfs.Lock("sesame", "owner", -4)))
+        s = self.gui("text:report", "f3", "wait", "expect:overlay=prompt", "text:open", "enter", "wait", "expect:overlay=prompt",
+                     "text:sesame", "enter", "wait", "expect:overlay=none")
+        self.assertEqual((s["screen"][-1], s["pages"][-1]), ("pdf", "4"))
+
+    def test_signed(self):
+        self.f.write_bytes(pdfs.report(signed=True))
+        was = self.f.read_bytes()
+        self.pdf("f8", "wait", "f2", "expect:overlay=confirm", "esc", "expect:changed=1", "f2", "expect:overlay=confirm", "enter",
+                 "expect:overlay=prompt", "ctrl+a", "text:copy.pdf", "enter", "wait", key="f4")
+        self.assertEqual(self.f.read_bytes(), was)
+        self.assertEqual(self.pages(self.l / "copy.pdf"), self.ALL[1:])
+
+    def test_join_and_add(self):
+        (self.l / "a.png").write_bytes(png())
+        (self.l / "z.txt").write_text("no")
+        s = self.gui("ctrl+a", "ctrl+p", "text:join into", "enter", "wait", "expect:overlay=errors", "dump", "esc", "f2", "enter", "wait")
+        self.assertTrue(any("z.txt" in x for x in s["problem"]), s)
+        self.assertEqual(self.pages(self.l / "Joined.pdf"), [""] + self.ALL)
+        self.pdf("end", "shift+f5", "ctrl+a", "text:a.png", "enter", "wait", "f2", "wait", key="f4")
+        self.assertEqual(len(self.pages(self.f)), 5)
+
+    def test_not_a_pdf(self):
+        self.f.write_bytes(b"no pdf at all")
+        s = self.gui("text:report", "f3", "wait")
+        self.assertNotEqual(s["screen"], ["pdf"])
+        self.assertIn("plain bytes", s["message"][-1])
+
+
 class Screen:
     """What a terminal shows after the output it was fed. dn sends only the cells that change, so a word on
     the screen need not be a word in the output. Colours are ignored."""
@@ -1230,7 +1427,8 @@ class Terminal:
 
 F12, SHIFT_F12, ALT_F12, ALT_F6 = "\x1b[24~", "\x1b[24;2~", "\x1b[24;3~", "\x1b[17;3~"
 CTRL_F12 = "\x1b[24;5~"
-F4, F5, F8, F9, F11 = "\x1bOS", "\x1b[15~", "\x1b[19~", "\x1b[20~", "\x1b[23~"
+F2, F3, F4, F5, F7 = "\x1bOQ", "\x1bOR", "\x1bOS", "\x1b[15~", "\x1b[18~"
+F8, F9, F11, CTRL_RIGHT, ALT_F1 = "\x1b[19~", "\x1b[20~", "\x1b[23~", "\x1b[1;5C", "\x1b[1;3P"
 END, HOME, DOWN, DEL, INS = "\x1b[F", "\x1b[H", "\x1b[B", "\x1b[3~", "\x1b[2~"
 
 
@@ -1497,6 +1695,101 @@ class TuiMail(Mail):
         s.until("Sent to marit")
         m = self.sent()[2]
         self.assertEqual([p.get_content() for p in m.iter_attachments()], ["1;2\n"])
+
+
+class TuiPdf(Pdf):
+    def setUp(self):
+        if WIN:
+            try:
+                import winpty  # noqa: F401
+            except ImportError:
+                self.skipTest("needs pywinpty")
+        super().setUp()
+        self.exe = self.tmp / "app" / DN.name
+        self.exe.parent.mkdir()
+        shutil.copy2(DN, self.exe)
+
+    def open_(self, key, *words):
+        s = self.s = Terminal(self.exe, self.l)
+        self.addCleanup(s.close)
+        s.until(lambda: s.shows("F10", "report"))
+        s.drain(0.5)
+        s.send(END)
+        s.send(key)
+        s.until(lambda: s.shows(*words))
+        return s
+
+    def test_read(self):
+        s = self.open_(F3, "Harbour report", "See the tides", "Page 1 of 4")
+        s.send(F7)
+        s.until("Find in this document")
+        s.send("february\r")
+        s.until("Found on page 2")
+        s.send(ALT_F1)
+        s.until("Contents")
+        s.send(END + "\r")
+        s.until("Page 3 of 4")
+        s.send(HOME + "\t")
+        s.until(lambda: s.shows("Harbour report", "Page 3  "))
+        s.send("\r")
+        s.until("Page 3 of 4")
+        s.send("\x1b[C")
+        s.until("no text")
+        self.assertTrue(s.close(), "Alt-X does not lead out")
+
+    def test_change(self):
+        s = self.open_(F4, "Figures Month", "4 pages")
+        s.send(DOWN)
+        s.send(INS)
+        s.send(CTRL_RIGHT)
+        s.until("Turned page 2")
+        s.send("-")
+        s.until("Unmark")
+        s.send("1-4\r")
+        s.until(lambda: s.shows("4 pages, changed"))
+        s.send(HOME)
+        s.send(F8)
+        s.until("Deleted page 1")
+        s.send("\x1a")
+        s.until("Took back")
+        s.send(END)
+        s.send(F8)
+        s.until("Deleted page 4")
+        s.send("\x1bx")
+        s.until("quit")
+        s.send("\r")
+        s.until("Save changes")
+        s.send("\r")
+        s.drain(1)
+        self.assertTrue(s.close())
+        self.assertEqual(self.pages(self.f), self.ALL[:3])
+        with Engine(self.f) as e:
+            self.assertEqual(e.ask("sizes", 2, 1), b"842 595\n")
+
+    def test_changed_elsewhere(self):
+        s = self.open_(F4, "Figures Month", "4 pages")
+        s.send(F8)
+        s.until("Deleted page 1")
+        other = pdfs.document([{"text": [(72, 80, 12, "Written by another program")]}])
+        self.f.write_bytes(other)
+        s.send(F2)
+        s.until("Another program has changed")
+        s.send("n")
+        s.until(lambda: not s.shows("Another program"))
+        self.assertEqual(self.f.read_bytes(), other)
+        s.send(F2)
+        s.until("Another program has changed")
+        s.send("y")
+        s.until("Saved report.pdf")
+        self.assertEqual(self.pages(self.f), self.ALL[1:])
+
+    def test_password(self):
+        self.f.write_bytes(pdfs.report(lock=pdfs.Lock("sesame", "owner", -4)))
+        s = self.open_(F3, "is protected")
+        s.send("open\r")
+        s.until("password is wrong")
+        s.send("sesame\r")
+        s.until("Harbour report")
 
 
 class TrashCan(Case):
