@@ -14,33 +14,51 @@ begin
 end;
 
 procedure TApp.Field(const R: TRect; const I: TInput; const Ghost: AnsiString; Face: TFace);
+begin
+  FieldIn(R, I, Ghost, Face, True, False);
+end;
+
+{ Active: it has the caret. Mask: a password, which nobody should read. }
+procedure TApp.FieldIn(const R: TRect; const I: TInput; const Ghost: AnsiString; Face: TFace; Active, Mask: Boolean);
 var
   X, A, B, Sh_, Base, W_: Integer;
+  V: TInput;
+
+  function Dots(N: Integer): AnsiString;
+  var
+    K: Integer;
+  begin
+    Dots := '';
+    for K := 1 to ColOf(I.Text, N) do Dots := Dots + #$E2#$80#$A2;
+  end;
 
   function PosOf(N: Integer): Integer;
   begin
-    PosOf := Round(TW(Face, fs + 0.5, Copy(I.Text, 1, N)));
+    PosOf := Round(TW(Face, fs + 0.5, Copy(V.Text, 1, N)));
   end;
 
 begin
+  V := I;
+  if Mask then begin V.Text := Dots(Length(I.Text)); V.Caret := Length(Dots(I.Caret)); V.Anchor := Length(Dots(I.Anchor)) end;
+  if not Active then V.Anchor := V.Caret;
   C.Round(R.X, R.Y, R.W, R.H, R_(7), T.Panel);
-  C.Frame(R.X, R.Y, R.W, R.H, R_(7), 1.5 * S, T.Accent);
+  if Active then C.Frame(R.X, R.Y, R.W, R.H, R_(7), 1.5 * S, T.Accent) else C.Frame(R.X, R.Y, R.W, R.H, R_(7), S, T.Line);
   Base := R.Y + R.H div 2 + D(5);
   X := R.X + D(11);
   W_ := R.W - D(22);
   { slide long text so the caret stays inside }
-  Sh_ := PosOf(I.Caret) - W_;
-  if Sh_ < 0 then Sh_ := 0;
+  Sh_ := PosOf(V.Caret) - W_;
+  if (Sh_ < 0) or not Active then Sh_ := 0;
   C.Clip(RectOf(X - D(1), R.Y + 1, W_ + D(3), R.H - 2));
-  if I.Text = '' then Txt(faSans, fs + 0.5, X, Base, Ghost, T.Faint);
-  if I.Anchor <> I.Caret then
+  if V.Text = '' then Txt(faSans, fs + 0.5, X, Base, Ghost, T.Faint);
+  if V.Anchor <> V.Caret then
   begin
-    A := PosOf(I.Anchor); B := PosOf(I.Caret);
-    if A > B then begin A := B; B := PosOf(I.Anchor) end;
+    A := PosOf(V.Anchor); B := PosOf(V.Caret);
+    if A > B then begin A := B; B := PosOf(V.Anchor) end;
     C.Fill(X + A - Sh_, R.Y + D(6), B - A, R.H - D(12), Mix(T.Panel, T.Folder, 95));
   end;
-  Txt(Face, fs + 0.5, X - Sh_, Base, I.Text, T.Text);
-  C.Fill(X + PosOf(I.Caret) - Sh_, R.Y + D(7), D(2), R.H - D(14), T.Accent);
+  Txt(Face, fs + 0.5, X - Sh_, Base, V.Text, T.Text);
+  if Active then C.Fill(X + PosOf(V.Caret) - Sh_, R.Y + D(7), D(2), R.H - D(14), T.Accent);
   C.NoClip;
 end;
 
@@ -89,7 +107,7 @@ begin
     DrawTop;
     if NHits > 0 then Dec(NHits);
   end;
-  if not (Ov in [ovMenu, ovPlaces]) then
+  if not (Ov in [ovMenu, ovPlaces, ovBoxes, ovHeads]) then
     if T.Dark then C.Fill(0, 0, C.W, C.H, WithAlpha(T.Bg, 150)) else C.Fill(0, 0, C.W, C.H, WithAlpha(T.Text, 95));
   Hit(RectOf(0, 0, C.W, C.H), hkOutside, 0, 0);
   if (Ov = ovMenu) and (MenuX < 0) then DrawTop;
@@ -107,6 +125,9 @@ begin
     ovTags: DrawTagEdit;
     ovByTag: DrawByTag;
     ovMeta: DrawMeta;
+    ovBoxes: DrawBoxes;
+    ovAccount: DrawAccount;
+    ovHeads: DrawHeads;
   end;
 end;
 
@@ -313,15 +334,15 @@ begin
   Txt(faSans, fsS + 0.5, R.X + D(22), Y, FitText(faSans, (fsS + 0.5) * S, PrHint, R.W - D(44), fitMiddle), T.Dim);
   F := faSans;
   if PrKind = prShell then F := faMono;
-  Field(RectOf(R.X + D(20), Y + D(10), R.W - D(40), D(36)), Inp, '', F);
+  FieldIn(RectOf(R.X + D(20), Y + D(10), R.W - D(40), D(36)), Inp, '', F, True, PrKind in [prMailPw, prPdfPw, prPdfAddPw]);
   if PrErr <> '' then
   begin
     C.Icon(icWarn, R.X + D(20), R.Y + R.H - D(44), D(16), T.Bad);
     Txt(faSans, fsS + 0.5, R.X + D(42), R.Y + R.H - D(31),
         FitText(faSans, (fsS + 0.5) * S, PrErr, R.W - D(260), fitEnd), T.Bad);
   end
-  else if PrKind in [prCopy, prMove, prGoto] then
-    Txt(faSans, fsS + 0.5, R.X + D(22), R.Y + R.H - D(31), 'Tab completes a folder name', T.Dim)
+  else if PrKind in [prCopy, prMove, prGoto, prAttach, prPdfAdd] then
+    Txt(faSans, fsS + 0.5, R.X + D(22), R.Y + R.H - D(31), 'Tab completes the name', T.Dim)
   else if (PrKind = prShell) and (ShHist <> nil) then
     Txt(faSans, fsS + 0.5, R.X + D(22), R.Y + R.H - D(31), 'Up recalls earlier commands', T.Dim);
   Buttons(RectOf(R.X + D(20), R.Y + R.H - D(50), R.W - D(40), D(32)), Lst([PrOk, 'Cancel']), 0, False);
@@ -341,22 +362,25 @@ begin
       Exit('A name cannot contain ' + Nm[I]);
 end;
 
-procedure Complete(var I: TInput; const Base: AnsiString);
+procedure Complete(var I: TInput; const Base: AnsiString; Files: Boolean);
 var
   F, Dir, Part, Best: AnsiString;
   L: TEntries;
   K, J, N: Integer;
+  Dir_: Boolean;
 begin
   if I.Text = '' then Exit;
+  Dir_ := True;
   F := FullPath(I.Text, Base);
   if I.Text[Length(I.Text)] = Sep then begin Dir := F; Part := '' end
   else begin Dir := ParentOf(F); Part := NameOf(F) end;
   if (Dir = '') or not ListDir(Dir, L) then Exit;
   Best := ''; N := 0;
   for K := 0 to High(L) do
-    if L[K].IsDir and SameName(Copy(L[K].Name, 1, Length(Part)), Part) then
+    if (L[K].IsDir or Files) and SameName(Copy(L[K].Name, 1, Length(Part)), Part) then
     begin
       Inc(N);
+      Dir_ := L[K].IsDir;
       if N = 1 then Best := L[K].Name
       else begin
         J := 0;
@@ -366,7 +390,7 @@ begin
       end;
     end;
   if N = 0 then Exit;
-  if N = 1 then Best := Best + Sep;
+  if (N = 1) and Dir_ then Best := Best + Sep;
   if Length(Best) >= Length(Part) then InputSet(I, JoinPath(Dir, Best));
 end;
 
@@ -462,6 +486,23 @@ begin
       end;
     prFindText: begin FindStr := X; if X <> '' then FindInDoc(False) end;
     prShell: Shell(X);
+    prWeb:
+      begin
+        Dst := WebAddress(X, P[Act].Path, Nm);
+        if Dst = '' then Bad(Nm) else WebGo(Dst, -1);
+      end;
+    prMailFind: begin Ml.Find(X); MlTop := 0; MailTo(0) end;
+    prMailText: begin MlFind := X; MlMatch := MlPTop - 1; MailFindText end;
+    prMailPw: if X = '' then Bad('Type the password first.') else begin MlErr := ''; Ml.GivePassword(X, True); InputSet(Inp, '') end;
+    prAttach:
+      begin
+        Dst := FullPath(X, P[Act].Path);
+        if DirExists_(Dst) then Bad('This is a folder. Type the name of a file.')
+        else if not Exists(Dst) then Bad('There is no such file.')
+        else begin Push(Dr.Files, Dst); DrTouched := True end;
+      end;
+    prPdfPw..prPdfUnmark: begin PdPrompt(X, Nm); if Nm <> '' then Bad(Nm) end;
+    prWebFind: begin WbFind := X; WbMatch := WbTop - 1; WebSearch end;
     prMeta:
       begin
         BackToMeta;
@@ -527,6 +568,17 @@ begin
       else if B = 1 then CloseDoc;
     cfTagDb: if B = 0 then Queue(tlTmsu, tkInit, Lst(['init', P[Act].Path]), nil, P[Act].Path);
     cfStrip: begin BackToMeta; if B = 0 then WriteMeta(MetaStripArgs(MtFiles, True)) end;
+    cfMailErase: if B = 0 then MailErase;
+    cfMailOff:
+      if B <> 0 then Ov := ovAccount
+      else begin
+        Ml.Forget(AfOf);
+        MlErr := ''; MlSide := 0;
+        if Ml.Accounts = nil then CloseMail else MailOpen(0);
+      end;
+    cfDraft: if B = 0 then SendDraft(True) else if B = 1 then CloseWrite;
+    cfPdfClose..cfPdfOver: PdConfirm(CfKind, B);
+    cfQuitMail: if B = 0 then Quit := True;
     cfQuitJob: if B = 0 then begin if Job <> nil then Job.Cancel; Quit := True end;
   end;
 end;
@@ -604,7 +656,29 @@ const
     ('Space', 'Mark and step down'), ('Home  End', 'First or last item'),
     ('Page Up  Down', 'One screen'), ('Alt, then a letter', 'Open a menu'),
     ('Esc', 'Close, clear or cancel'), ('Hold Ctrl, Alt, Shift', 'See its keys on the bottom bar'),
-    ('Tab in dialogs', 'Complete a folder, next button'), ('Underlined letter', 'Press that button'));
+    ('Tab in dialogs', 'Complete a name, next button'), ('Underlined letter', 'Press that button'));
+  Post: array[0..13] of array[0..1] of AnsiString = (
+    ('Enter', 'Open the message or link'), ('Alt+F1', 'Mailboxes and accounts'),
+    ('Ctrl+N', 'New message'), ('F4', 'Reply, or go on with a draft'),
+    ('Shift+F4', 'Reply to all'), ('F2', 'Forward'),
+    ('F5', 'Save files, or attach one'), ('F6', 'Move to another mailbox'),
+    ('F7', 'Find'), ('F8', 'Delete to trash'),
+    ('Ctrl+D', 'Add or remove a star'), ('Ctrl+U', 'Mark as unread or read'),
+    ('Ctrl+Up  Down', 'Previous or next message'), ('F9', 'Send'));
+  Paper: array[0..25] of array[0..1] of AnsiString = (
+    ('Left  Right', 'Previous or next page'), ('Ctrl+L', 'Go to page'),
+    ('Alt+F1', 'Table of contents'), ('Tab', 'Next link'),
+    ('Enter', 'Follow the link'), ('Alt+Left  Right', 'Back and forward'),
+    ('Ctrl+=  Ctrl+-', 'Larger or smaller'), ('Ctrl+0', 'Fit the width, or the page'),
+    ('F7  Shift+F7', 'Find, find next'), ('Ctrl+C', 'Copy the chosen text, or the page'),
+    ('F8', 'Dark or white paper'), ('F4', 'Edit pages, and back'),
+    ('', ''), ('Space', 'Mark the page'),
+    ('Num +  Num -', 'Mark or unmark 1-3, 7'), ('Ctrl+A', 'Mark all pages'),
+    ('F5', 'Copy pages to a new file'), ('Shift+F5', 'Add pages from a file'),
+    ('Ctrl+V', 'Add the copied files'), ('F6', 'Move pages'),
+    ('F8', 'Delete pages'), ('Ctrl+Left  Right', 'Turn pages'),
+    ('Ctrl+Z  Ctrl+Y', 'Undo, redo'), ('F2', 'Save'),
+    ('Shift+F2', 'Save under another name'), ('Esc', 'Back to reading'));
 var
   R: TRect;
   G, I, X, Y, CW, Cols, ColN, H_, YTop, MaxY, Need: Integer;
@@ -641,6 +715,28 @@ var
     end;
   end;
 
+  procedure Mail_;
+  var
+    N: Integer;
+  begin
+    Fit_(Length(Post));
+    Title('In mail');
+    for N := 0 to High(Post) do Row(KeyName(Post[N][0]), Post[N][1]);
+    Inc(Y, D(14));
+  end;
+
+  procedure Paper_;
+  var
+    N: Integer;
+  begin
+    Fit_(High(Paper) + 1);
+    Title('In PDF documents');
+    for N := 0 to High(Paper) do
+      if Paper[N][0] = '' then begin Inc(Y, D(8)); Title('Their pages') end
+      else Row(StringReplace(KeyName(Paper[N][0]), '  Ctrl+', KeyName('  Ctrl+'), []), Paper[N][1]);
+    Inc(Y, D(14));
+  end;
+
 begin
   R := Sheet(D(1120), D(760), 0.5);
   C.Icon(icKey, R.X + D(24), R.Y + D(20), D(24), T.Text);
@@ -657,6 +753,9 @@ begin
   ColN := 0; MaxY := 0;
   X := R.X + D(26);
   Y := YTop + D(22) - HelpTop * D(20);
+  { what belongs to the screen one is on comes first }
+  if Screen in [scMail, scWrite] then Mail_;
+  if Screen = scPdf then Paper_;
   Title('Moving around');
   for I := 0 to High(Basic) do Row(Basic[I][0], Basic[I][1]);
   Inc(Y, D(14));
@@ -671,6 +770,8 @@ begin
       if Menus[G].Items[I] <> cmNone then Row(CmdKey(Menus[G].Items[I]), Cmds[Menus[G].Items[I]].Title);
     Inc(Y, D(14));
   end;
+  if not (Screen in [scMail, scWrite]) then Mail_;
+  if Screen <> scPdf then Paper_;
   if Y > MaxY then MaxY := Y;
   { never scroll past the end }
   if (HelpTop > 0) and (MaxY < R.Y + R.H - D(60)) then Dec(HelpTop);
@@ -1036,11 +1137,22 @@ begin
       end;
     ovPrompt:
       case K of
-        kkEsc: if PrKind = prMeta then BackToMeta else Ov := ovNone;
+        kkEsc:
+          if PrKind = prMeta then BackToMeta
+          else begin
+            Ov := ovNone;
+            if PrKind = prMailPw then
+            begin
+              Ml.GiveUp;
+              if DrBusy then begin DrBusy := False; DrErr := 'Not sent: the server needs the password.' end
+              else if Ml.Boxes = nil then CloseMail;
+            end;
+            if PrKind = prPdfPw then ClosePdf;
+          end;
         kkEnter:
           if (NHits > 0) and (Btn = 1) and MouseUsed then begin Btn := 0; OverlayKey(kkEsc, 0) end
           else AcceptPrompt;
-        kkTab: if PrKind in [prCopy, prMove, prGoto] then Complete(Inp, P[Act].Path);
+        kkTab: if PrKind in [prCopy, prMove, prGoto, prAttach, prPdfAdd] then Complete(Inp, P[Act].Path, PrKind in [prAttach, prPdfAdd]);
         kkUp, kkDown:
           if (PrKind = prShell) and (ShHist <> nil) then
           begin
@@ -1050,6 +1162,8 @@ begin
             else InputSet(Inp, ShHist[ShHistAt]);
           end;
       else
+        { a password is not for the clipboard }
+        if (PrKind in [prMailPw, prPdfPw, prPdfAddPw]) and (M and kmCtrl <> 0) and (K in [Ord('C'), Ord('X')]) then Exit;
         Result := InputKey(Inp, K, M, @ClipGet, @ClipPut);
         PrErr := '';
       end;
@@ -1133,6 +1247,9 @@ begin
     ovTags: Result := TagKey(K, M);
     ovByTag: Result := ByTagKey(K, M);
     ovMeta: Result := MetaKey(K, M);
+    ovBoxes: Result := BoxesKey(K, M);
+    ovAccount: Result := AccountKey(K, M);
+    ovHeads: Result := HeadsKey(K, M);
     ovErrors:
       if K in [kkEsc, kkEnter, kkSpace, Ord('C')] then Ov := ovNone
       else ListKey(K, Length(Errs) - ListRows + 1);

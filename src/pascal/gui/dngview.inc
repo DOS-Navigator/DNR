@@ -437,7 +437,7 @@ procedure TApp.ClickText(X, Y: Integer; Extend: Boolean);
 var
   L, Cl, Cell: Integer;
 begin
-  if (Doc = nil) or (Screen <> scEdit) then Exit;
+  if (Doc = nil) or not (Screen in [scEdit, scWrite]) then Exit;
   Cell := MonoCell(fs * S);
   L := VTop + (Y - TxArea.Y) div D(20);
   if Y < TxArea.Y then L := VTop - 1;
@@ -629,6 +629,8 @@ begin
     PvPath := F; PvTime := E^.Time;
     FreeAndNil(PvDoc);
     PvList := nil;
+    FreeAndNil(PvPdf); PvPic := Default(TPdfPic); PvPages := 0; PvPdfAt := 0;
+    if not E^.IsDir and IsPdf(F) and PdfHere then PvPdfAt := NowMs;
     if E^.IsDir then ListDir(F, PvList)
     else begin
       PvDoc := TDoc.Create;
@@ -653,6 +655,7 @@ begin
     if N > 0 then L := L + ', ' + HumanSize(Sum) + ' in files';
   end
   else L := HumanSize(E^.Size);
+  if PvPages > 0 then L := L + ', ' + Plural(PvPages, 'page', 'pages');
   if E^.Time <> 0 then L := L + ', changed ' + FormatDateTime('d mmm yyyy hh:nn', E^.Time);
   Txt(faSans, fsS + 0.5, R.X + D(42), R.Y + D(47), FitText(faSans, (fsS + 0.5) * S, L, R.W - D(56), fitEnd), T.Dim, True);
   C.Fill(R.X + D(12), R.Y + D(60), R.W - D(24), D(1), T.Line);
@@ -681,6 +684,7 @@ begin
     Txt(faSans, fs, R.X + D(16), Body.Y + D(26), 'This file cannot be read', T.Dim);
     Exit;
   end;
+  if (PvPic.Pix <> nil) or (PvPdfAt <> 0) or (PvPdf <> nil) then begin DrawPvPdf(Body); Exit end;
   if PvDoc.Raw = '' then Txt(faSans, fs, R.X + D(16), Body.Y + D(26), 'This file is empty', T.Dim)
   else if PvDoc.IsBinary then
   begin

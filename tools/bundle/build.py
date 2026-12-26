@@ -2,7 +2,7 @@
 # reuse-override: compiles TMSU from source for ten platforms, it does not wrap its commands
 """Builds the programs that dn carries inside itself, for any platform, on Linux x86_64.
 
-    python3 tools/bundle/build.py TARGET...     # writes build/tools/TARGET/{fd,tmsu,exiftool}.pak
+    python3 tools/bundle/build.py TARGET...     # writes build/tools/TARGET/{fd,tmsu,exiftool,elinks,himalaya}.pak and libdnrpdf.a
     python3 tools/bundle/build.py --list
 
 fd        The project's own release files, or built from source where there is none.
@@ -10,13 +10,19 @@ TMSU      github.com/Foadsf/TMSU: the official version with fixes for Windows pa
           Built without its virtual file system, which dn does not use.
 ExifTool  The project's own files. For Windows they include Perl. For all other
           systems a static Perl is built with perl-cross.
+ELinks    Built from source, without scripting. Its licence rules out OpenSSL, so
+          elinks/ has the code to use Mbed TLS instead. It needs no other library.
+
+Himalaya  Built from source, with the parts that dn uses.
+PDFium    A library that is linked into dn, see pdf.py.
 
 Zig is the C compiler and linker for every target, so no SDK or sysroot is needed.
 Everything downloaded is pinned by SHA-256 or commit. ZIG and GO can name programs
 that are already there, DNR_DOWNLOADS a folder that already holds some of the files.
-Needed: gcc, make, patch, git, tar, and cargo with rustup for the two targets without fd releases.
+Needed: gcc, make, patch, git, tar, meson, ninja, and cargo with rustup.
 """
 import hashlib
+import http.client
 import importlib.util
 import os
 import re
@@ -24,17 +30,22 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+import pdf
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 WORK = Path(os.environ.get("DNR_BUNDLE_WORK", ROOT / "build" / "bundle"))
 
 FD, EXIF, PERL, CROSS, GO = "10.5.2", "13.71", "5.42.0", "1.6.5", "1.25.7"
+ELINKS, MBEDTLS, ZLIB, CACERT = "0.20.1.1", "3.6.8", "1.4", "2026-12-03"
 TMSU_REPO, TMSU_COMMIT = "https://github.com/Foadsf/TMSU", "824c94638fa1200553e55bad8467eafe4c2c946b"
+HIMALAYA, HIMALAYA_COMMIT = "3.0.0", "24f28e0f0a98d646cc72f68680891e8e1aa5ff29"
 FD_COMMIT = "b2a287b3993768e0ec52f0852916917f23fb2a38"
 
 FD_URL = f"https://github.com/sharkdp/fd/releases/download/v{FD}/"
@@ -49,6 +60,13 @@ FILES = {
                                    "81130cd4b8c6d9eb2a1959f37d44391a46ad6a6794fc41fed5441f74e85e3dd0"),
     f"go{GO}.linux-amd64.tar.gz": ("https://go.dev/dl/",
                                    "12e6d6a191091ae27dc31f6efc630e3a3b8ba409baf3573d955b196fdf086005"),
+    f"elinks-{ELINKS}.tar.xz": (f"https://github.com/rkd77/elinks/releases/download/v{ELINKS}/",
+                                "ea41cf073277ca2870e1f078a28dded7d45b52f67833dc38b4fef134e3f64860"),
+    f"mbedtls-{MBEDTLS}.tar.bz2": (f"https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-{MBEDTLS}/",
+                                   "bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b"),
+    f"zlib-{ZLIB}.tar.xz": (f"https://github.com/madler/zlib/releases/download/v{ZLIB}/",
+                            "4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c"),
+    f"cacert-{CACERT}.pem": ("https://curl.se/ca/", "e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12"),
     f"fd-v{FD}-x86_64-unknown-linux-musl.tar.gz":
         (FD_URL, "7e2d07fa2b8807642aaec67b7e2972a9fbe4db26fcb340a7372392db42b26694"),
     f"fd-v{FD}-aarch64-unknown-linux-musl.tar.gz":
@@ -128,8 +146,16 @@ def fetch(name):
         print("downloading", url + name, flush=True)
         path.parent.mkdir(parents=True, exist_ok=True)
         req = urllib.request.Request(url + name, headers={"User-Agent": "Wget/1.21"})
-        with urllib.request.urlopen(req, timeout=180) as r:
-            data = r.read()
+        for wait in (5, 20, 60, 0):     # a server can be busy for a moment
+            try:
+                with urllib.request.urlopen(req, timeout=180) as r:
+                    data = r.read()
+                break
+            except (OSError, http.client.HTTPException) as e:
+                if not wait or getattr(e, "code", 500) in (403, 404, 410):
+                    raise
+                print(f"{e}, trying again in {wait} s", flush=True)
+                time.sleep(wait)
         if hashlib.sha256(data).hexdigest() != sha:
             sys.exit(f"{name}: SHA-256 does not match")
         path.write_bytes(data)
@@ -161,11 +187,15 @@ def unpack(name, into):
     return into
 
 
-def checkout(repo, commit, into):
+def checkout(repo, commit, into, only=None):
+    """The source at that commit. only: the folders that are wanted of a big repository"""
     if not (into / ".git").exists():
         into.mkdir(parents=True, exist_ok=True)
         run(["git", "init", "-q", into])
-        run(["git", "-C", into, "fetch", "-q", "--depth", "1", repo, commit])
+        run(["git", "-C", into, "remote", "add", "origin", repo])
+        run(["git", "-C", into, "fetch", "-q", "--depth", "1", *(["--filter=blob:none"] if only else []), "origin", commit])
+        if only:
+            run(["git", "-C", into, "sparse-checkout", "set", "--no-cone", *only])
         run(["git", "-C", into, "checkout", "-q", "--detach", "FETCH_HEAD"])
     if run(["git", "-C", into, "rev-parse", "HEAD"]).strip() != commit:
         sys.exit(f"{into} is not at {commit}")
@@ -196,41 +226,154 @@ def fresh(p):
     return p
 
 
+def words(f):
+    """A text of any age: those that are not UTF-8 are Latin-1"""
+    b = Path(f).read_bytes().replace(b"\r\n", b"\n")
+    try:
+        return b.decode("utf-8")
+    except UnicodeDecodeError:
+        return b.decode("latin-1")
+
+
 def licences(out, *parts):
     """LICENSES.txt, which dn --licenses prints: (what it is, where its source is, the files with its terms)"""
     text = ""
     for what, source, files in parts:
-        text += f"{what}\nSource: {source}\n\n" + "\n".join(Path(f).read_text("utf-8").strip() + "\n" for f in files) + "\n"
+        text += f"{what}\nSource: {source}\n\n" + "\n".join(words(f).strip() + "\n" for f in files) + "\n"
     (out / "LICENSES.txt").write_text(text, "utf-8")
+
+
+# ---- What macOS brings
+
+# Zig has no stubs for these libraries, which Go and Rust name in their macOS programs. A symbol that is missing here is
+# reported when the program is linked.
+TBD = """--- !tapi-tbd
+tbd-version: 4
+targets: [ x86_64-macos, arm64-macos ]
+install-name: '%s'
+exports:
+  - targets: [ x86_64-macos, arm64-macos ]
+    symbols: [ %s ]
+...
+"""
+FRAMEWORKS = {
+    "CoreFoundation": """CFArrayCreate CFDataCreate CFDateCreate CFErrorCopyDescription CFErrorGetCode CFRelease
+        CFStringCreateWithBytes CFStringGetBytes CFStringGetCStringPtr CFStringGetLength CFTimeZoneCopySystem
+        CFTimeZoneGetName CFTimeZoneResetSystem kCFAbsoluteTimeIntervalSince1970 kCFAllocatorDefault
+        kCFTypeArrayCallBacks""",
+    "Security": """SecCertificateCopySubjectSummary SecCertificateCreateWithData SecCopyErrorMessageString
+        SecPolicyCreateSSL SecTrustCreateWithCertificates SecTrustEvaluateWithError SecTrustSetAnchorCertificates
+        SecTrustSetAnchorCertificatesOnly SecTrustSetOCSPResponse SecTrustSetVerifyDate""",
+}
+
+
+def mac_stubs():
+    folder = WORK / "stubs"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "libresolv.tbd").write_text(
+        TBD % ("/usr/lib/libresolv.9.dylib", "_res_9_nclose, _res_9_ninit, _res_9_nsearch"))
+    for name, symbols in FRAMEWORKS.items():
+        (folder / f"{name}.framework").mkdir(exist_ok=True)
+        (folder / f"{name}.framework/{name}.tbd").write_text(
+            TBD % (f"/System/Library/Frameworks/{name}.framework/Versions/A/{name}", ", ".join("_" + s for s in symbols.split())))
+    return folder
+
+
+# ---- Rust
+
+RUST_CC = """# What Rust says to a C compiler, in the words of Zig
+for a; do
+    shift
+    case "$a" in
+    --target=*) ;; # Zig has its own name for it, below
+    -lkvm|-lmemstat|-lprocstat|-ldevstat) ;; # Rust's libc crate asks for these on FreeBSD, and nothing here calls them
+    -m32|-Wl,-melf_i386|-Wl,--large-address-aware|-lmsvcrt) ;; # settled by the target, or not known to Zig
+    -lsynchronization) set -- "$@" -lapi-ms-win-core-synch-l1-2-0 ;; # what that library stands for
+    -liconv) ;; # the same with macOS
+    -Wl,-Bdynamic) set -- "$@" -Wl,-search_paths_first ;; # Zig would no longer look at the libraries that Rust brings
+    -lgcc_eh|-lgcc_s|-l:libpthread.a|-lgcc) set -- "$@" -lunwind ;;
+    *) set -- "$@" "$a" ;;
+    esac
+done
+exec "%s" cc -target %s "$@\""""
+RUST_DLLTOOL = """for a; do
+    shift
+    if [ "$skip" ]; then skip=; continue; fi
+    case "$a" in
+    --no-leading-underscore) ;; # not known to Zig, which never adds one
+    --temp-prefix|-f) skip=1 ;;
+    *) set -- "$@" "$a" ;;
+    esac
+done
+exec "%s" dlltool "$@\""""
+# 32-bit Windows: Rust wants names without a leading underscore, and Zig always adds one. So each function gets an object
+# of its own here, with everything Windows needs to find it.
+RUST_DLLTOOL32 = r"""while [ $# -gt 0 ]; do
+    case "$1" in
+    -d) def=$2; shift ;;
+    -D) dll=$2; shift ;;
+    -l) lib=$2; shift ;;
+    esac
+    shift
+done
+t=$(mktemp -d) || exit 1
+n=0
+for f in $(grep -v "^EXPORTS" "$def"); do
+    case "$f" in *@*) echo "dlltool: $f is not a plain name" >&2; exit 1 ;; esac
+    n=$((n + 1))
+    printf '%%s\n' '.section .idata$2,"dw"' '.rva Llist' '.long 0, 0' '.rva Ldll' ".rva __imp_$f" \
+        '.section .idata$4,"dw"' 'Llist: .rva Lname' '.long 0' \
+        '.section .idata$5,"dw"' ".globl __imp_$f" "__imp_$f: .rva Lname" '.long 0' \
+        '.section .idata$6,"dw"' '.p2align 1' 'Lname: .short 0' ".asciz \"$f\"" \
+        '.section .idata$7,"dw"' "Ldll: .asciz \"$dll\"" > "$t/$n.s"
+    "%s" cc -target x86-windows-gnu -c "$t/$n.s" -o "$t/$n.o" || exit 1
+done
+rm -f "$lib" && "%s" ar rcs "$lib" "$t"/*.o
+s=$?; rm -r "$t"; exit $s"""
+# Rust's start file for 32-bit Windows tells libgcc where the tables for unwinding are. The programs here end at a panic
+# instead, and Zig has no libgcc.
+NO_UNWIND = "void __register_frame_info(const void *a, void *b) {}\nvoid *__deregister_frame_info(const void *a) { return 0; }\n"
+# The names above are those of fd's own files. Windows is built for the GNU world here, which is what Zig has.
+RUST_OWN = {"x86_64-pc-windows-msvc": "x86_64-pc-windows-gnu", "i686-pc-windows-msvc": "i686-pc-windows-gnu",
+            "arm-unknown-linux-musleabihf": "armv7-unknown-linux-musleabihf"}
+
+
+def cargo(name, t, src, what, zigexe, *options):
+    """Builds the program what and returns where it is"""
+    rust = RUST_OWN.get(t.rust, t.rust)
+    run(["rustup", "target", "add", rust], cwd=src)
+    cc = script(WORK / "cc" / (name + "-rust"), RUST_CC % (zigexe, t.zig))
+    ar = script(WORK / "cc" / (name + "-ar"), f'exec "{zigexe}" ar "$@"')
+    var, low = "CARGO_TARGET_" + rust.upper().replace("-", "_"), rust.replace("-", "_")
+    env = dict(os.environ, **{var + "_LINKER": str(cc), "CC_" + low: str(cc), "AR_" + low: str(ar),
+                              "CARGO_TARGET_DIR": str(WORK / f"{what}-{name}")})
+    if "musl" in rust:
+        # Zig brings the C start files, Rust must not add its own
+        env[var + "_RUSTFLAGS"] = "-C link-self-contained=no -C target-feature=+crt-static"
+    elif "windows" in rust:
+        lib = script(WORK / "cc" / (name + "-dlltool"),
+                     RUST_DLLTOOL32 % (zigexe, zigexe) if "i686" in rust else RUST_DLLTOOL % zigexe)
+        env[var + "_RUSTFLAGS"] = f"-C link-self-contained=no -C dlltool={lib}"
+        if "i686" in rust:
+            c = WORK / "cc/no-unwind.c"
+            c.write_text(NO_UNWIND)
+            env[var + "_RUSTFLAGS"] += f" -C link-arg={c}"
+    elif "apple" in rust:
+        env[var + "_RUSTFLAGS"] = f"-C link-arg=-F{mac_stubs()}"
+    run(["cargo", "build", "--release", "--locked", "--no-default-features", *options, "--target", rust], cwd=src, env=env,
+        log=WORK / f"{what}-{name}.log")
+    return WORK / f"{what}-{name}" / rust / "release" / (what + t.exe)
 
 
 # ---- fd
 
-FREEBSD_RUST_LD = """# Rust's libc crate asks for these on FreeBSD; fd calls nothing in them and Zig has no stubs
-for a; do
-    shift
-    case "$a" in -lkvm|-lmemstat|-lprocstat|-ldevstat) ;; *) set -- "$@" "$a" ;; esac
-done
-exec "%s" "$@\""""
-
-
-def build_fd(name, t, out, cc):
+def build_fd(name, t, out, zigexe):
     asset = [f for f in FILES if f.startswith(f"fd-v{FD}-{t.rust}.")]
     if asset:
         exe = unpack(asset[0], WORK / f"fd-{name}") / ("fd" + t.exe)
     else:
         src = checkout("https://github.com/sharkdp/fd", FD_COMMIT, WORK / f"fd-src-{name}")
-        run(["rustup", "target", "add", t.rust], cwd=src)
-        if "freebsd" in t.zig:
-            cc = script(WORK / "cc" / (name + "-rust"), FREEBSD_RUST_LD % cc)
-        var = "CARGO_TARGET_" + t.rust.upper().replace("-", "_")
-        env = dict(os.environ, **{var + "_LINKER": str(cc), "CARGO_TARGET_DIR": str(WORK / f"fd-{name}")})
-        if "musl" in t.rust:
-            # Zig brings the C start files, Rust must not add its own
-            env[var + "_RUSTFLAGS"] = "-C link-self-contained=no -C target-feature=+crt-static"
-        run(["cargo", "build", "--release", "--locked", "--no-default-features", "--target", t.rust], cwd=src, env=env,
-            log=WORK / f"fd-{name}.log")
-        exe = WORK / f"fd-{name}" / t.rust / "release" / "fd"
+        exe = cargo(name, t, src, "fd", zigexe)
     shutil.copy2(exe, out / ("fd" + t.exe))
     where = WORK / f"fd-{name}" if asset else src
     licences(out, (f"fd {FD}", "https://github.com/sharkdp/fd", [where / "LICENSE-MIT"]))
@@ -255,33 +398,10 @@ def tmsu_source(name):
     return src
 
 
-# Go names these system libraries in every macOS program with a C part. Zig has no stubs for them.
-TBD = """--- !tapi-tbd
-tbd-version: 4
-targets: [ x86_64-macos, arm64-macos ]
-install-name: '%s'
-exports:
-  - targets: [ x86_64-macos, arm64-macos ]
-    symbols: [ %s ]
-...
-"""
-
-
-def go_stubs(folder):
-    fw = folder / "CoreFoundation.framework"
-    fw.mkdir(parents=True, exist_ok=True)
-    (folder / "libresolv.tbd").write_text(
-        TBD % ("/usr/lib/libresolv.9.dylib", "_res_9_nclose, _res_9_ninit, _res_9_nsearch"))
-    # only used on iOS
-    (fw / "CoreFoundation.tbd").write_text(
-        TBD % ("/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", "_CFRelease"))
-    return folder
-
-
 def build_tmsu(name, t, out, cc):
     src = tmsu_source(name)
     if "macos" in t.zig:
-        stubs = go_stubs(WORK / "stubs")
+        stubs = mac_stubs()
         cc = script(WORK / "cc" / (name + "-go"), f'exec "{cc}" -L"{stubs}" -F"{stubs}" "$@"')
     go = Path(os.environ["GO"]) if os.environ.get("GO") else \
         unpack(f"go{GO}.linux-amd64.tar.gz", WORK / "go") / "bin/go"
@@ -419,14 +539,273 @@ def build_exiftool(name, t, out, zigexe):
     return ["@perl", "-f", "-I", "@perllib", "-I", "@lib", "@exiftool"]
 
 
+# ---- ELinks
+
+ELINKS_OPTIONS = {
+    # what it can do
+    "cookies": True, "formhist": True, "globhist": True, "bookmarks": True, "css": True, "ftp": True,
+    "data": True, "mouse": True, "zlib": True, "ipv6": True, "utf-8": True, "256-colors": True, "true-color": True,
+    "mailcap": True, "mimetypes": True, "marks": True, "leds": True, "uri-rewrite": True, "static": True,
+    # what it does without: other programs' libraries, scripting, sharing files, its manuals,
+    # and translations, which are mostly out of date (a tenth of the Russian one is left)
+    "nls": False, "openssl": False, "gnutls": False, "libcurl": False, "sftp": False, "libcss": False, "xbel": False, "tre": False,
+    "idn": False, "gpm": False, "bittorrent": False, "backtrace": False, "doc": False, "htmldoc": False, "pdfdoc": False,
+    "apidoc": False, "test-js": False,
+}
+# (file, what is there, what takes its place). Each must be found exactly once.
+ELINKS_CHANGES = [
+    # all headings bold, not only the largest
+    ("src/document/html/parser/general.c", "	if (!par_elformat.align) par_elformat.align = default_align;\n",
+     "	if (!par_elformat.align) par_elformat.align = default_align;\n	elformat.style.attr |= AT_BOLD;\n"),
+    ("meson.build", "if conf_data.get('CONFIG_GNUTLS') or conf_data.get('CONFIG_OPENSSL')", "if true"),
+    ("meson.build", "if conf_data.get('CONFIG_GZIP')\n    zdeps", "if false\n    zdeps"),  # it is on the command line
+    # A whole TLS record must fit. select() does not tell about what is left of one.
+    ("src/network/socket.c", "	if (!rb->freespace) {", "	if (rb->freespace < (socket->ssl ? 16384 : 1)) {"),
+    ("src/network/state.h", "	S_NO_FORCED_DNS		= -100019,\n",
+     "	S_NO_FORCED_DNS		= -100019,\n	S_SSL_WRONG_NAME	= -100020,\n"
+     "	S_SSL_EXPIRED		= -100021,\n	S_SSL_UNTRUSTED		= -100022,\n"),
+    ("src/network/state.c", '	{S_SSL_ERROR,		N_("SSL error")},\n', """	{S_SSL_ERROR,		N_("The encrypted connection failed")},
+	{S_SSL_WRONG_NAME,	N_("The certificate of this site belongs to another site. Someone may be\\n"
+				"intercepting the connection, or the site is set up wrongly.")},
+	{S_SSL_EXPIRED,		N_("The certificate of this site has expired or is not valid yet.\\n"
+				"The date of this computer may be wrong too.")},
+	{S_SSL_UNTRUSTED,	N_("The certificate of this site was not issued by anyone this computer trusts.\\n"
+				"Someone may be intercepting the connection.")},
+"""),
+    # Windows with the headers that Zig has: one is missing, others clash with macros of ELinks
+    ("src/osdep/win32/win32.c", "#include <fcntl.h>\n", "#include <errno.h>\n#include <fcntl.h>\n"),
+    ("src/protocol/map.cpp", '#ifdef HAVE_CONFIG_H\n', '#include <list>\n#include <map>\n#include <string>\n\n#ifdef HAVE_CONFIG_H\n'),
+    # file:///C:/folder is the form that everything else on Windows uses
+    ("src/protocol/uri.c", "		const char *pos;\n\n		assertm(!wants(URI_FILENAME)", """		const char *pos;
+
+#ifdef CONFIG_OS_WIN32
+		if (uri->protocol == PROTOCOL_FILE && uri->datalen > 2 && filename[0] == '/' && filename[2] == ':')
+			filename++;
+#endif
+		assertm(!wants(URI_FILENAME)"""),
+    # a folder that is named in full needs no HOME, which Windows does not have
+    ("src/config/home.c", '	pa = get_cmd_opt_str("config-dir");\n', """	pa = get_cmd_opt_str("config-dir");
+	if (pa && *pa) {
+		xdg_config_home = test_confdir(NULL, pa, NULL);
+		if (xdg_config_home) goto end;
+	}
+"""),
+    # these are never the names of files
+    ("src/protocol/uri.c", "		case PROTOCOL_UNKNOWN:\n		case PROTOCOL_PROXY:\n			/* Mysteriously", """		case PROTOCOL_UNKNOWN:
+			if (!c_strncasecmp(rel, "mailto:", 7) || !c_strncasecmp(rel, "tel:", 4) || !c_strncasecmp(rel, "sms:", 4))
+				return stracpy(rel);
+			/* fall through */
+		case PROTOCOL_PROXY:
+			/* Mysteriously"""),
+    ("src/viewer/dump/meson.build", "files('dump.c')", "files('dump.c', 'dnr_dump.c')"),
+    ("src/viewer/dump/dump.c", '#include "viewer/dump/dump.h"\n', '#include "viewer/dump/dnr_dump.h"\n#include "viewer/dump/dump.h"\n'),
+    ("src/viewer/dump/dump.c", "	out = dump_output_alloc(fd, NULL, o.cp);",
+     "	out = dnr_dump(fd, formatted.document, cached) ? NULL : dump_output_alloc(fd, NULL, o.cp);"),
+    # "Link: preconnect" and the like at the top of a page are of no use to a reader
+    ("src/config/options.inc", '"link_display", OPT_ZERO, 0, 5, 2,', '"link_display", OPT_ZERO, 0, 5, 0,'),
+    # Every terminal that dn runs in does UTF-8, frames and colours
+    ("src/config/options.inc", '"type", OPT_ZERO, 0, 5, 0,', '"type", OPT_ZERO, 0, 5, 2,'),
+    ("src/config/options.inc", '"utf_8_io", OPT_ZERO, 0,', '"utf_8_io", OPT_ZERO, 1,'),
+    ("src/config/options.inc", '"colors", OPT_ZERO, 0, COLOR_MODES - 1, 0,', '"colors", OPT_ZERO, 0, COLOR_MODES - 1, 3,'),
+]
+
+
+def static_lib(cc, zigexe, lib, sources, flags):
+    objs, done, what = lib.with_suffix(".o.d"), lib.with_suffix(".complete"), " ".join(map(str, [zigexe, *flags, *sources]))
+    if done.exists() and done.read_text() == what:
+        return lib
+    fresh(objs)
+    with ThreadPoolExecutor() as pool:
+        list(pool.map(lambda c: run([cc, "-c", "-O2", *flags, c, "-o", objs / (c.stem + ".o")]), sources))
+    lib.unlink(missing_ok=True)
+    run([zigexe, "ar", "rcs", lib, *sorted(objs.glob("*.o"))])
+    done.write_text(what)
+    return lib
+
+
+ZIG_FOR_MESON = """# Meson asks for the linker by name and knows this one, which is what Zig has inside
+case " $* " in
+*" -Wl,--version "*) echo "LLD 21.0.0 (compatible with GNU linkers)"; exit 0 ;;
+*" - ") # Zig forgets the target when it reads from standard input
+    t=$(mktemp -d); trap 'rm -r "$t"' EXIT; cat > "$t/stdin.c"
+    for a; do shift; [ "$a" = - ] && a="$t/stdin.c"; set -- "$@" "$a"; done
+    "%s" %s -target %s "$@"; exit $? ;;
+esac
+exec "%s" %s -target %s "$@\""""
+
+
+def build_elinks(name, t, out, zigexe):
+    base = WORK / f"elinks-{name}"
+    src = base / "src"
+    win, mac = "windows" in t.zig, "macos" in t.zig
+    cc = script(WORK / "cc" / (name + "-elinks"), ZIG_FOR_MESON % ((zigexe, "cc", t.zig + " -Wno-date-time") * 2))
+    cxx = script(WORK / "cc" / (name + "-elinks++"), ZIG_FOR_MESON % ((zigexe, "c++", t.zig) * 2))
+    ar = script(WORK / "cc" / (name + "-ar"), f'exec "{zigexe}" ar "$@"')
+    fresh(base / "build")
+    shutil.rmtree(src, ignore_errors=True)
+    tls = unpack(f"mbedtls-{MBEDTLS}.tar.bz2", base / "mbedtls")
+    z = unpack(f"zlib-{ZLIB}.tar.xz", base / "zlib")
+    unpack(f"elinks-{ELINKS}.tar.xz", src)
+
+    for f, old, new in ELINKS_CHANGES:
+        text = (src / f).read_text("utf-8")
+        if text.count(old) != 1:
+            sys.exit(f"ELinks changed: {text.count(old)} times in {f}: {old}")
+        (src / f).write_text(text.replace(old, new), "utf-8")
+    for f in (HERE / "elinks").glob("*.[ch]"):
+        shutil.copy2(f, src / ("src/viewer/dump" if "dump" in f.name else "src/network/ssl") / f.name)
+    pem = fetch(f"cacert-{CACERT}.pem").read_bytes() + b"\0"
+    (src / "src/network/ssl/dnr_ca.c").write_text(
+        "#include <stddef.h>\nextern const unsigned char dnr_ca_pem[];\nextern const size_t dnr_ca_pem_size;\n"
+        "const unsigned char dnr_ca_pem[] = {" + ",".join(map(str, pem)) + "};\nconst size_t dnr_ca_pem_size = sizeof(dnr_ca_pem);\n")
+    (src / "src/network/ssl/meson.build").write_text("srcs += files('ssl.c', 'socket.c', 'dnr_ca.c')\n")
+
+    libs = [static_lib(cc, zigexe, base / "libmbedtls.a", sorted((tls / "library").glob("*.c")),
+                       ["-I", tls / "include", "-I", tls / "library",
+                        *(["-include", "strings.h"] if "freebsd" in t.zig else [])]),  # explicit_bzero
+            static_lib(cc, zigexe, base / "libz.a", sorted(z.glob("*.c")), ["-I", z, *([] if win else ["-DHAVE_UNISTD_H"])])]
+    link = ["-s", *(["-lws2_32"] if win else [])]
+    system, cpu = ("windows" if win else "darwin" if mac else "freebsd" if "freebsd" in t.zig else "linux"), t.zig.split("-")[0]
+
+    def args(a):
+        return "[" + ", ".join(f"'{x}'" for x in a) + "]"
+
+    if win:
+        # file names in UTF-8, whatever the language of the system
+        shutil.copy2(HERE / "elinks/elinks.manifest", base)
+        (base / "elinks.rc").write_text('1 24 "elinks.manifest"\n')
+        run([zigexe, "rc", "elinks.rc", "elinks.res"], cwd=base)
+        libs.append(base / "elinks.res")
+
+    # only for the program itself: Meson links some two hundred others to find out what there is
+    f = src / "src/meson.build"
+    f.write_text(f.read_text().replace("link_args: static_link_args,", "link_args: static_link_args + " +
+                                       args([*libs, *(["-lbcrypt", "-lcrypt32"] if win else [])]) + ","))
+    (base / "cross.txt").write_text(f"""[binaries]
+c = '{cc}'
+cpp = '{cxx}'
+ar = '{ar}'
+strip = 'true'
+[built-in options]
+c_args = {args(["-I" + str(tls / "include"), "-I" + str(z), "-O2"])}
+c_link_args = {args(link)}
+cpp_link_args = {args(link)}
+[host_machine]
+system = '{system}'
+cpu_family = '{"ppc64" if "powerpc" in cpu else cpu}'
+cpu = '{cpu}'
+endian = 'little'
+""")
+    options = dict(ELINKS_OPTIONS, **({"static": False} if mac or "freebsd" in t.zig else {}), **({"win32-vt100-native": True} if win else {}))
+    run(["meson", "setup", base / "build", src, "--cross-file", base / "cross.txt", "--prefix=/dnr", "--buildtype=plain",
+         "--wrap-mode=nodownload", *[f"-D{k}={str(v).lower()}" for k, v in options.items()]], log=WORK / f"elinks-{name}-setup.log")
+    run(["ninja", "-l", os.cpu_count(), "-C", base / "build", "src/elinks" + t.exe], log=WORK / f"elinks-{name}.log")
+    shutil.copy2(base / "build/src" / ("elinks" + t.exe), out / ("elinks" + t.exe))
+    if name == "linux-x86_64":
+        page = base / "test.html"
+        page.write_text("<title>T</title><p>One <a href='https://example.com/'>two</a>")
+        if "One [1]two" not in run([out / "elinks", "-no-home", "-dump", "1", page]):
+            sys.exit("ELinks does not run")
+    licences(out, (f"ELinks {ELINKS}, changed to use Mbed TLS", "https://github.com/rkd77/elinks/releases/tag/"
+                   f"v{ELINKS}, with the changes in tools/bundle of DNR, https://github.com/DOS-Navigator/DNR", [src / "COPYING"]),
+             (f"Mbed TLS {MBEDTLS}, part of ELinks, here under the GPL, version 2", "https://github.com/Mbed-TLS/mbedtls", []),
+             (f"zlib {ZLIB}, part of ELinks", "https://zlib.net", [z / "LICENSE"]),
+             (f"List of certificate authorities by Mozilla, {CACERT}, under the MPL 2.0, https://mozilla.org/MPL/2.0/",
+              "https://curl.se/docs/caextract.html", []))
+    return ["@elinks" + t.exe]
+
+
+# ---- Himalaya
+
+HIMALAYA_PARTS = "rustls-ring,imap,smtp,jmap,maildir"
+
+
+def crates(src, rust, features):
+    """The licences of the libraries in a Rust program, those with the same text together"""
+    tree = run(["cargo", "tree", "--locked", "--no-default-features", "--features", features, "--target", rust,
+                "-e", "normal", "--prefix", "none", "--format", "{p}|{l}"], cwd=src)
+    home = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
+    same = {}
+    for line in sorted({s for s in tree.splitlines() if "|" in s}):
+        name, licence = line.replace(" (*)", "").split("|")
+        if "(/" in name:
+            continue
+        name, version = name.split()[:2]
+        folder = next(home.glob(f"registry/src/*/{name}-{version[1:]}"))
+        files = sorted(f for f in folder.iterdir() if f.is_file() and f.name.lower().startswith(("licen", "copying", "notice")))
+        # one licence is enough where there is a choice, and Apache is the long one
+        short = [f for f in files if "apache" not in f.name.lower()] if " OR " in licence or "/" in licence else files
+        texts = tuple(f.read_text("utf-8", "replace").strip() for f in short or files)
+        same.setdefault((licence, texts), []).append((f"{name} {version[1:]}", short or files))
+    return [(", ".join(n for n, _ in found) + f" ({licence})", "https://crates.io", found[0][1])
+            for (licence, _), found in same.items()]
+
+# Himalaya makes the names of attachments harmless, but not for Windows, where a:b.txt is a stream of
+# the file a and con.txt is a device
+WINDOWS_NAMES = """    let name = path_component(stripped);
+    if cfg!(windows) {
+        windows_name(&name)
+    } else {
+        name
+    }
+}
+
+/// A name that Windows takes for an ordinary file.
+fn windows_name(name: &str) -> String {
+    let mut s: String = name
+        .chars()
+        .map(|c| if matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c })
+        .collect();
+    while s.ends_with('.') || s.ends_with(' ') {
+        s.pop();
+    }
+    let stem = s.split('.').next().unwrap_or("").trim().to_ascii_uppercase();
+    let port = stem.len() == 4
+        && (stem.starts_with("COM") || stem.starts_with("LPT"))
+        && stem.ends_with(|c: char| c.is_ascii_digit());
+    if s.is_empty() || port || matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") {
+        s.insert(0, '_');
+    }
+    s
+}
+"""
+
+
+def build_himalaya(name, t, out, zigexe):
+    src = checkout("https://github.com/pimalaya/himalaya", HIMALAYA_COMMIT, WORK / f"himalaya-src-{name}")
+    f = src / "src/unified/attachment/download.rs"
+    text = f.read_text("utf-8")
+    if WINDOWS_NAMES not in text:
+        old = "    path_component(stripped)\n}\n"
+        if text.count(old) != 1:
+            sys.exit("Himalaya names attachments in another way now")
+        f.write_text(text.replace(old, WINDOWS_NAMES), "utf-8")
+    # what people have mail in: any IMAP and SMTP server, JMAP, and folders on this computer
+    exe = cargo(name, t, src, "himalaya", zigexe, "--features", HIMALAYA_PARTS)
+    shutil.copy2(exe, out / ("himalaya" + t.exe))
+    if name == "linux-x86_64" and HIMALAYA not in run([out / "himalaya", "--version"]):
+        sys.exit("Himalaya does not run")
+    licences(out, (f"Himalaya {HIMALAYA}, under the MIT licence", "https://github.com/pimalaya/himalaya", [src / "LICENSE-MIT"]),
+             *crates(src, RUST_OWN.get(t.rust, t.rust), HIMALAYA_PARTS))
+    return ["@himalaya" + t.exe]
+
+
 def build(name):
     t = TARGETS[name]
     z = zig()
     cc = script(WORK / "cc" / name, f'exec "{z}" cc -target {t.zig} "$@"')
     dst = ROOT / "build/tools" / name
     dst.mkdir(parents=True, exist_ok=True)
-    for tool, make in (("fd", lambda o: build_fd(name, t, o, cc)), ("tmsu", lambda o: build_tmsu(name, t, o, cc)),
-                       ("exiftool", lambda o: build_exiftool(name, t, o, z))):
+    only = os.environ.get("DNR_ONLY", "").split()  # to try out one of them
+    if not only or "pdf" in only:
+        cxx = script(WORK / "cc" / (name + "++"), f'exec "{z}" c++ -target {t.zig} "$@"')
+        print(pdf.build(name, t.zig, z, cc, cxx, WORK, dst, checkout, licences, run), flush=True)
+    for tool, make in (("fd", lambda o: build_fd(name, t, o, z)), ("tmsu", lambda o: build_tmsu(name, t, o, cc)),
+                       ("exiftool", lambda o: build_exiftool(name, t, o, z)),
+                       ("elinks", lambda o: build_elinks(name, t, o, z)),
+                       ("himalaya", lambda o: build_himalaya(name, t, o, z))):
+        if only and tool not in only:
+            continue
         out = fresh(WORK / "out" / name / tool)
         start = make(out)
         if name == "darwin-aarch64" and not all(

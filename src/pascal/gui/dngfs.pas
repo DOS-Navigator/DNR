@@ -81,6 +81,10 @@ function  CloseF(F: TFile_): Boolean;
 function  LoadBytes(const P: AnsiString; Max: Int64; out S: RawByteString): Boolean;
 { Writes beside the target, then replaces it, so a failed save loses nothing. }
 function  SaveBytes(const P: AnsiString; const S: RawByteString): Boolean;
+{ The two halves of it, for a file that something else writes: a name beside P for the
+  new version, and putting that in the place of P (Dst: P, or what the link P leads to) }
+function  NewVersion(const P: AnsiString; out Dst: AnsiString): AnsiString;
+function  PutInPlace(const T, Dst: AnsiString): Boolean;
 
 function  Space(const P: AnsiString; out Free, Total: Int64): Boolean;
 function  Places: TPlaces;
@@ -88,6 +92,7 @@ function  HomeDir: AnsiString;
 function  ConfigDir: AnsiString;
 function  OpenWithSystem(const P: AnsiString): Boolean;
 function  NowMs: QWord;
+function  LocalOf(Unix: Int64): TDateTime;       { seconds since 1970 as a local time; 0 when it cannot be }
 
 function  LowerU(const S: AnsiString): AnsiString;
 function  NatCompare(const A, B: AnsiString): Integer;
@@ -216,6 +221,16 @@ begin
   if (T.dwLowDateTime = 0) and (T.dwHighDateTime = 0) then Exit;
   if FileTimeToSystemTime(T, UT) and SystemTimeToTzSpecificLocalTime(nil, UT, LT) then
     try Result := SystemTimeToDateTime(LT) except Result := 0 end;
+end;
+
+function LocalOf(Unix: Int64): TDateTime;
+var
+  Q: Int64;
+  T: TFileTime;
+begin
+  Q := (Unix + 11644473600) * 10000000;
+  T.dwLowDateTime := DWORD(Q and $FFFFFFFF); T.dwHighDateTime := DWORD(Q shr 32);
+  Result := LocalTime_(T);
 end;
 
 procedure FillEntry(var E: TEntry; Attr: DWORD; SizeHi, SizeLo: DWORD; const T: TFileTime);
@@ -543,7 +558,8 @@ end;
 
 function OpenWithSystem(const P: AnsiString): Boolean;
 begin
-  Result := Ok(ShellExecuteW(0, nil, PWideChar(W(P)), nil, PWideChar(W(ParentOf(P))), SW_SHOWNORMAL) > 32);
+  if Pos('://', P) > 0 then Result := Ok(ShellExecuteW(0, nil, PWideChar(W(P)), nil, nil, SW_SHOWNORMAL) > 32)
+  else Result := Ok(ShellExecuteW(0, nil, PWideChar(W(P)), nil, PWideChar(W(ParentOf(P))), SW_SHOWNORMAL) > 32);
 end;
 
 function GetTickCount64_: QWord; stdcall; external 'kernel32.dll' name 'GetTickCount64';
@@ -906,6 +922,11 @@ begin
   if Result = '' then Result := '/';
 end;
 
+function LocalOf(Unix: Int64): TDateTime;
+begin
+  try Result := FileDateToDateTime(Unix) except Result := 0 end;
+end;
+
 function ConfigDir: AnsiString;
 begin
 {$IFDEF DARWIN}
@@ -978,12 +999,18 @@ begin
   Result := True;
 end;
 
+var
+  LastMs: QWord = 0;
+
+{ The clock of the system can be set back, and then what waits would seem to have waited for ages }
 function NowMs: QWord;
 var
   T: TTimeVal;
 begin
   fpGetTimeOfDay(@T, nil);
   Result := QWord(T.tv_sec) * 1000 + QWord(T.tv_usec) div 1000;
+  if Result < LastMs then Result := LastMs;
+  LastMs := Result;
 end;
 
 function TShellRun.Start(const Cmd, Dir: AnsiString): Boolean;
@@ -1234,17 +1261,12 @@ begin
   CloseF(F);
 end;
 
-function SaveBytes(const P: AnsiString; const S: RawByteString): Boolean;
-var
-  T, Dst: AnsiString;
-  F: TFile_;
-  Old: Boolean;
+function NewVersion(const P: AnsiString; out Dst: AnsiString): AnsiString;
 {$IFDEF UNIX}
-  St: BaseUnix.Stat;
+var
   L: AnsiString;
   Hops: Integer;
 {$ENDIF}
-  Keep: {$IFDEF MSWINDOWS}DWORD{$ELSE}LongInt{$ENDIF};
 begin
   Dst := P;
 {$IFDEF UNIX}
@@ -1256,12 +1278,19 @@ begin
     Dst := FullPath(L, ParentOf(Dst));
   end;
 {$ENDIF}
-  T := Dst + '.dnr-new';
-  if Exists(T) then RemoveFile(T);
-  F := OpenNew(T);
-  if F = NoFile then Exit(False);
-  Result := (S = '') or WriteF(F, @S[1], Length(S));
-  Result := CloseF(F) and Result;
+  Result := Dst + '.dnr-new';
+  if Exists(Result) then RemoveFile(Result);
+end;
+
+function PutInPlace(const T, Dst: AnsiString): Boolean;
+var
+  Old: Boolean;
+{$IFDEF UNIX}
+  St: BaseUnix.Stat;
+{$ENDIF}
+  Keep: {$IFDEF MSWINDOWS}DWORD{$ELSE}LongInt{$ENDIF};
+begin
+  Result := True;
   Old := Exists(Dst);
 {$IFDEF UNIX}
   if Result and Old and (fpStat(PChar(Dst), St) = 0) then fpChmod(PChar(T), St.st_mode and &7777);
@@ -1273,6 +1302,21 @@ begin
     else Result := Rename_(T, Dst, False);
 {$ENDIF}
   if not Result then begin Keep := ErrCode; RemoveFile(T); ErrCode := Keep end;
+end;
+
+function SaveBytes(const P: AnsiString; const S: RawByteString): Boolean;
+var
+  T, Dst: AnsiString;
+  F: TFile_;
+  Keep: {$IFDEF MSWINDOWS}DWORD{$ELSE}LongInt{$ENDIF};
+begin
+  T := NewVersion(P, Dst);
+  F := OpenNew(T);
+  if F = NoFile then Exit(False);
+  Result := (S = '') or WriteF(F, @S[1], Length(S));
+  Result := CloseF(F) and Result;
+  if Result then Exit(PutInPlace(T, Dst));
+  Keep := ErrCode; RemoveFile(T); ErrCode := Keep;
 end;
 
 function LowerU(const S: AnsiString): AnsiString;

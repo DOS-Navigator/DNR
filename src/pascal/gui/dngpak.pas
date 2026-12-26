@@ -2,7 +2,7 @@
 //
 //  DOS Navigator Revived (DNR) - the programs carried inside this binary
 //
-//  fd, TMSU and ExifTool (with the Perl it needs) are packed into dn by
+//  fd, TMSU, ELinks, Himalaya and ExifTool (with the Perl it needs) are packed into dn by
 //  tools/bundle/pack.py. A program can only be started from a file, so each
 //  one is written to a private cache folder the first time it is needed and
 //  reused after that. The folder name holds a checksum of the contents, so
@@ -23,7 +23,7 @@ interface
 uses dngfs;
 
 type
-  TPak = (pkExif, pkTmsu, pkFd);
+  TPak = (pkExif, pkMail, pkWeb, pkTmsu, pkFd);
 
 { Is it inside this binary? }
 function  PakHas(P: TPak): Boolean;
@@ -48,7 +48,7 @@ uses
 const
   Magic: array[0..7] of AnsiChar = 'DNRPAK1'#10;
   HeadLen = 32;
-  PakName: array[TPak] of AnsiString = ('exiftool', 'tmsu', 'fd');
+  PakName: array[TPak] of AnsiString = ('exiftool', 'himalaya', 'elinks', 'tmsu', 'fd');
 
 {$IFDEF DN_TOOLS}
 {$IFDEF MSWINDOWS}
@@ -70,9 +70,13 @@ var
   RawTmsu: Byte; external name 'dnr_pak_tmsu';
   RawExif: Byte; external name 'dnr_pak_exiftool';
   RawFd:   Byte; external name 'dnr_pak_fd';
+  RawWeb:  Byte; external name 'dnr_pak_elinks';
+  RawMail: Byte; external name 'dnr_pak_himalaya';
   EndTmsu: Byte; external name 'dnr_pak_tmsu_end';
   EndExif: Byte; external name 'dnr_pak_exiftool_end';
   EndFd:   Byte; external name 'dnr_pak_fd_end';
+  EndWeb:  Byte; external name 'dnr_pak_elinks_end';
+  EndMail: Byte; external name 'dnr_pak_himalaya_end';
 
 function PakData(P: TPak; out Len: LongWord): PByte;
 var
@@ -81,6 +85,8 @@ begin
   case P of
     pkTmsu: begin Result := @RawTmsu; E := @EndTmsu end;
     pkExif: begin Result := @RawExif; E := @EndExif end;
+    pkWeb: begin Result := @RawWeb; E := @EndWeb end;
+    pkMail: begin Result := @RawMail; E := @EndMail end;
   else
     Result := @RawFd; E := @EndFd;
   end;
@@ -283,6 +289,7 @@ end;
 function Unpack(P: TPak; const Base: AnsiString; out Dir, Why: AnsiString): Boolean;
 var
   Name, T: AnsiString;
+  Tries: Integer;
 begin
   Name := PakName[P] + '-' + PakId(P);
   Dir := JoinPath(Base, Name);
@@ -296,13 +303,18 @@ begin
   if not MakeDir(T) then begin Why := LastErr; Exit end;
   if not WriteOut(P, T, Why) then begin Wipe(T); Exit end;
   if DirExists_(Dir) and not Whole(Dir) then Wipe(Dir);
-  if not Rename_(T, Dir, False) then
+  Tries := 0;
+  while not Rename_(T, Dir, False) do
   begin
-    { another dn may have finished first }
     Why := LastErr;
-    Wipe(T);
-    if not Whole(Dir) then Exit;
+    Inc(Tries);
+    { another dn may have finished first; or, on Windows, a virus scanner still
+      reads what was just written, and the folder cannot be renamed meanwhile }
+    if Whole(Dir) then begin Wipe(T); Break end;
+    if Tries > 15 then begin Wipe(T); Exit end;
+    Sleep(200);
   end;
+  Why := '';
   DropOld(P, Base, Name);
   Result := True;
 end;

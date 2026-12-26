@@ -17,15 +17,15 @@ permissions:
   attestations: write
 
 env:
-  # Every binary carries fd, TMSU and ExifTool, so a test that misses one fails
+  # Every binary carries fd, TMSU, ExifTool, ELinks, Himalaya and PDFium, so a test that misses one fails
   DNR_REQUIRE_TOOLS: "1"
 
 jobs:
-  # fd, TMSU and ExifTool for every system, built or fetched on Linux from pinned sources
+  # fd, TMSU, ExifTool, ELinks, Himalaya and PDFium for every system, built or fetched on Linux from pinned sources
   tools:
     name: Tools for ${{ matrix.target }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -49,12 +49,19 @@ jobs:
         id: cache
         uses: actions/cache@v4
         with:
-          path: build/tools/${{ matrix.target }}/*.pak
-          key: tools-${{ matrix.target }}-${{ hashFiles('tools/bundle/*.py', 'tools/macos/build.py') }}
+          path: |
+            build/tools/${{ matrix.target }}/*.pak
+            build/tools/${{ matrix.target }}/*.a
+          key: tools-${{ matrix.target }}-${{ hashFiles('tools/bundle/**', 'tools/macos/build.py') }}
 
       - name: Build and pack
         if: steps.cache.outputs.cache-hit != 'true'
-        run: python3 tools/bundle/build.py ${{ matrix.target }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq meson ninja-build
+          rustup toolchain install 1.101.0 --profile minimal --no-self-update
+          rustup default 1.101.0
+          python3 tools/bundle/build.py ${{ matrix.target }}
 
       - name: Show the logs of a failed build
         if: failure()
@@ -64,7 +71,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: tools-${{ matrix.target }}
-          path: build/tools/${{ matrix.target }}/*.pak
+          path: |
+            build/tools/${{ matrix.target }}/*.pak
+            build/tools/${{ matrix.target }}/*.a
           if-no-files-found: error
           retention-days: 7
 
@@ -127,7 +136,9 @@ jobs:
           rm -rf "$ISO"
 
       - name: Test the command line and the GUI (no display)
-        run: python3 tests/test_gui_cli.py "dist/${{ matrix.artifact }}"
+        run: |
+          sudo apt-get install -y -qq dovecot-imapd   # the mail tests start one of their own
+          python3 tests/test_gui_cli.py "dist/${{ matrix.artifact }}"
 
       - name: Test the GUI in a real window
         run: |
@@ -188,7 +199,7 @@ jobs:
             debian:trixie sh -eu -c '
               export DEBIAN_FRONTEND=noninteractive
               apt-get update -qq
-              apt-get install -y -qq fp-compiler fp-units-rtl fp-units-base file python3
+              apt-get install -y -qq fp-compiler fp-units-rtl fp-units-base file openssl python3
               fpc -iV
               fpc -iTO
               fpc -iTP
@@ -406,6 +417,8 @@ jobs:
 
       - name: Test the command line and the GUI
         shell: pwsh
+        env:
+          DNR_TEST_KEYRING: "1"
         run: |
           foreach ($name in @("dn-windows-x86_64.exe", "dn-windows-i386.exe")) {
             python tests/test_gui_cli.py "dist/$name"
@@ -488,7 +501,7 @@ jobs:
 
           Hardware- and vendor-agnostic standalone single-file executables compiled purely with Free Pascal (zero NASM, zero ncurses, zero external DLL/SO runtime dependencies, and all English + Russian \`.DLG\`/\`.LNG\`/\`.HLP\` resources embedded monolithically inside each binary).
 
-          No installers, no \`.zip\`, no \`.tar.gz\` — download the single standalone executable for your platform and run it directly. The same file is the terminal interface (\`dn\`) and the graphical interface (\`dn --gui\`); \`dn --help\` lists the few options. It carries [fd](https://github.com/sharkdp/fd), [TMSU](https://github.com/Foadsf/TMSU) and [ExifTool](https://exiftool.org) for searching, tags and metadata, so nothing else has to be installed; \`dn --licenses\` shows their terms and sources. Set \`DNLNG=RUS\` for the embedded Russian UI and CP866 glyph table.
+          No installers, no \`.zip\`, no \`.tar.gz\` — download the single standalone executable for your platform and run it directly. The same file is the terminal interface (\`dn\`) and the graphical interface (\`dn --gui\`); \`dn --help\` lists the few options. It carries [fd](https://github.com/sharkdp/fd), [TMSU](https://github.com/Foadsf/TMSU), [ExifTool](https://exiftool.org), [ELinks](https://github.com/rkd77/elinks), [Himalaya](https://github.com/pimalaya/himalaya) and [PDFium](https://pdfium.googlesource.com/pdfium) for searching, tags, metadata, web pages, mail and PDF documents, so nothing else has to be installed; \`dn --licenses\` shows their terms and sources. Set \`DNLNG=RUS\` for the embedded Russian UI and CP866 glyph table.
 
           ### Direct Downloads
 

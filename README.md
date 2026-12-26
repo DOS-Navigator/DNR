@@ -8,7 +8,7 @@
 
 DNR compiles directly from pure portable Free Pascal into **standalone monolithic single-binary executables** for modern operating systems and CPU architectures — with **zero proprietary tools, zero external runtime libraries (no ncurses, no libc requirement on Linux), zero NASM, and zero external `.DLG`/`.LNG`/`.HLP` files required at runtime**.
 
-One file is two programs: `dn` is the classic terminal interface and `dn --gui` opens a window. File search, tags and metadata are built in, so nothing has to be installed beside it.
+One file is two programs: `dn` is the classic terminal interface and `dn --gui` opens a window. File search, tags, metadata, web pages, mail and PDF documents are built in, so nothing has to be installed beside it.
 
 ![The graphical interface, Night Watch theme](docs/images/gui-night-watch.png)
 
@@ -21,6 +21,9 @@ One file is two programs: `dn` is the classic terminal interface and `dn --gui` 
   - Four themes, sharp at any display scaling. Fonts are embedded and drawing is done in software, so it looks the same everywhere and needs no GPU, toolkit or installed font.
   - Windows, X11 (and Wayland through XWayland) and macOS.
 - **Search, tags and metadata** in both interfaces, with fd, TMSU and ExifTool built in, see [below](#search-tags-and-metadata).
+- **Web pages** as text in both interfaces, with ELinks built in, see [below](#web-pages).
+- **Mail** in both interfaces: read, search, answer and send with files, with Himalaya built in, see [below](#mail).
+- **PDF documents** in both interfaces: read them, and join, move, turn, delete and copy out pages, with PDFium built in, see [below](#pdf-documents).
 - **Cross-Platform & Architecture-Agnostic (`src/pascal/DNPLAT.PAS`)**:
   - **Windows** (`x86_64` / `i386` / `aarch64`): native Win32/Win64 Console API (`WriteConsoleOutputW` with Unicode CP437/CP866 glyph rendering, `ReadConsoleInputA` keyboard + mouse + wheel + resize, 64-bit `GetDiskFreeSpaceExA`, Win32 clipboard).
   - **Unix / Linux / macOS / FreeBSD** (`x86_64` / `aarch64` / any FPC target): raw `termios` VT100/xterm/kitty keyboard & SGR 1006 mouse + wheel + resize (`SIGWINCH` / `TIOCGWINSZ`), UTF-8 ANSI SGR alternate-screen differential renderer with zero `ncurses` dependency. On Linux, FPC produces a **statically linked ELF binary** (`ldd`: `not a dynamic executable`).
@@ -148,7 +151,67 @@ The command line only starts the program. Working with files is what the two int
 - **Metadata** is stored inside the files. Every change first keeps the previous version as `NAME_original`, and the Undo command goes back to it. Delete those copies when you no longer need them. They still contain what you removed.
 - Removing all metadata leaves orientation and colour information. In a PDF, removed metadata can be recovered, so do not rely on it there.
 
-A program can only be started from a file, so `dn` unpacks these three once into a private cache folder: `%LOCALAPPDATA%\DNR` on Windows, `~/Library/Caches/dnr` on macOS and `~/.cache/dnr` elsewhere (`XDG_CACHE_HOME` is respected). You can delete it at any time. To use another copy, set `DNR_FD`, `DNR_TMSU` or `DNR_EXIFTOOL` to its full path. How they are built is in [tools/bundle](tools/bundle/build.py).
+A program can only be started from a file, so `dn` unpacks these three, ELinks and Himalaya once into a private cache folder: `%LOCALAPPDATA%\DNR` on Windows, `~/Library/Caches/dnr` on macOS and `~/.cache/dnr` elsewhere (`XDG_CACHE_HOME` is respected). You can delete it at any time. To use another copy, set `DNR_FD`, `DNR_TMSU`, `DNR_EXIFTOOL`, `DNR_ELINKS` or `DNR_HIMALAYA` to its full path. How they are built is in [tools/bundle](tools/bundle/build.py).
+
+### Web pages
+
+**Ctrl-F12** opens the HTML file under the cursor, or asks for an address. The window also has **Ctrl+E** for it. [ELinks](https://github.com/rkd77/elinks) loads the page and lays it out as text; it is inside the `dn` binary too.
+
+- In the **terminal** ELinks takes the whole screen. Arrows move between links, Enter follows one, Left goes back, `g` asks for an address, Esc opens its menu and `q` returns to the panels. Its settings, bookmarks and cookies are in the `elinks` folder beside the settings of the window. ELinks itself speaks English only.
+- The **window** has a [page reader](docs/GUI.md#web-pages) of its own. It keeps no cookies and no history.
+- Scripts do not run, so pages that consist of a program show little or nothing. Addresses with letters outside the Latin alphabet have to be typed in their `xn--` form.
+- HTTPS certificates are always checked, against the authorities of your system and a list from Mozilla that is built in. A page that fails the check is not shown.
+- On Windows, ELinks in the terminal needs Windows 10 or later.
+
+### Mail
+
+![The list of messages beside the one that is open](docs/images/gui-mail.png)
+
+**F11** opens your mail, in the terminal and in the window. The first time it asks for your name, address and password, and suggests the servers. [Himalaya](https://github.com/pimalaya/himalaya) talks to them; it is inside the `dn` binary too. The keys are the same in both interfaces, and F1 lists them:
+
+| | Key |
+| :--- | :--- |
+| Mailboxes and accounts | Alt+F1 |
+| New message, reply, reply to all, forward | Ctrl+N, F4, Shift+F4, F2 |
+| Save the attached files in the folder of the panel | F5 |
+| Move, find, delete | F6, F7, F8 |
+| Star, read or unread, mark | Ctrl+D, Ctrl+U, Space |
+| While writing: send, attach a file, keep as a draft | F9, F5, F2 |
+
+"Send files by mail" in the Utilities or Tools menu begins a message with the files chosen in the panel.
+
+- **Your password** is kept in the password store of the system: Credential Manager on Windows, Keychain on macOS, and what `secret-tool` uses elsewhere, such as GNOME Keyring or KWallet. Without one, or with `DNR_KEYRING=off`, `dn` asks each time it starts. It is never written to a file or a command line.
+- **Which mail:** any IMAP and SMTP server that takes a password. Gmail, iCloud and Yahoo want an app password, which you make in the security settings of the account. Outlook.com and Microsoft 365 no longer take passwords, so they do not work yet. A folder with mail (Maildir) can be typed in place of the incoming server. Accounts set up in Himalaya itself appear in the list, too.
+- **Connections** are always encrypted and certificates are always checked. Nothing is sent to a server that fails the check.
+- **Messages with a web page inside** are shown as text by ELinks. Pictures and trackers on the web are not loaded, and links open only when you follow them.
+- The terminal shows the letters of its code page: CP437, or CP866 with `DNLNG=RUS`. Others appear as `?` there, and are kept as they are when you answer. The window shows them.
+
+### PDF documents
+
+![A PDF in the reader](docs/images/gui-pdf.png)
+
+**F3** on a PDF opens it for reading and **F4** opens its pages for editing, in the terminal and in the window. [PDFium](https://pdfium.googlesource.com/pdfium/), the engine of Chrome, is linked into `dn` itself, so nothing is unpacked for it. The keys are the same in both interfaces, and F1 lists them:
+
+| | Key |
+| :--- | :--- |
+| Turn pages, go to a page | Left and Right, Ctrl+L |
+| Contents, find | Alt+F1, F7 |
+| Links, and back | Tab and Enter, Alt+Left |
+| Copy the text | Ctrl+C |
+| All pages, and back to reading | F4, Enter |
+| Mark pages | Space, Shift+arrows |
+| Copy pages into a new file, add a file, move pages | F5, Shift+F5, F6 |
+| Turn or delete pages | Ctrl+Left and Ctrl+Right, F8 |
+| Undo, redo | Ctrl+Z, Ctrl+Y |
+| Save, save as | F2, Shift+F2 |
+
+"Join into one PDF" in the File menu makes one document of the PDFs and the JPEG and PNG pictures chosen in the panel.
+
+- The **window** shows the pages as they are printed. The **terminal** shows their text, and F8 switches between lines that fit the screen and every word where it stands on the page. Scanned pages have no text, so they need the window.
+- **Nothing changes until you save.** The document is written beside the old one first and then takes its place. `dn` asks before it saves a signed document, because that breaks the signature, and before it overwrites changes of another program.
+- Protected documents ask for their password. When the author does not allow changes, `dn` does not change pages or copy them out.
+- Text and pictures on a page cannot be edited, and forms cannot be filled in. Scripts inside a document never run.
+
 ---
 
 ## Automated Verification
@@ -160,7 +223,7 @@ python3 tests/test_gui_cli.py dist/dn-linux-x86_64       # behaviour, needs no d
 python3 tests/test_gui_window.py dist/dn-linux-x86_64    # a real window
 ```
 
-They also drive the terminal interface in a pseudo-terminal, which on Windows needs `pywinpty`. Tests of searching, tags and metadata are skipped when `dn` was built without those programs.
+They also drive the terminal interface in a pseudo-terminal, which on Windows needs `pywinpty`. Tests of searching, tags, metadata, web pages and mail are skipped when `dn` was built without those programs. The mail tests use servers on your own computer, need `openssl` for a certificate, and run against a real IMAP server where Dovecot is installed.
 
 The TUI is verified headlessly in real pseudo-terminals using [`tools/surfaces/dn_surface.py`](tools/surfaces/dn_surface.py) (powered by `surfacekit.py`):
 
