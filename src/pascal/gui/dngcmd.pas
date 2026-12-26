@@ -19,7 +19,7 @@ type
     cmMark, cmMarkAll, cmMarkNone, cmMarkInvert, cmMarkMask, cmUnmarkMask, cmCompare, cmDirSize,
     cmSwitch, cmUp, cmBack, cmForward, cmRoot, cmHome, cmPlacesL, cmPlacesR, cmGoto, cmBookmark,
     cmSwap, cmMirror,
-    cmPalette, cmFind, cmByTag, cmTags, cmMeta, cmShell, cmOutput, cmRefresh,
+    cmPalette, cmFind, cmByTag, cmTags, cmMeta, cmWeb, cmMail, cmMailTo, cmShell, cmOutput, cmRefresh,
     cmBrief, cmHidden, cmFilter, cmSortName, cmSortExt, cmSortSize, cmSortTime,
     cmTheme, cmBigger, cmSmaller, cmNormalSize);
 
@@ -33,7 +33,7 @@ type
 
   TMenu = record
     Title: AnsiString;           { first letter is the mnemonic }
-    Items: array[0..13] of TCmd; { cmNone after the first gap = separator / end }
+    Items: array[0..15] of TCmd; { cmNone after the first gap = separator / end }
     Count: Integer;
   end;
 
@@ -85,9 +85,12 @@ const
 
     (Title: 'Search commands'; Bar: 'Commands'; Key: Ord('P'); Mods: kmCtrl; Key2: Ord('K'); Mods2: kmCtrl; Words: 'palette actions'),
     (Title: 'Find files'; Bar: 'Find files'; Key: kkF7; Mods: kmAlt; Key2: Ord('F'); Mods2: kmCtrl; Words: 'search locate'),
-    (Title: 'Find by tag'; Bar: 'By tag'; Key: kkF6; Mods: kmAlt; Key2: kkF12; Mods2: kmAlt; Words: 'tmsu search label query'),
-    (Title: 'Edit tags'; Bar: 'Tags'; Key: kkF5; Mods: kmAlt; Key2: kkF12; Mods2: 0; Words: 'tmsu label add remove'),
-    (Title: 'Show or change metadata'; Bar: 'Metadata'; Key: kkF3; Mods: kmAlt; Key2: kkF12; Mods2: kmShift; Words: 'exiftool exif iptc xmp info photo keywords author gps'),
+    (Title: 'Find by tag'; Bar: 'By tag'; Key: kkF12; Mods: kmAlt; Key2: kkF6; Mods2: kmAlt; Words: 'tmsu search label query'),
+    (Title: 'Edit tags'; Bar: 'Tags'; Key: kkF12; Mods: 0; Key2: kkF5; Mods2: kmAlt; Words: 'tmsu label add remove'),
+    (Title: 'Show or change metadata'; Bar: 'Metadata'; Key: kkF12; Mods: kmShift; Key2: kkF3; Mods2: kmAlt; Words: 'exiftool exif iptc xmp info photo keywords author gps'),
+    (Title: 'Open web page'; Bar: 'Web page'; Key: kkF12; Mods: kmCtrl; Key2: Ord('E'); Mods2: kmCtrl; Words: 'elinks browser internet html address url site www'),
+    (Title: 'Read and write mail'; Bar: 'Mail'; Key: kkF11; Mods: 0; Key2: 0; Mods2: 0; Words: 'himalaya email e-mail imap inbox message letter post'),
+    (Title: 'Send files by mail'; Bar: 'Send'; Key: 0; Mods: 0; Key2: 0; Mods2: 0; Words: 'himalaya email e-mail attach message'),
     (Title: 'Run a command here'; Bar: 'Run'; Key: Ord('T'); Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'shell terminal command line prompt'),
     (Title: 'Show last command output'; Bar: 'Output'; Key: Ord('O'); Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'shell terminal result'),
     (Title: 'Refresh'; Bar: 'Refresh'; Key: Ord('R'); Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'reload reread'),
@@ -107,21 +110,23 @@ const
 
   Menus: array[0..4] of TMenu = (
     (Title: 'File'; Items: (cmOpen, cmView, cmEdit, cmNone, cmCopy, cmMove, cmRename, cmDuplicate,
-                            cmDelete, cmTrashNow, cmNone, cmMkDir, cmNewFile, cmQuit); Count: 14),
+                            cmDelete, cmTrashNow, cmNone, cmMkDir, cmNewFile, cmQuit, cmNone, cmNone); Count: 14),
     (Title: 'Mark'; Items: (cmMark, cmMarkAll, cmMarkNone, cmMarkInvert, cmNone, cmMarkMask, cmUnmarkMask,
-                            cmCompare, cmNone, cmClipCopy, cmClipCut, cmClipPaste, cmCopyPath, cmNone); Count: 13),
+                            cmCompare, cmNone, cmClipCopy, cmClipCut, cmClipPaste, cmCopyPath, cmNone, cmNone, cmNone); Count: 13),
     (Title: 'Go'; Items: (cmPlacesL, cmPlacesR, cmGoto, cmBookmark, cmNone, cmUp, cmBack, cmForward,
-                          cmRoot, cmHome, cmNone, cmSwitch, cmSwap, cmMirror); Count: 14),
+                          cmRoot, cmHome, cmNone, cmSwitch, cmSwap, cmMirror, cmNone, cmNone); Count: 14),
     (Title: 'View'; Items: (cmPreview, cmBrief, cmHidden, cmFilter, cmNone, cmSortName, cmSortExt, cmSortSize,
-                            cmSortTime, cmNone, cmTheme, cmBigger, cmSmaller, cmNormalSize); Count: 14),
-    (Title: 'Tools'; Items: (cmPalette, cmFind, cmByTag, cmShell, cmOutput, cmNone, cmTags, cmMeta, cmDirSize,
-                             cmRefresh, cmNone, cmHelp, cmNone, cmNone); Count: 12)
+                            cmSortTime, cmNone, cmTheme, cmBigger, cmSmaller, cmNormalSize, cmNone, cmNone); Count: 14),
+    (Title: 'Tools'; Items: (cmPalette, cmFind, cmNone, cmMail, cmMailTo, cmWeb, cmTags, cmByTag, cmMeta, cmNone, cmDirSize,
+                             cmShell, cmOutput, cmRefresh, cmNone, cmHelp); Count: 16)
   );
 
 function FindCmd(Key: Word; Mods: Byte): TCmd;
 { "Ctrl+Shift+N"; '' when the command has no key }
 function KeyText(Key: Word; Mods: Byte): AnsiString;
 function CmdKey(C: TCmd): AnsiString;
+{ A key written as "Ctrl+L", the way this system calls it }
+function KeyName(const S: AnsiString): AnsiString;
 { Parses "ctrl+f5" / "down" for scripts; 0 when unknown. }
 function ParseKey(const S: AnsiString; out Mods: Byte): Word;
 { Subsequence match, higher is better, 0 = no match. }
@@ -174,6 +179,11 @@ end;
 function CmdKey(C: TCmd): AnsiString;
 begin
   Result := KeyText(Cmds[C].Key, Cmds[C].Mods);
+end;
+
+function KeyName(const S: AnsiString): AnsiString;
+begin
+  Result := StringReplace(StringReplace(S, 'Ctrl+', CtrlName + '+', []), 'Alt+', AltName + '+', []);
 end;
 
 function ParseKey(const S: AnsiString; out Mods: Byte): Word;
@@ -253,7 +263,8 @@ begin
   Result := 0;
   for A := Succ(cmNone) to High(TCmd) do
   begin
-    if (Cmds[A].Title = '') or (Cmds[A].Bar = '') or (Cmds[A].Key = 0) then
+    { every F11 is taken in the terminal interface, so this one is only in the menu and the palette }
+    if (Cmds[A].Title = '') or (Cmds[A].Bar = '') or ((Cmds[A].Key = 0) and (A <> cmMailTo)) then
     begin Inc(Result); WriteLn('incomplete command #', Ord(A)) end;
     if A < High(TCmd) then
       for B := Succ(A) to High(TCmd) do

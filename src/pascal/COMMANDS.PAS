@@ -582,7 +582,28 @@ CONST
   cmFileTags        = 11110;  { TMSU }
   cmFindTag         = 11111;
   cmMetadata        = 11112;  { ExifTool }
+  cmWebPage         = 11113;  { ELinks }
+  cmMail            = 11114;  { Himalaya }
+  cmMailFiles       = 11115;
   { 11120..11124 belong to the dialogs in TAGMETA.PAS }
+  { Keys of MAILVIEW.PAS that can be clicked in the bottom line }
+  cmMailKeys        = 11130;
+  cmMailF2          = 11132;
+  cmMailF4          = 11134;
+  cmMailF5          = 11135;
+  cmMailF6          = 11136;
+  cmMailF7          = 11137;
+  cmMailF8          = 11138;
+  cmMailF9          = 11139;
+  cmMailNew         = 11143;
+  cmMailBoxes       = 11144;
+  cmMailStar        = 11145;
+  cmMailUnread      = 11146;
+  cmMailRefresh     = 11147;
+  cmMailAll         = 11148;
+  cmMailEsc         = 11149;
+  cmMailEnter       = 11150;
+  cmMailLast        = 11150;
 
   {  Additional Commands   }
   cmRunAmin         = 11202;

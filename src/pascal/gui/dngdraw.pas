@@ -21,7 +21,7 @@ type
            icVideo, icArchive, icExe, icDoc, icLink, icDrive, icHome, icDesktop,
            icDownload, icSearch, icCheck, icChevron, icUp, icDown, icClose, icWarn,
            icInfo, icCopy, icMove, icTrash, icPencil, icTerminal, icCompass, icEye,
-           icClock, icPlus, icKey);
+           icClock, icPlus, icKey, icMail, icClip, icStar, icReply);
 
   TFit = (fitEnd, fitMiddle);
 
@@ -538,7 +538,11 @@ const
     'M2.8 12 Q7 5.6 12 5.6 Q17 5.6 21.2 12 Q17 18.4 12 18.4 Q7 18.4 2.8 12 Z O12 12 2.9',
     'O12 12 8.3 M12 7.2 L12 12 L15.4 14',
     'M12 5 L12 19 M5 12 L19 12',
-    'R3 6.5 18 11 2 M6.6 10 L6.8 10 M10.2 10 L10.4 10 M13.8 10 L14 10 M17.3 10 L17.5 10 M8 14 L16 14'
+    'R3 6.5 18 11 2 M6.6 10 L6.8 10 M10.2 10 L10.4 10 M13.8 10 L14 10 M17.3 10 L17.5 10 M8 14 L16 14',
+    'R3.5 5.5 17 13 2 M4.2 7 L12 13 L19.8 7',
+    'M18.6 11.4 L11.4 18.6 Q8.4 21.4 5.6 18.6 Q2.8 15.8 5.6 12.8 L13.4 5 Q15.4 3 17.4 5 Q19.4 7 17.4 9 L10 16.4 Q9 17.4 8 16.4 Q7 15.4 8 14.4 L14.4 8',
+    'M12 4 L14.4 9.2 L20 9.8 L15.8 13.6 L17 19.2 L12 16.4 L7 19.2 L8.2 13.6 L4 9.8 L9.6 9.2 Z',
+    'M9 6.5 L4 11.5 L9 16.5 M4 11.5 L14 11.5 Q20 11.5 20 18'
   );
 
 type

@@ -1,10 +1,11 @@
 {/////////////////////////////////////////////////////////////////////////
 //
-//  DOS Navigator Revived (DNR) - tags (TMSU) and metadata (ExifTool)
+//  DOS Navigator Revived (DNR) - search (fd), tags (TMSU), metadata (ExifTool),
+//  web pages (ELinks) and mail (Himalaya, see dngmail)
 //
-//  Both are separate programs, found when installed and never required. This
-//  unit finds them, runs them without a shell and understands what they print.
-//  The command line, the terminal interface and the GUI all go through it.
+//  All are separate programs, carried inside this binary. This unit finds them,
+//  runs them without a shell and understands what they print. The terminal
+//  interface and the GUI both go through it.
 //
 //  Safety rules:
 //   - a tool is never taken from the folder being browsed
@@ -23,24 +24,28 @@ interface
 uses dngfs;
 
 type
-  TTool = (tlTmsu, tlExif, tlFd);
+  TTool = (tlTmsu, tlExif, tlFd, tlWeb, tlMail);
 
   { A child process with separate output and error text, polled without blocking }
   TProc = class
   private
 {$IFDEF MSWINDOWS}
-    HProc, HOut, HErr, HJob: THandle;
+    HProc, HOut, HErr, HJob, HIn: THandle;
 {$ELSE}
-    Pid, FOut, FErr: LongInt;
+    Pid, FOut, FErr, FIn: LongInt;
 {$ENDIF}
     procedure Drain;
   public
     Running: Boolean;
     ExitCode: Integer;
     Out_, Err_: RawByteString;
+    Talk: Boolean;                       { set before Start: Send may follow }
+    EnvName, EnvValue: AnsiString;       { set before Start: only the child gets to see it }
     function  Start(const Exe: AnsiString; const Argv: TStrings_; const Dir: AnsiString;
                     const Input: RawByteString): Boolean;
     function  Done: Boolean;             { polls; True once finished }
+    function  Send(const S: RawByteString): Boolean;
+    procedure EndInput;
     procedure Wait;
     procedure Kill_;
     destructor Destroy; override;
@@ -59,10 +64,10 @@ type
   TMetaFiles = array of TMetaFile;
 
 const
-  ToolName: array[TTool] of AnsiString = ('TMSU', 'ExifTool', 'fd');
+  ToolName: array[TTool] of AnsiString = ('TMSU', 'ExifTool', 'fd', 'ELinks', 'Himalaya');
 
 { Full path, or '' when it cannot be used. The copy inside this binary comes first;
-  DNR_TMSU, DNR_EXIFTOOL and DNR_FD name another one. }
+  DNR_TMSU, DNR_EXIFTOOL, DNR_FD, DNR_ELINKS and DNR_HIMALAYA name another one. }
 function  ToolPath(T: TTool): AnsiString;
 function  ToolMissing(T: TTool): AnsiString;
 { Unpacks the built-in tools in the background, so that their first use is quick }
@@ -71,6 +76,9 @@ procedure ToolWarm;
 function  ToolStart(P: TProc; T: TTool; const Argv: TStrings_; const Dir: AnsiString): Boolean;
 { Runs to the end. The caller frees the result. }
 function  ToolRun(T: TTool; const Argv: TStrings_; const Dir: AnsiString): TProc;
+{ Gives it the terminal until it ends. The caller has restored the terminal before.
+  Returns its exit code, or -1 when it could not be started. }
+function  ToolHere(T: TTool; const Argv: TStrings_; const Dir: AnsiString): Integer;
 { Why it failed, in one line; '' when it succeeded }
 function  ToolError(P: TProc): AnsiString;
 { A warning worth showing after success, else '' }
@@ -111,6 +119,32 @@ procedure TakeFound(var S: RawByteString; var L: TStrings_);
 { After a rename or move. Quiet: a file without tags is not an error. }
 function  KeepTagsArgs(const A, B: AnsiString; out Args: TStrings_; out Dir: AnsiString): Boolean;
 procedure KeepTags(const A, B: AnsiString);
+
+{ --- web pages --- }
+type
+  TWebSpan = record P, L, Link: Integer; Bold: Boolean end;   { bytes from 1; Link from 1, 0 = none }
+  TWebLine = record Text: AnsiString; Spans: array of TWebSpan end;
+  TWebLink = record Url, Text: AnsiString; Line: Integer end;
+  TWebAnchor = record Name: AnsiString; Line: Integer end;
+  TWebPage = record
+    Title, Url, Kind: AnsiString;        { Url: where it was found in the end; Kind: MIME type }
+    Form: Boolean;                       { it has something to fill in }
+    Lines: array of TWebLine;
+    Links: array of TWebLink;
+    Anchors: array of TWebAnchor;
+  end;
+
+function  IsWebPage(const Path: AnsiString): Boolean;
+{ What was typed, or a file, as an address; '' with the reason in Why }
+function  WebAddress(const Typed, Dir: AnsiString; out Why: AnsiString): AnsiString;
+function  FileUrl(const Path: AnsiString): AnsiString;
+{ May a page at From lead to Url? Pages from the web must not open files of this computer. }
+function  WebMayGo(const From, Url: AnsiString): Boolean;
+function  WebHost(const Url: AnsiString): AnsiString;
+function  WebReadArgs(const Url: AnsiString; Cols: Integer): TStrings_;
+{ For ToolHere. It keeps its settings and bookmarks in the folder of dn. }
+function  WebHereArgs(const Url: AnsiString): TStrings_;
+function  ParseWeb(const S: RawByteString): TWebPage;
 
 { --- metadata --- }
 function  MetaReadArgs(const Files: TStrings_): TStrings_;
@@ -305,7 +339,7 @@ begin
     SetHandleInformation(HErr, HANDLE_FLAG_INHERIT, 0);
     SetHandleInformation(WIn, HANDLE_FLAG_INHERIT, 0);
     if Input <> '' then WriteFile(WIn, Input[1], Length(Input), N, nil);
-    Shut(WIn);
+    if not Talk then Shut(WIn);
     FillChar(SI, SizeOf(SI), 0);
     SI.cb := SizeOf(SI);
     SI.dwFlags := STARTF_USESTDHANDLES;
@@ -315,10 +349,14 @@ begin
     for I := 0 to High(Argv) do L := L + ' ' + Quote(UTF8Decode(Argv[I]));
     UniqueString(L);
     WD := UTF8Decode(Dir);
+    if EnvName <> '' then
+      SetEnvironmentVariableW(PWideChar(UTF8Decode(EnvName)), PWideChar(UTF8Decode(EnvValue)));
     Result := CreateProcessW(PWideChar(WX), PWideChar(L), nil, nil, True, CREATE_NO_WINDOW or CREATE_SUSPENDED,
                              nil, PWideChar(WD), SI, PI);
+    if EnvName <> '' then SetEnvironmentVariableW(PWideChar(UTF8Decode(EnvName)), nil);
   end;
-  Shut(WOut); Shut(WErr); Shut(RIn); Shut(WIn);
+  Shut(WOut); Shut(WErr); Shut(RIn);
+  if Result then HIn := WIn else Shut(WIn);
   if not Result then begin Shut(HOut); Shut(HErr); Exit end;
   { launchers start the real program as a child: the job stops both }
   HJob := CreateJobObjectW(nil, nil);
@@ -367,11 +405,26 @@ begin
   begin
     GetExitCodeProcess(HProc, G);
     ExitCode := LongInt(G);
+    EndInput;
     CloseHandle(HProc); CloseHandle(HOut); CloseHandle(HErr);
     if HJob <> 0 then CloseHandle(HJob);
     Running := False;
   end;
   Result := Over;
+end;
+
+function TProc.Send(const S: RawByteString): Boolean;
+var
+  N: DWORD;
+begin
+  N := 0;
+  Result := (HIn <> 0) and (S <> '') and WriteFile(HIn, S[1], Length(S), N, nil) and (LongInt(N) = Length(S));
+end;
+
+procedure TProc.EndInput;
+begin
+  if HIn <> 0 then CloseHandle(HIn);
+  HIn := 0;
 end;
 
 procedure TProc.Kill_;
@@ -383,9 +436,12 @@ end;
 function TProc.Start(const Exe: AnsiString; const Argv: TStrings_; const Dir: AnsiString;
                      const Input: RawByteString): Boolean;
 var
-  PO, PE: TFilDes;
-  A: array of PChar;
+  PO, PE, PI: TFilDes;
+  A, E: array of PChar;
   I, N: LongInt;
+  P: PPChar;
+  X: AnsiString;
+  Feed: Boolean;
 begin
   Out_ := ''; Err_ := ''; ExitCode := -1;
   { built before the fork: the child must not allocate }
@@ -393,21 +449,48 @@ begin
   A[0] := PChar(Exe);
   for I := 0 to High(Argv) do A[I + 1] := PChar(Argv[I]);
   A[High(A)] := nil;
+  P := envp;
+  if EnvName <> '' then
+  begin
+    N := 0;
+    while P[N] <> nil do Inc(N);
+    SetLength(E, N + 2);
+    for I := 0 to N - 1 do E[I] := P[I];
+    X := EnvName + '=' + EnvValue;
+    E[N] := PChar(X); E[N + 1] := nil;
+    P := @E[0];
+  end;
+  Feed := Talk or (Input <> '');
   if fpPipe(PO) <> 0 then Exit(False);
   if fpPipe(PE) <> 0 then begin fpClose(PO[0]); fpClose(PO[1]); Exit(False) end;
+  if Feed and (fpPipe(PI) <> 0) then
+  begin fpClose(PO[0]); fpClose(PO[1]); fpClose(PE[0]); fpClose(PE[1]); Exit(False) end;
   Pid := fpFork;
   if Pid = 0 then
   begin
     fpSetSid;
     if fpChDir(PChar(Dir)) <> 0 then fpExit(126);
-    N := fpOpen('/dev/null', O_RDONLY);
+    if Feed then N := PI[0] else N := fpOpen('/dev/null', O_RDONLY);
     fpDup2(N, 0); fpDup2(PO[1], 1); fpDup2(PE[1], 2);
     for N := 3 to 63 do fpClose(N);
-    fpExecve(PChar(Exe), @A[0], envp);
+    fpExecve(PChar(Exe), @A[0], P);
     fpExit(127);
   end;
   fpClose(PO[1]); fpClose(PE[1]);
-  if Pid < 0 then begin fpClose(PO[0]); fpClose(PE[0]); Exit(False) end;
+  if Feed then fpClose(PI[0]);
+  if Pid < 0 then
+  begin
+    fpClose(PO[0]); fpClose(PE[0]);
+    if Feed then fpClose(PI[1]);
+    Exit(False);
+  end;
+  FIn := 0;
+  if Feed then
+  begin
+    FIn := PI[1];
+    if Input <> '' then Send(Input);
+    if not Talk then EndInput;
+  end;
   FOut := PO[0]; FErr := PE[0];
   fpFcntl(FOut, F_SETFL, fpFcntl(FOut, F_GETFL, 0) or O_NONBLOCK);
   fpFcntl(FErr, F_SETFL, fpFcntl(FErr, F_GETFL, 0) or O_NONBLOCK);
@@ -448,10 +531,28 @@ begin
   if Over then
   begin
     if wIfExited(St) then ExitCode := wExitStatus(St) else ExitCode := 128 + wTermSig(St);
+    EndInput;
     fpClose(FOut); fpClose(FErr);
     Running := False;
   end;
   Result := Over;
+end;
+
+function TProc.Send(const S: RawByteString): Boolean;
+var
+  Was: SignalHandler;
+begin
+  if (FIn = 0) or (S = '') then Exit(False);
+  { it may be gone already, which must not end dn as well }
+  Was := fpSignal(SIGPIPE, SignalHandler(SIG_IGN));
+  Result := fpWrite(FIn, S[1], Length(S)) = Length(S);
+  fpSignal(SIGPIPE, Was);
+end;
+
+procedure TProc.EndInput;
+begin
+  if FIn > 0 then fpClose(FIn);
+  FIn := 0;
 end;
 
 procedure TProc.Kill_;
@@ -534,9 +635,9 @@ end;
 
 function ToolPath(T: TTool): AnsiString;
 const
-  Base: array[TTool] of AnsiString = ('tmsu', 'exiftool', 'fd');
-  Env: array[TTool] of AnsiString = ('DNR_TMSU', 'DNR_EXIFTOOL', 'DNR_FD');
-  Pak: array[TTool] of TPak = (pkTmsu, pkExif, pkFd);
+  Base: array[TTool] of AnsiString = ('tmsu', 'exiftool', 'fd', 'elinks', 'himalaya');
+  Env: array[TTool] of AnsiString = ('DNR_TMSU', 'DNR_EXIFTOOL', 'DNR_FD', 'DNR_ELINKS', 'DNR_HIMALAYA');
+  Pak: array[TTool] of TPak = (pkTmsu, pkExif, pkFd, pkWeb, pkMail);
 var
   L, D: AnsiString;
   I: Integer;
@@ -604,6 +705,8 @@ function ToolMissing(T: TTool): AnsiString;
 begin
   if Why[T] <> '' then Exit(ToolName[T] + ' could not be unpacked: ' + Why[T]);
   if T = tlFd then Result := 'This needs fd, which is not installed. Get it at github.com/sharkdp/fd'
+  else if T = tlWeb then Result := 'Web pages need ELinks, which is not installed. Get it at github.com/rkd77/elinks'
+  else if T = tlMail then Result := 'Mail needs Himalaya, which is not installed. Get it at github.com/pimalaya/himalaya'
   else if T = tlTmsu then Result := 'Tags need TMSU, which is not installed. Get it at tmsu.org'
   else Result := 'Metadata needs ExifTool, which is not installed. Get it at exiftool.org';
 end;
@@ -650,6 +753,72 @@ begin
     if ToolPath(T) = '' then Result.Err_ := ToolMissing(T) else Result.Err_ := ToolName[T] + ' could not be started';
   end;
 end;
+
+{$IFDEF MSWINDOWS}
+function ToolHere(T: TTool; const Argv: TStrings_; const Dir: AnsiString): Integer;
+var
+  SI: TStartupInfoW;
+  PI: TProcessInformation;
+  A: TStrings_;
+  L, WX, WD: UnicodeString;
+  I: Integer;
+  G, CIn, COut: DWORD;
+begin
+  Result := -1;
+  if ToolPath(T) = '' then Exit;
+  A := WithLead(T, Argv);
+  WX := UTF8Decode(ToolPath(T)); WD := UTF8Decode(Dir);
+  L := Quote(WX);
+  for I := 0 to High(A) do L := L + ' ' + Quote(UTF8Decode(A[I]));
+  UniqueString(L);
+  FillChar(SI, SizeOf(SI), 0);
+  SI.cb := SizeOf(SI);
+  CIn := GetConsoleCP; COut := GetConsoleOutputCP;
+  SetConsoleCP(CP_UTF8); SetConsoleOutputCP(CP_UTF8);
+  if CreateProcessW(PWideChar(WX), PWideChar(L), nil, nil, False, 0, nil, PWideChar(WD), SI, PI) then
+  begin
+    CloseHandle(PI.hThread);
+    WaitForSingleObject(PI.hProcess, INFINITE);
+    G := 0;
+    GetExitCodeProcess(PI.hProcess, G);
+    Result := LongInt(G) and $7FFFFFFF;
+    CloseHandle(PI.hProcess);
+  end;
+  if CIn <> 0 then SetConsoleCP(CIn);
+  if COut <> 0 then SetConsoleOutputCP(COut);
+end;
+{$ELSE}
+function ToolHere(T: TTool; const Argv: TStrings_; const Dir: AnsiString): Integer;
+var
+  L: TStrings_;
+  A: array of PChar;
+  Exe: AnsiString;
+  I, St: LongInt;
+  Pid, R: TPid;
+begin
+  Exe := ToolPath(T);
+  if Exe = '' then Exit(-1);
+  L := WithLead(T, Argv);
+  SetLength(A, Length(L) + 2);
+  A[0] := PChar(Exe);
+  for I := 0 to High(L) do A[I + 1] := PChar(L[I]);
+  A[High(A)] := nil;
+  Pid := fpFork;
+  if Pid < 0 then Exit(-1);
+  if Pid = 0 then
+  begin
+    for I := 1 to 31 do fpSignal(I, SignalHandler(SIG_DFL));
+    if fpChDir(PChar(Dir)) <> 0 then ;
+    fpExecve(PChar(Exe), @A[0], envp);
+    fpExit(127);
+  end;
+  St := 0;
+  repeat R := fpWaitPid(Pid, St, 0) until (R = Pid) or ((R < 0) and (fpGetErrno <> ESysEINTR));
+  if R <> Pid then Exit(-1);
+  if wIfExited(St) then Result := wExitStatus(St) else Result := 128 + wTermSig(St);
+  if Result = 127 then Result := -1;
+end;
+{$ENDIF}
 
 function NextLine(var S: RawByteString; out L: AnsiString): Boolean;
 var
@@ -985,6 +1154,225 @@ var
   D: AnsiString;
 begin
   if KeepTagsArgs(A, B, L, D) then ToolRun(tlTmsu, L, D).Free;
+end;
+
+{ ===== ELinks =========================================================== }
+
+function IsWebPage(const Path: AnsiString): Boolean;
+begin
+  case ExtOf(NameOf(Path)) of
+    'htm', 'html', 'xhtml', 'xht', 'shtml': Result := True;
+  else Result := False;
+  end;
+end;
+
+function FileUrl(const Path: AnsiString): AnsiString;
+var
+  I: Integer;
+  P: AnsiString;
+begin
+  P := {$IFDEF MSWINDOWS}'/' + StringReplace(Path, '\', '/', [rfReplaceAll]){$ELSE}Path{$ENDIF};
+  Result := 'file://';
+  for I := 1 to Length(P) do
+    if P[I] in ['A'..'Z', 'a'..'z', '0'..'9', '/', '.', '-', '_', '~', ':'] then Result := Result + P[I]
+    else Result := Result + '%' + IntToHex(Ord(P[I]), 2);
+end;
+
+function Scheme(const Url: AnsiString): AnsiString;
+var
+  I: Integer;
+begin
+  Result := '';
+  I := 1;
+  while (I <= Length(Url)) and (Url[I] in ['A'..'Z', 'a'..'z', '0'..'9', '+', '-', '.']) do Inc(I);
+  if (I > 1) and (I <= Length(Url)) and (Url[I] = ':') then Result := LowerCase(Copy(Url, 1, I - 1));
+end;
+
+function WebAddress(const Typed, Dir: AnsiString; out Why: AnsiString): AnsiString;
+var
+  X, F, H: AnsiString;
+  I: Integer;
+begin
+  Why := ''; Result := '';
+  X := Trim(Typed);
+  if X = '' then begin Why := 'Type an address first.'; Exit end;
+  for I := 1 to Length(X) do if X[I] < ' ' then begin Why := 'An address cannot contain a line break.'; Exit end;
+  if Pos('://', X) > 1 then
+  begin
+    case Scheme(X) of
+      'http', 'https', 'ftp', 'file': Result := StringReplace(X, ' ', '%20', [rfReplaceAll]);
+    else Why := 'Only http, https, ftp and file addresses work here.';
+    end;
+    Exit;
+  end;
+  case Scheme(X) of
+    'mailto', 'javascript', 'data', 'tel', 'about':
+      begin Why := 'Only http, https, ftp and file addresses work here.'; Exit end;
+  end;
+  { a file when it looks like one: "example.com" could be both }
+  F := FullPath(X, Dir);
+  if (IsWebPage(X) or (Pos('/', X) = 1) or (Pos('.', X) = 1) or (X[1] = '~') or (Pos('\', X) > 0)) and
+     Exists(F) and not DirExists_(F) then Exit(FileUrl(F));
+  if Pos(' ', X) > 0 then begin Why := 'This is not an address. It should look like example.com'; Exit end;
+  if X[1] in ['/', '.', '\', '-'] then begin Why := X + ' was not found.'; Exit end;
+  H := LowerCase(X);
+  if (Pos('localhost', H) = 1) or (Pos('127.', H) = 1) or (Pos('[::1]', H) = 1) then Result := 'http://' + X
+  else Result := 'https://' + X;
+end;
+
+function WebMayGo(const From, Url: AnsiString): Boolean;
+begin
+  case Scheme(Url) of
+    'http', 'https', 'ftp': Result := True;
+    'file': Result := Scheme(From) = 'file';
+  else Result := False;
+  end;
+end;
+
+function WebHost(const Url: AnsiString): AnsiString;
+var
+  I: Integer;
+begin
+  if Scheme(Url) = 'file' then Exit('This computer');
+  Result := Copy(Url, Pos('://', Url) + 3, MaxInt);
+  I := 1;
+  while (I <= Length(Result)) and not (Result[I] in ['/', '?', '#']) do Inc(I);
+  SetLength(Result, I - 1);
+  { what stands before an @ is a name and password, not the site }
+  while Pos('@', Result) > 0 do System.Delete(Result, 1, Pos('@', Result));
+end;
+
+function WebReadArgs(const Url: AnsiString; Cols: Integer): TStrings_;
+begin
+  Result := Lst_(['-no-home', '-no-connect', '-dump', '1', '-dump-charset', 'utf-8', '-dump-width', IntToStr(Cols),
+                  '-no-references', '-no-numbering', '-eval', 'set document.dump.terminal_hyperlinks = 1']);
+  { a file on this computer has no business on the network }
+  if Scheme(Url) = 'file' then begin Add_(Result, '-localhost'); Add_(Result, '1') end;
+  Add_(Result, Url);
+end;
+
+function WebHereArgs(const Url: AnsiString): TStrings_;
+var
+  D: AnsiString;
+begin
+  D := JoinPath(ConfigDir, 'elinks');
+  MakeDirs(D);
+  { each window on its own, which would keep it from saving bookmarks and the like }
+  Result := Lst_(['-no-connect', '-touch-files', '-config-dir', D]);
+  if Url <> '' then Add_(Result, Url);
+end;
+
+function ParseWeb(const S: RawByteString): TWebPage;
+var
+  I, J, N, Ln, Cur, Prev, From: Integer;
+  X, Url, Text: AnsiString;
+  Bold: Boolean;
+
+  { ends the run of characters that look the same }
+  procedure Cut;
+  var
+    N: Integer;
+  begin
+    N := Length(Text) + 1;      { a line has a Text of its own }
+    if (N > From) and ((Cur > 0) or Bold) then
+      with Result.Lines[Ln] do
+      begin
+        SetLength(Spans, Length(Spans) + 1);
+        Spans[High(Spans)].P := From; Spans[High(Spans)].L := N - From;
+        Spans[High(Spans)].Link := Cur; Spans[High(Spans)].Bold := Bold;
+      end;
+    From := N;
+  end;
+
+  procedure Osc(const O: AnsiString);
+  var
+    K, C: Integer;
+  begin
+    if StartsWith(O, '0;') then Result.Title := Trim(Copy(O, 3, MaxInt))
+    else if StartsWith(O, '7;') then Result.Url := Copy(O, 3, MaxInt)
+    else if StartsWith(O, '1;type=') then Result.Kind := Copy(O, 8, MaxInt)
+    else if O = '1;form' then Result.Form := True
+    else if StartsWith(O, '1;#') then
+    begin
+      K := Length(O);
+      while (K > 3) and (O[K] <> '=') do Dec(K);
+      SetLength(Result.Anchors, Length(Result.Anchors) + 1);
+      Result.Anchors[High(Result.Anchors)].Name := Copy(O, 4, K - 4);
+      Val(Copy(O, K + 1, 9), Result.Anchors[High(Result.Anchors)].Line, C);
+    end
+    else if StartsWith(O, '8;;') then
+    begin
+      Cut;
+      Url := Copy(O, 4, MaxInt);
+      if Url = '' then begin if Cur > 0 then Prev := Cur; Cur := 0; Exit end;
+      { a link that goes on in the next line is still one link }
+      if (Prev > 0) and (Result.Links[Prev - 1].Url = Url) and (Result.Links[Prev - 1].Line < Ln) and
+         (Trim(Text) = '') and (Prev = Length(Result.Links)) then begin Cur := Prev; Exit end;
+      SetLength(Result.Links, Length(Result.Links) + 1);
+      Cur := Length(Result.Links);
+      Result.Links[Cur - 1].Url := Url;
+      Result.Links[Cur - 1].Line := Ln;
+    end;
+  end;
+
+begin
+  Result := Default(TWebPage);
+  N := 0;
+  for I := 1 to Length(S) do if S[I] = #10 then Inc(N);
+  SetLength(Result.Lines, N + 1);
+  Ln := 0; Cur := 0; Prev := 0; From := 1; Text := ''; Bold := False;
+  I := 1;
+  while I <= Length(S) do
+  begin
+    case S[I] of
+      #10:
+        begin
+          Cut;
+          Result.Lines[Ln].Text := Text;
+          Inc(Ln);
+          Text := ''; From := 1;
+        end;
+      #13: ;
+      #27:
+        if (I < Length(S)) and (S[I + 1] = ']') then
+        begin
+          J := I + 2;
+          while (J < Length(S)) and not ((S[J] = #27) and (S[J + 1] = '\')) do Inc(J);
+          Osc(Copy(S, I + 2, J - I - 2));
+          I := J + 1;
+        end
+        else begin
+          J := I + 1;
+          while (J < Length(S)) and not (S[J] in ['A'..'Z', 'a'..'z']) do Inc(J);
+          X := Copy(S, I, J - I + 1);
+          if X = #27'[1m' then begin Cut; Bold := True end
+          else if X = #27'[22m' then begin Cut; Bold := False end;
+          I := J;
+        end;
+    else
+      { whole runs at once: pages can be long }
+      J := I;
+      while (J <= Length(S)) and not (S[J] in [#10, #13, #27]) do Inc(J);
+      Text := Text + Copy(S, I, J - I);
+      I := J - 1;
+    end;
+    Inc(I);
+  end;
+  Cut;
+  Result.Lines[Ln].Text := Text;
+  { nothing but the header, or empty lines at the end }
+  N := Length(Result.Lines);
+  while (N > 0) and (Result.Lines[N - 1].Text = '') do Dec(N);
+  SetLength(Result.Lines, N);
+  for I := 0 to N - 1 do
+    for J := 0 to High(Result.Lines[I].Spans) do
+      with Result.Lines[I].Spans[J] do
+        if Link > 0 then
+        begin
+          X := Copy(Result.Lines[I].Text, P, L);
+          if Result.Links[Link - 1].Text <> '' then X := Result.Links[Link - 1].Text + ' ' + X;
+          Result.Links[Link - 1].Text := X;
+        end;
 end;
 
 { ===== ExifTool ========================================================= }

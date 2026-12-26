@@ -10,6 +10,8 @@
 //  dngover.inc   menu, command search, dialogs, progress, help
 //  dngview.inc   viewer, editor, command output, preview
 //  dngmeta.inc   tags and metadata
+//  dngweb.inc    web pages
+//  dngmbox.inc   mail
 //
 /////////////////////////////////////////////////////////////////////////}
 unit dngapp;
@@ -31,7 +33,7 @@ function RunGui(const A: TStrings_): Integer;
 
 implementation
 
-uses SysUtils, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob, dngtool;
+uses SysUtils, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob, dngtool, dngmail;
 
 type
   TSort = (soName, soExt, soSize, soTime);
@@ -54,16 +56,18 @@ type
     procedure Focus(const Name: AnsiString);
   end;
 
-  TScreen = (scPanels, scView, scEdit, scOutput);
+  TScreen = (scPanels, scView, scEdit, scOutput, scWeb, scMail, scWrite);
   TOverlay = (ovNone, ovMenu, ovPalette, ovPrompt, ovConfirm, ovPlaces, ovHelp, ovJob, ovAsk,
-              ovFind, ovErrors, ovTags, ovByTag, ovMeta);
+              ovFind, ovErrors, ovTags, ovByTag, ovMeta, ovBoxes, ovAccount);
 
   TPrompt = (prCopy, prMove, prDuplicate, prRename, prMkDir, prNewFile, prGoto, prMark, prUnmark,
-             prFilter, prFindText, prShell, prMeta);
-  TConfirm = (cfTrash, cfDelete, cfCloseEdit, cfQuitJob, cfOverwrite, cfTagDb, cfStrip);
+             prFilter, prFindText, prShell, prMeta, prWeb, prWebFind, prMailFind, prMailText,
+             prMailPw, prAttach);
+  TConfirm = (cfTrash, cfDelete, cfCloseEdit, cfQuitJob, cfOverwrite, cfTagDb, cfStrip,
+              cfMailErase, cfMailOff, cfDraft, cfQuitMail);
 
   THitKind = (hkCmd, hkKey, hkRow, hkPanel, hkCrumb, hkSort, hkMenu, hkItem, hkList, hkButton,
-              hkPlace, hkOutside, hkText);
+              hkPlace, hkOutside, hkText, hkLink, hkSide, hkMail, hkFile, hkField);
   THit = record R: TRect; Kind: THitKind; A, B: Integer end;
 
   TPalItem = record Cmd: TCmd; Path: AnsiString; Score: Integer end;
@@ -71,6 +75,7 @@ type
   TTaskKind = (tkPanel, tkInit, tkHave, tkAll, tkChange, tkQuery, tkKeep, tkMeta, tkPeek, tkWrite);
   TTask = record Kind: TTaskKind; Args, Files: TStrings_; Dir: AnsiString end;
   TLane = record Q: array of TTask; Pr: TProc end;
+  TBoxLine = (blBox, blAccount, blEdit, blNew);
   TTagRow = record Tag_: AnsiString; N: Integer; New: Boolean end;
 
   TApp = class
@@ -159,6 +164,37 @@ type
     PvMetaTime: TDateTime;
     PvAsk: QWord;                      { when the preview asked for metadata }
 
+    { web pages }
+    Wb: TWebPage;                      { what is on screen }
+    WbProc: TProc;                     { what is loading: WbUrl, for place WbNext of the history }
+    WbHist: array of record Url: AnsiString; Top, Sel: Integer end;
+    WbAt, WbNext, WbTop, WbSel, WbCols, WbMatch: Integer;
+    WbNew: Boolean;
+    WbUrl, WbErr, WbFind: AnsiString;
+    WbBack: TScreen;                   { where Esc leads }
+
+    { mail }
+    Ml: TMail;                         { nil until it is opened for the first time }
+    MlSide, MlCur, MlTop, MlRows: Integer;           { side 0 = the list, 1 = the message }
+    MlPTop, MlPage, MlSel, MlMatch: Integer;         { in the message }
+    MlId, MlFind, MlErr, MlWant: AnsiString;         { MlWant: the account that was open last }
+    MlStart: Boolean;                  { an account is to be opened once they are known }
+    MlAuto: QWord;
+    MlBack: TScreen;
+    MlSend: TStrings_;                 { files for a new message }
+    Bx: array of record Kind: TBoxLine; N: Integer end;
+    BxMove: Boolean;
+    AfIn: array[0..5] of TInput;
+    AfAt, AfOf: Integer;
+    AfErr, AfHint: AnsiString;
+    AfGuess: array[0..1] of AnsiString;
+    Dr: TDraft;                        { what is being written; its text is in Doc }
+    DrIn: array[0..3] of TInput;
+    DrAt, DrFile: Integer;
+    DrErr, DrErr2, DrSoon: AnsiString; { DrSoon: the message to answer as soon as it is there }
+    DrWant: TDraftKind;
+    DrBusy, DrTouched: Boolean;
+
     { geometry helpers }
     function  D(V: Single): Integer;
     function  R_(V: Single): Single;
@@ -216,6 +252,7 @@ type
     procedure DrawErrors;
     function  Sheet(W_, H_: Integer; TopFrac: Single): TRect;
     procedure Field(const R: TRect; const I: TInput; const Ghost: AnsiString; Face: TFace);
+    procedure FieldIn(const R: TRect; const I: TInput; const Ghost: AnsiString; Face: TFace; Active, Mask: Boolean);
     procedure Buttons(const R: TRect; const L: TStrings_; Sel: Integer; Danger: Boolean);
 
     { actions }
@@ -277,6 +314,59 @@ type
     function  ByTagKey(K: Word; M: Byte): Boolean;
     function  MetaKey(K: Word; M: Byte): Boolean;
 
+    procedure OpenWeb(const F: AnsiString);
+    procedure AskAddress(const Text: AnsiString);
+    procedure WebGo(const Url: AnsiString; At: Integer);
+    procedure WebStop;
+    procedure WebTick;
+    procedure WebScroll(N: Integer);
+    procedure WebBack(Dir: Integer);
+    procedure WebLink(Dir: Integer);
+    procedure WebFollow;
+    procedure WebSearch;
+    procedure DrawWeb;
+    procedure PageText(const R: TRect; const Pg: TWebPage; Top, Rows_, X0, Sel, Match: Integer; Quotes: Boolean);
+    procedure CloseWeb;
+    function  WebKey(K: Word; M: Byte): Boolean;
+
+    procedure OpenMail;
+    procedure MailOpen(I: Integer);
+    procedure CloseMail;
+    procedure MailTick;
+    function  MailChosen: TStrings_;
+    procedure MailTo(I: Integer);
+    function  MailBoxIcon(R: TBoxRole): TIcon;
+    procedure DrawMailList(const R: TRect; Active: Boolean);
+    procedure DrawMailPage(const R: TRect; Active: Boolean);
+    procedure DrawMailScreen;
+    function  Words_(X, Y, W_: Integer; const Str: AnsiString; Col: TColor): Integer;
+    procedure MailScroll(N: Integer);
+    procedure MailLink(Dir: Integer);
+    procedure MailFollow;
+    procedure MailFindText;
+    procedure MailErase;
+    procedure MailGone(const L: TStrings_);
+    function  MailKey(K: Word; M: Byte): Boolean;
+    procedure OpenBoxes(ForMove: Boolean);
+    function  BoxText(I: Integer): AnsiString;
+    procedure DrawBoxes;
+    function  BoxesKey(K: Word; M: Byte): Boolean;
+    procedure OpenAccount(I: Integer);
+    procedure AccountGuess;
+    procedure DrawAccount;
+    procedure AcceptAccount;
+    function  AccountKey(K: Word; M: Byte): Boolean;
+    procedure OpenWrite(Kind: TDraftKind);
+    procedure CloseWrite;
+    procedure SendDraft(Keep: Boolean);
+    function  DrFileCount: Integer;
+    function  DrFileName(I: Integer): AnsiString;
+
+    procedure DrawWrite;
+    procedure WriteGo(Dir: Integer);
+    function  WriteKey(K: Word; M: Byte): Boolean;
+    procedure MailFiles(const L: TStrings_);
+
     { input }
     procedure Event(const E: TEvent);
     function  Key(K: Word; M: Byte): Boolean;
@@ -296,6 +386,7 @@ type
     { life cycle }
     procedure LoadCfg;
     procedure SaveCfg;
+    procedure AskQuit;
     procedure MakeIcon;
     function  Busy: Boolean;
     procedure Tick;
@@ -803,6 +894,8 @@ end;
 
 {$I dngview.inc}
 {$I dngmeta.inc}
+{$I dngweb.inc}
+{$I dngmbox.inc}
 {$I dngover.inc}
 
 { ---- drawing: main screen -------------------------------------------------- }
@@ -1198,7 +1291,7 @@ begin
       if L <> '' then Hit(R, hkKey, kkF1 + I, Mods);
       Continue;
     end;
-    W_ := Round(TW(faSemi, 10.5, Keys[I])) + D(10);
+    W_ := Round(TW(faSemi, 10.5, KeyName(Keys[I]))) + D(10);
     if W_ < D(20) then W_ := D(20);
     { cap and label are centred together }
     X0 := Round(TW(faSans, fs - 0.5, L));
@@ -1209,7 +1302,7 @@ begin
     end;
     X1 := R.X + (R.W - W_ - D(7) - X0) div 2;
     if L = '' then X1 := R.X + (R.W - W_) div 2;
-    Cap(X1, Base, Keys[I], Mix(Fg, T.Dim, 120), False);
+    Cap(X1, Base, KeyName(Keys[I]), Mix(Fg, T.Dim, 120), False);
     Txt(faSans, fs - 0.5, X1 + W_ + D(7), Base, L, Fg);
     if Labels[I] <> '' then
     begin
@@ -1266,6 +1359,9 @@ begin
     scView: DrawView;
     scEdit: DrawEdit;
     scOutput: DrawOutput;
+    scWeb: DrawWeb;
+    scMail: DrawMailScreen;
+    scWrite: DrawWrite;
   end;
   if Ov <> ovNone then DrawOverlay;
 end;
@@ -1300,7 +1396,7 @@ begin
   E := P[Act].Now_;
   case Cm of
     cmView, cmEdit: Result := (E <> nil) and not E^.IsDir;
-    cmTags, cmMeta: Result := P[Act].Selection <> nil;
+    cmTags, cmMeta, cmMailTo: Result := P[Act].Selection <> nil;
     cmCopy, cmMove, cmDelete, cmTrashNow, cmClipCopy, cmClipCut: Result := P[Act].Selection <> nil;
     cmRename, cmDuplicate: Result := (E <> nil) and (E^.Kind <> kUp);
     cmClipPaste: Result := ClipFiles <> nil;
@@ -1357,7 +1453,7 @@ begin
     cmHelp: begin Ov := ovHelp; HelpTop := 0 end;
     cmMenu: begin Ov := ovMenu; MenuNo := 0; ItemNo := 0; MenuX := -1 end;
     cmPalette: begin Ov := ovPalette; InputSet(Inp, ''); FillPalette end;
-    cmQuit: Quit := True;
+    cmQuit: AskQuit;
     cmOpen: OpenCur;
     cmView: ShowDoc(F, False);
     cmEdit: ShowDoc(F, True);
@@ -1455,6 +1551,9 @@ begin
     cmTags: OpenTags(Sel);
     cmByTag: OpenByTag;
     cmMeta: OpenMeta(Sel);
+    cmWeb: if (E <> nil) and E^.IsDir then OpenWeb('') else OpenWeb(F);
+    cmMail: OpenMail;
+    cmMailTo: MailFiles(Sel);
     cmShell: Ask(prShell, 'Run a command', P[Act].Path, 'Run', '');
     cmOutput: Screen := scOutput;
     cmRefresh: begin Refresh; Say('Refreshed') end;
@@ -1573,13 +1672,17 @@ begin
   Dirty := True;
   if Ov <> ovNone then Exit(OverlayKey(K, M));
   if MsgBad and (Screen = scPanels) and (K <> kkEsc) then begin Msg := ''; MsgBad := False end;
-  { size and theme work on every screen }
+  { help, size and theme work on every screen }
+  if (Screen <> scPanels) and (K = kkF1) and (M = 0) then begin Exec(cmHelp); Exit(True) end;
   if (Screen <> scPanels) and (FindCmd(K, M) in [cmBigger, cmSmaller, cmNormalSize, cmTheme]) then
   begin Exec(FindCmd(K, M)); Exit(True) end;
   case Screen of
     scView: Result := ViewKey(K, M);
     scEdit: Result := EditKey(K, M);
     scOutput: Result := OutputKey(K, M);
+    scWeb: Result := WebKey(K, M);
+    scMail: Result := MailKey(K, M);
+    scWrite: begin Result := WriteKey(K, M); if (Screen = scWrite) and (DrAt = DrText) and (K = kkEnter) then VLeft := 0 end;
   else Result := PanelKey(K, M);
   end;
 end;
@@ -1595,11 +1698,25 @@ begin
     ovTags: begin InputInsert(Inp, Str); PrErr := ''; ListTop := 0; FillTags(''); Exit end;
     ovByTag: begin InputInsert(Inp, Str); PrErr := ''; TgShow := False; FillSug; Exit end;
     ovMeta: begin InputInsert(Inp, Str); List := 0; ListTop := 0; FillMeta; Exit end;
+    ovAccount:
+      begin
+        if AfAt <= High(AfIn) then begin InputInsert(AfIn[AfAt], Str); AfErr := ''; AccountGuess end;
+        Exit;
+      end;
   else
     OverlayKey(Ord(UpCase(Str[1])), 0);
     Exit;
   end;
   if Screen = scEdit then Doc.Insert_(Str, True)
+  else if Screen = scWrite then
+  begin
+    if DrBusy then Exit;
+    { what is typed at the files belongs to the text }
+    if DrAt = DrFiles then DrAt := DrText;
+    DrErr := '';
+    if DrAt = DrText then begin Doc.Insert_(Str, True); Doc.WrapTyped(WriteCols) end
+    else begin InputInsert(DrIn[DrAt], Str); DrTouched := True end;
+  end
   else if Screen = scPanels then
   begin
     Msg := '';
@@ -1648,7 +1765,19 @@ begin
               P[Act].Now_^.Marked := not P[Act].Now_^.Marked
             else if E.Clicks = 2 then OpenCur;
           end;
-        hkText: ClickText(E.X, E.Y, E.Mods and kmShift <> 0);
+        hkLink: if Screen = scMail then begin MlSide := 1; MlSel := H.A; MailFollow end else begin WbSel := H.A; WebFollow end;
+        hkSide: if (H.A = 0) or Ml.HasMsg then MlSide := H.A;
+        hkMail:
+          begin
+            MlSide := 0;
+            MailTo(H.A);
+            if E.Mods and kmCtrl <> 0 then Ml.Rows[H.A].Marked := not Ml.Rows[H.A].Marked else MailKey(kkEnter, 0);
+          end;
+        hkFile:
+          if Screen = scWrite then begin DrAt := DrFiles; DrFile := H.A end
+          else Ml.SaveFiles(Ml.Msg.Id, Ml.Msg.Files[H.A].Id, P[Act].Path);
+        hkField: if Ov = ovAccount then begin AfAt := H.A; Btn := 0 end else DrAt := H.A;
+        hkText: begin if (Screen = scWrite) and (Ov = ovNone) then DrAt := DrText; ClickText(E.X, E.Y, E.Mods and kmShift <> 0) end;
       end;
       Exit;
     end;
@@ -1669,6 +1798,15 @@ begin
   begin
     if Ov = ovHelp then begin Inc(HelpTop, N); if HelpTop < 0 then HelpTop := 0 end
     else for I := 1 to Abs(N) div 3 + 1 do if N > 0 then OverlayKey(kkDown, 0) else OverlayKey(kkUp, 0);
+    Exit;
+  end;
+  if Screen = scWeb then begin WebScroll(N); Exit end;
+  if Screen = scMail then
+  begin
+    { what is under the mouse }
+    for I := NHits - 1 downto 0 do
+      if (Hits[I].Kind = hkSide) and InRect(Hits[I].R, E.X, E.Y) then
+        if Hits[I].A = 1 then MailScroll(N) else if Ml.Rows <> nil then MailTo(MlCur + N);
     Exit;
   end;
   if Screen <> scPanels then begin ScrollText(N); Exit end;
@@ -1720,7 +1858,7 @@ begin
       begin
         if (E.X = MX) and (E.Y = MY) then Exit;
         MouseUsed := True; MX := E.X; MY := E.Y; Dirty := True;
-        if (E.Button = 1) and (Screen in [scEdit]) and (Ov = ovNone) then ClickText(E.X, E.Y, True);
+        if (E.Button = 1) and (Screen in [scEdit, scWrite]) and (Ov = ovNone) then ClickText(E.X, E.Y, True);
       end;
     evWheel: Wheel(E);
     evSize, evPaint: Dirty := True;
@@ -1736,11 +1874,22 @@ begin
       else if Job <> nil then
         Confirm(cfQuitJob, 'Stop and quit?', ['Files already finished stay where they are.'],
                 ['Stop and quit', 'Keep going'], False)
-      else Quit := True;
+      else if (Screen = scWrite) and (DrTouched or Doc.Modified) and not DrBusy then WriteKey(kkEsc, 0)
+      else AskQuit;
   end;
 end;
 
 { ---- settings ---------------------------------------------------------------- }
+
+procedure TApp.AskQuit;
+begin
+  if (Ml <> nil) and Ml.Writing then
+  begin
+    Confirm(cfQuitMail, 'Mail is still on its way', ['What has not reached the server yet would be lost.'], ['Quit now', 'Wait'], False);
+    Btn := 1;
+  end
+  else Quit := True;
+end;
 
 procedure TApp.LoadCfg;
 var
@@ -1773,6 +1922,7 @@ begin
     else if K = 'active' then Act := Ord(V = '1')
     else if K = 'hidden' then Hidden := V = '1'
     else if K = 'bookmark' then Push(Marks, V)
+    else if K = 'mail' then MlWant := V
     else if K = 'command' then Push(ShHist, V)
     else if (Length(K) = 5) and (Copy(K, 1, 4) = 'view') and (K[5] in ['0', '1']) and (Length(V) = 3) and
             (V[1] in ['0'..'3']) then
@@ -1801,6 +1951,7 @@ begin
   Put('hidden', IntToStr(Ord(Hidden)));
   for I := 0 to 1 do
     Put('view' + IntToStr(I), IntToStr(Ord(P[I].Sort)) + IntToStr(Ord(P[I].Desc)) + IntToStr(Ord(P[I].Brief)));
+  if MlWant <> '' then Put('mail', MlWant);
   for I := 0 to High(Marks) do Put('bookmark', Marks[I]);
   for I := 0 to High(ShHist) do if I > High(ShHist) - 50 then Put('command', ShHist[I]);
   if MakeDirs(ParentOf(CfgFile)) then SaveBytes(CfgFile, O);
@@ -1828,7 +1979,8 @@ end;
 function TApp.Busy: Boolean;
 begin
   Result := ((Job <> nil) and (Job.State <> jsAsk)) or FindOn or (Sh <> nil) or
-            (Lanes[tlTmsu].Q <> nil) or (Lanes[tlExif].Q <> nil) or (PvAsk <> 0);
+            (Lanes[tlTmsu].Q <> nil) or (Lanes[tlExif].Q <> nil) or (PvAsk <> 0) or (WbProc <> nil) or
+            ((Ml <> nil) and (Ml.Busy or (MlStart and (Ov = ovNone) and (Screen = scMail))));
 end;
 
 procedure TApp.Tick;
@@ -1836,6 +1988,8 @@ begin
   if Job <> nil then JobTick;
   if FindOn then FindTick;
   if Sh <> nil then ShellTick;
+  if WbProc <> nil then WebTick;
+  if Ml <> nil then MailTick;
   LaneTick;
 end;
 
@@ -1849,7 +2003,7 @@ begin
   begin
     if Dirty then Repaint;
     Fade := (Msg <> '') and not MsgBad;
-    if Busy then Wait := 4 else if Fade then Wait := 1000 else Wait := -1;
+    if Busy then Wait := 4 else if Fade then Wait := 1000 else if Screen = scMail then Wait := 5000 else Wait := -1;
     if Win.Next(E, Wait) then
       repeat Event(E) until Quit or not Win.Next(E, 0)
     else if Fade and (NowMs - MsgAt >= 5000) then begin Msg := ''; Dirty := True end;
@@ -1859,9 +2013,9 @@ end;
 
 function TApp.Dump: AnsiString;
 const
-  SN: array[TScreen] of AnsiString = ('panels', 'view', 'edit', 'output');
+  SN: array[TScreen] of AnsiString = ('panels', 'view', 'edit', 'output', 'web', 'mail', 'write');
   ON_: array[TOverlay] of AnsiString = ('none', 'menu', 'palette', 'prompt', 'confirm', 'places', 'help',
-                                        'job', 'ask', 'find', 'errors', 'tags', 'bytag', 'meta');
+                                        'job', 'ask', 'find', 'errors', 'tags', 'bytag', 'meta', 'boxes', 'account');
 var
   I: Integer;
 begin
@@ -1908,6 +2062,51 @@ begin
     Result := Result + #10'running=' + IntToStr(Ord(Sh <> nil));
     for I := 0 to ShCount - 1 do Result := Result + #10'out=' + ShLines[I];
   end;
+  if Screen = scWeb then
+  begin
+    Result := Result + #10'title=' + Wb.Title + #10'url=' + Wb.Url + #10'problem=' + WbErr + #10'form=' +
+      IntToStr(Ord(Wb.Form)) + #10'top=' + IntToStr(WbTop + 1) + #10'links=' + IntToStr(Length(Wb.Links)) + #10'link=';
+    if (WbSel >= 0) and (WbSel <= High(Wb.Links)) then Result := Result + Wb.Links[WbSel].Text;
+    for I := 0 to High(Wb.Lines) do Result := Result + #10'text=' + Trim(Wb.Lines[I].Text);
+  end;
+  if (Ml <> nil) and (Screen in [scMail, scWrite]) then
+  begin
+    Result := Result + #10'side=' + IntToStr(MlSide) + #10'problem=' + MlErr + #10'found=' + Ml.Query + #10'total=' + IntToStr(Ml.Total);
+    if Ml.Acc >= 0 then Result := Result + #10'account=' + Ml.Accounts[Ml.Acc].Id;
+    if Ml.Boxes <> nil then Result := Result + #10'mailbox=' + Ml.BoxTitle(Ml.Box) + #10'unread=' + IntToStr(Ml.Boxes[Ml.Box].Unread);
+    for I := 0 to High(Ml.Rows) do
+    begin
+      Result := Result + #10'mail=' + Ml.Rows[I].From + ': ' + Ml.Rows[I].Subject;
+      if not Ml.Rows[I].Seen then Result := Result + ' [new]';
+      if Ml.Rows[I].Flagged then Result := Result + ' [star]';
+      if Ml.Rows[I].Answered then Result := Result + ' [answered]';
+      if Ml.Rows[I].Files then Result := Result + ' [files]';
+      if Ml.Rows[I].Marked then Result := Result + ' [marked]';
+      if I = MlCur then Result := Result + ' [here]';
+    end;
+    if Ml.HasMsg then
+    begin
+      Result := Result + #10'subject=' + Ml.Msg.Subject + #10'from=' + Ml.Msg.From + #10'to=' + Ml.Msg.To_ + #10'cc=' + Ml.Msg.Cc + #10'link=';
+      if (MlSel >= 0) and (MlSel <= High(Ml.Page.Links)) then Result := Result + Ml.Page.Links[MlSel].Url;
+      for I := 0 to High(Ml.Msg.Files) do Result := Result + #10'attached=' + Ml.Msg.Files[I].Name;
+      for I := 0 to High(Ml.Page.Lines) do Result := Result + #10'text=' + Trim(Ml.Page.Lines[I].Text);
+    end;
+  end;
+  if Ov = ovBoxes then
+    for I := 0 to High(Bx) do
+    begin
+      Result := Result + #10'choice=' + BoxText(I);
+      if I = List then Result := Result + ' [here]';
+    end;
+  if Ov = ovAccount then
+    Result := Result + #10'field=' + AfNames[AfAt mod Length(AfNames)] + #10'error=' + AfErr + #10'guess=' + AfGuess[0] + ' ' + AfGuess[1] + #10'hint=' + AfHint;
+  if Screen = scWrite then
+  begin
+    Result := Result + #10'error=' + DrErr + #10'at=' + IntToStr(DrAt);
+    for I := 0 to 3 do Result := Result + #10 + LowerCase(DrNames[I]) + ':' + DrIn[I].Text;
+    for I := 0 to DrFileCount - 1 do Result := Result + #10'attach=' + NameOf(DrFileName(I));
+    for I := 0 to Doc.Count - 1 do Result := Result + #10'line=' + Doc.Lines[I];
+  end;
   Result := Result + #10;
 end;
 
@@ -1950,7 +2149,11 @@ begin
       'wait':
         begin
           T0 := NowMs;
-          while Busy and (NowMs - T0 < 30000) do begin Tick; Sleep(1) end;
+          repeat
+            while Busy and (NowMs - T0 < 30000) do begin Tick; Sleep(1) end;
+            { what is drawn may ask for more, such as the text of a message }
+            Repaint;
+          until not Busy or (NowMs - T0 >= 30000);
         end;
       'shot':
         begin
@@ -2053,6 +2256,7 @@ begin
     SaveCfg;
     Result := 0;
   end;
+  Ml.Free;
   Win.Free;
 end;
 

@@ -16,9 +16,13 @@ unit TagMeta;
 
 interface
 
+uses
+  Objects, Drivers, Views, Dialogs, Scroller, dngfs, dngtool;
+
 procedure CM_Tags(AFP: Pointer);
 procedure CM_FindTag(AFP: Pointer);
 procedure CM_Metadata(AFP: Pointer);
+procedure CM_WebPage(AFP: Pointer);
 { Between these, text in memory is UTF-8 as in the units of the GUI }
 procedure U8On;
 procedure U8Off;
@@ -38,15 +42,24 @@ function  FdName(I: LongInt): ShortString;
 function  FdError: ShortString;          { '' when it went well }
 procedure FdStop;
 
-implementation
-
-uses
-{$IFDEF MSWINDOWS} Windows, {$ENDIF}
-  SysUtils, Objects, Advance, DnHelp, Drivers, Views, Dialogs, Scroller, DnApp, DnMessages,
-  Commands, FilesCol, FlPanelX, FlTools, Drives, DnPlat, dngfs, dngtool;
+{ What MAILVIEW.PAS shares: text, and the dialog with a list }
+function  ToDos(const S: AnsiString): ShortString;
+function  ToDosEx(const S: AnsiString; out Lossy: Boolean): ShortString;
+function  FromDos(const S: ShortString): AnsiString;
+function  FromKeys(const S: ShortString): AnsiString;
+{ A dialog, and a question, where what is typed becomes text of the screen on every system }
+function  Exec_(D: PView): Word;
+function  Ask_(const Title, ALabel: ShortString; var S: ShortString; Limit: Byte; Hist: Word): Word;
+{ How many bytes a character that begins like this has }
+function  Utf8Len(C: Char): Integer;
+function  FromPanel(const S: ShortString): AnsiString;
+function  Tr(const En, Ru: ShortString): ShortString;
+function  Num(N: Integer): ShortString;
+function  Plain(const S: ShortString): ShortString;
+procedure Fail_(const S: ShortString);
+function  EscPressed: Boolean;
 
 const
-  hsTagQuery = 150;
 
   tcFirst  = 11120;
   tcEdit   = 11120;
@@ -55,6 +68,54 @@ const
   tcUndo   = 11123;
   tcGoto   = 11124;
   tcLast   = 11124;
+
+type
+  TShorts = array of ShortString;
+
+  PToolList = ^TToolList;
+  TToolList = object(TListViewer)
+    Rows: TShorts;
+    function GetText(Item: SmallInt; MaxLen: SmallInt): ShortString; virtual;
+    procedure Fill(const ARows: TShorts; At: Integer);
+  end;
+
+  TTagRow = record
+    Tag: AnsiString;
+    Name: ShortString;
+    Have: Integer;                       { how many of the files have it }
+    Want: (wNo, wYes, wSame);
+  end;
+
+  PToolDlg = ^TToolDlg;
+  TToolDlg = object(TDialog)
+    List: PToolList;
+    Line: PInputLine;
+    Bar: PScrollBar;
+    Enter_: Word;                        { what choosing a row does; 0 = switch a tag }
+    Tags: array of TTagRow;
+    Files: Integer;
+    ButX: Integer;
+    constructor Init(const ATitle: ShortString; W, H: Integer; const Ask, Hint: ShortString);
+    procedure Button(const Text: ShortString; Cmd: Word; Look: Word);
+    procedure HandleEvent(var Event: TEvent); virtual;
+    procedure ShowTags(At: Integer);
+    procedure Switch;
+    procedure AddTyped;
+  end;
+
+{ The files that are chosen in a panel. Call inside U8On. }
+function  Chosen(AFP: Pointer; NoFolders: Boolean): TStrings_;
+
+implementation
+
+uses
+{$IFDEF MSWINDOWS} Windows, {$ENDIF}
+  SysUtils, Advance, DnHelp, DnApp, DnMessages,
+  Commands, FilesCol, FlPanelX, FlTools, Drives, DnPlat, DnUtil, dngtext;
+
+const
+  hsTagQuery = 150;
+  hsWebAddress = 151;
 
 { ---- text ---- }
 
@@ -129,7 +190,7 @@ begin
   Result := ToDosEx(S, L);
 end;
 
-{ What was typed, as UTF-8. Call inside U8On. }
+{ Text of the screen as UTF-8. Call inside U8On. }
 function FromDos(const S: ShortString): AnsiString;
 var
   I: Integer;
@@ -138,6 +199,46 @@ begin
   W := '';
   for I := 1 to Length(S) do W := W + PlatByteToWide(Ord(S[I]));
   Result := UTF8Encode(W);
+end;
+
+{ What was typed without PlatKeysToPage: a terminal of Unix types UTF-8 }
+function FromKeys(const S: ShortString): AnsiString;
+begin
+{$IFDEF UNIX}
+  Result := S;
+  if ValidUtf8(Result) then Exit;
+{$ENDIF}
+  Result := FromDos(S);
+end;
+
+function Exec_(D: PView): Word;
+var
+  Old: Boolean;
+begin
+  Old := PlatKeysToPage;
+  PlatKeysToPage := True;
+  Result := Desktop^.ExecView(D);
+  PlatKeysToPage := Old;
+end;
+
+function Ask_(const Title, ALabel: ShortString; var S: ShortString; Limit: Byte; Hist: Word): Word;
+var
+  Old: Boolean;
+begin
+  Old := PlatKeysToPage;
+  PlatKeysToPage := True;
+  Result := InputBox(Title, ALabel, S, Limit, Hist);
+  PlatKeysToPage := Old;
+end;
+
+function Utf8Len(C: Char): Integer;
+begin
+  case C of
+    #$C2..#$DF: Result := 2;
+    #$E0..#$EF: Result := 3;
+    #$F0..#$F4: Result := 4;
+  else Result := 1;
+  end;
 end;
 
 { A name from a panel. Call inside U8On. }
@@ -287,40 +388,6 @@ end;
 
 { ---- the dialog: a list, perhaps a line to type in, and buttons ---- }
 
-type
-  TShorts = array of ShortString;
-
-  PToolList = ^TToolList;
-  TToolList = object(TListViewer)
-    Rows: TShorts;
-    function GetText(Item: SmallInt; MaxLen: SmallInt): ShortString; virtual;
-    procedure Fill(const ARows: TShorts; At: Integer);
-  end;
-
-  TTagRow = record
-    Tag: AnsiString;
-    Name: ShortString;
-    Have: Integer;                       { how many of the files have it }
-    Want: (wNo, wYes, wSame);
-  end;
-
-  PToolDlg = ^TToolDlg;
-  TToolDlg = object(TDialog)
-    List: PToolList;
-    Line: PInputLine;
-    Bar: PScrollBar;
-    Enter_: Word;                        { what choosing a row does; 0 = switch a tag }
-    Tags: array of TTagRow;
-    Files: Integer;
-    ButX: Integer;
-    constructor Init(const ATitle: ShortString; W, H: Integer; const Ask, Hint: ShortString);
-    procedure Button(const Text: ShortString; Cmd: Word; Look: Word);
-    procedure HandleEvent(var Event: TEvent); virtual;
-    procedure ShowTags(At: Integer);
-    procedure Switch;
-    procedure AddTyped;
-  end;
-
 function TToolList.GetText(Item: SmallInt; MaxLen: SmallInt): ShortString;
 begin
   if (Item >= 0) and (Item <= High(Rows)) then Result := Rows[Item] else Result := '';
@@ -338,7 +405,7 @@ end;
 
 constructor TToolDlg.Init(const ATitle: ShortString; W, H: Integer; const Ask, Hint: ShortString);
 var
-  R: TRect;
+  R: Objects.TRect;
   Y: Integer;
   L: PLabel;
 begin
@@ -372,7 +439,7 @@ end;
 
 procedure TToolDlg.Button(const Text: ShortString; Cmd: Word; Look: Word);
 var
-  R: TRect;
+  R: Objects.TRect;
 begin
   R.Assign(ButX, Size.Y - 3, ButX + CStrLen(Text) + 5, Size.Y - 1);
   Insert(New(PButton, Init(R, Text, Cmd, Look)));
@@ -469,8 +536,9 @@ end;
 { ---- what is chosen in the panel ---- }
 
 { Full names. Call inside U8On. }
-function Chosen(P: PFilePanelRoot; NoFolders: Boolean): TStrings_;
+function Chosen(AFP: Pointer; NoFolders: Boolean): TStrings_;
 var
+  P: PFilePanelRoot absolute AFP;
   FC: PFilesCollection;
   PF: PFileRec;
   I: Integer;
@@ -503,7 +571,9 @@ begin
   Result := ToolPath(T) <> '';
   U8Off;
   if not Result then
-    if T = tlTmsu then Fail_(Tr('Tags need TMSU, which is not installed. Get it at tmsu.org',
+    if T = tlWeb then Fail_(Tr('Web pages need ELinks, which is not installed. Get it at github.com/rkd77/elinks',
+                               'Для веб-страниц нужна программа ELinks: github.com/rkd77/elinks'))
+    else if T = tlTmsu then Fail_(Tr('Tags need TMSU, which is not installed. Get it at tmsu.org',
                                 'Для меток нужна программа TMSU: tmsu.org'))
     else Fail_(Tr('Metadata needs ExifTool, which is not installed. Get it at exiftool.org',
                   'Для метаданных нужна программа ExifTool: exiftool.org'));
@@ -622,7 +692,7 @@ begin
   D^.Button(Tr('Cancel', 'Отмена'), cmCancel, bfNormal);
   D^.ShowTags(0);
   if D^.Tags = nil then D^.Line^.Select else D^.List^.Select;
-  C := Desktop^.ExecView(D);
+  C := Exec_(D);
   { a name still in the line when Save is pressed counts }
   if (C = cmOK) and (D^.Line^.Data^ <> '') then D^.AddTyped;
   if C <> cmOK then begin D^.Tags := nil; D^.List^.Rows := nil; Dispose(D, Done); Exit end;
@@ -705,7 +775,7 @@ begin
   end;
   Q := '';
   repeat
-    if InputBox(Tr(' Find by tag ', ' Поиск по меткам '), Tr('~Q~uery', '~З~апрос'), Q, 200, hsTagQuery) <> cmOK then Exit;
+    if Ask_(Tr(' Find by tag ', ' Поиск по меткам '), Tr('~Q~uery', '~З~апрос'), Q, 200, hsTagQuery) <> cmOK then Exit;
     if Q = '' then Exit;
     U8On;
     Good := DoWork(tlTmsu, QueryArgs(FromDos(Q)), Dir, False, O);
@@ -738,7 +808,7 @@ begin
   D^.Button(Tr('Close', 'Закрыть'), cmCancel, bfNormal);
   D^.List^.Fill(Rows, 0);
   D^.List^.Select;
-  C := Desktop^.ExecView(D);
+  C := Exec_(D);
   At := D^.List^.Focused;
   D^.List^.Rows := nil;
   Dispose(D, Done);
@@ -754,6 +824,50 @@ begin
 end;
 
 { ---- Shift-F12 ---- }
+
+{ ---- Ctrl-F12 ---- }
+
+{ The page under the cursor, or an address, in ELinks. It has the whole screen until it ends. }
+procedure CM_WebPage(AFP: Pointer);
+var
+  P: PFilePanelRoot absolute AFP;
+  Dir, Url, Why: AnsiString;
+  PF: PFileRec;
+  Q: ShortString;
+  Args: TStrings_;
+  Code: Integer;
+begin
+  if not Ready(tlWeb) then Exit;
+  Url := '';
+  U8On;
+  Dir := HomeDir;
+  if (P^.Drive <> nil) and (P^.Drive^.DriveType in [dtDisk, dtTemp, dtFind, dtList]) then
+  begin
+    if P^.Drive^.DriveType = dtDisk then Dir := FullPath(FromPanel(P^.DirectoryName), '');
+    if (P^.Files <> nil) and (P^.ScrollBar^.Value >= 0) and (P^.ScrollBar^.Value < P^.Files^.Count) then
+    begin
+      PF := P^.Files^.At(P^.ScrollBar^.Value);
+      if (PF <> nil) and (PF^.Owner <> nil) and (PF^.Attr and faDirectory = 0) and IsWebPage(FromPanel(FileRecName(PF))) then
+        Url := FileUrl(FullPath(FromPanel(MakeNormName(PF^.Owner^, FileRecName(PF))), ''));
+    end;
+  end;
+  U8Off;
+  Q := '';
+  while Url = '' do
+  begin
+    if Ask_(Tr(' Web page ', ' Веб-страница '), Tr('~A~ddress', '~А~дрес'), Q, 200, hsWebAddress) <> cmOK then Exit;
+    if Q = '' then Exit;
+    U8On;
+    Url := WebAddress(FromDos(Q), Dir, Why);
+    U8Off;
+    if Url = '' then Fail_(Tr(Why, 'Это не адрес. Пример: example.com'));
+  end;
+  U8On; Args := WebHereArgs(Url); U8Off;
+  LeaveScreen;
+  U8On; Code := ToolHere(tlWeb, Args, Dir); U8Off;
+  ReturnToScreen;
+  if Code < 0 then Fail_(Tr('ELinks could not be started', 'Не удалось запустить ELinks'));
+end;
 
 procedure CM_Metadata(AFP: Pointer);
 var
@@ -833,7 +947,7 @@ begin
   repeat
     D^.List^.Fill(Rows, At);
     D^.List^.Select;
-    C := Desktop^.ExecView(D);
+    C := Exec_(D);
     At := D^.List^.Focused;
     Again := False;
     I := -1;
@@ -862,7 +976,7 @@ begin
             if Lossy or (Length(S) > 240) then
               Fail_(Tr('This value has text that this screen cannot show. Change it in the GUI',
                        'Это значение нельзя показать целиком. Измените его в графическом режиме'))
-            else if (InputBox(Ask, Tr('~V~alue', '~З~начение'), S, 240, 0) = cmOK) and
+            else if (Ask_(Ask, Tr('~V~alue', '~З~начение'), S, 240, 0) = cmOK) and
                     ((S <> Old) or (M[I].Value = Differ)) then
             begin
               U8On;

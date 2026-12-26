@@ -437,7 +437,7 @@ procedure TApp.ClickText(X, Y: Integer; Extend: Boolean);
 var
   L, Cl, Cell: Integer;
 begin
-  if (Doc = nil) or (Screen <> scEdit) then Exit;
+  if (Doc = nil) or not (Screen in [scEdit, scWrite]) then Exit;
   Cell := MonoCell(fs * S);
   L := VTop + (Y - TxArea.Y) div D(20);
   if Y < TxArea.Y then L := VTop - 1;
