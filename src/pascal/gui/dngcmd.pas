@@ -15,7 +15,7 @@ uses dngwin;
 type
   TCmd = (cmNone,
     cmHelp, cmRename, cmView, cmEdit, cmCopy, cmMove, cmMkDir, cmDelete, cmPreview, cmMenu,
-    cmOpen, cmNewFile, cmDuplicate, cmTrashNow, cmClipCopy, cmClipCut, cmClipPaste, cmCopyPath, cmQuit,
+    cmOpen, cmNewFile, cmDuplicate, cmPdfJoin, cmTrashNow, cmClipCopy, cmClipCut, cmClipPaste, cmCopyPath, cmQuit,
     cmMark, cmMarkAll, cmMarkNone, cmMarkInvert, cmMarkMask, cmUnmarkMask, cmCompare, cmDirSize,
     cmSwitch, cmUp, cmBack, cmForward, cmRoot, cmHome, cmPlacesL, cmPlacesR, cmGoto, cmBookmark,
     cmSwap, cmMirror,
@@ -42,8 +42,8 @@ const
     (Title: ''; Bar: ''; Key: 0; Mods: 0; Key2: 0; Mods2: 0; Words: ''),
     (Title: 'Show all shortcuts'; Bar: 'Help'; Key: kkF1; Mods: 0; Key2: 0; Mods2: 0; Words: 'help keys keyboard'),
     (Title: 'Rename'; Bar: 'Rename'; Key: kkF2; Mods: 0; Key2: kkF6; Mods2: kmShift; Words: 'name'),
-    (Title: 'View file'; Bar: 'View'; Key: kkF3; Mods: 0; Key2: 0; Mods2: 0; Words: 'read hex show'),
-    (Title: 'Edit file'; Bar: 'Edit'; Key: kkF4; Mods: 0; Key2: 0; Mods2: 0; Words: 'change text'),
+    (Title: 'View file'; Bar: 'View'; Key: kkF3; Mods: 0; Key2: 0; Mods2: 0; Words: 'read hex show pdf'),
+    (Title: 'Edit file'; Bar: 'Edit'; Key: kkF4; Mods: 0; Key2: 0; Mods2: 0; Words: 'change text pdf pages'),
     (Title: 'Copy to other panel'; Bar: 'Copy'; Key: kkF5; Mods: 0; Key2: 0; Mods2: 0; Words: 'duplicate'),
     (Title: 'Move to other panel'; Bar: 'Move'; Key: kkF6; Mods: 0; Key2: 0; Mods2: 0; Words: 'cut'),
     (Title: 'New folder'; Bar: 'Folder'; Key: kkF7; Mods: 0; Key2: Ord('N'); Mods2: kmCtrl + kmShift; Words: 'mkdir directory create'),
@@ -54,6 +54,7 @@ const
     (Title: 'Open'; Bar: 'Open'; Key: kkEnter; Mods: 0; Key2: 0; Mods2: 0; Words: 'launch enter run'),
     (Title: 'New file'; Bar: 'New file'; Key: kkF4; Mods: kmShift; Key2: Ord('N'); Mods2: kmCtrl; Words: 'create touch'),
     (Title: 'Duplicate here'; Bar: 'Duplicate'; Key: kkF5; Mods: kmShift; Key2: 0; Mods2: 0; Words: 'copy clone'),
+    (Title: 'Join into one PDF'; Bar: 'Join'; Key: 0; Mods: 0; Key2: 0; Mods2: 0; Words: 'merge combine document pages pictures'),
     (Title: 'Delete permanently'; Bar: 'Erase'; Key: kkF8; Mods: kmShift; Key2: kkDel; Mods2: kmShift; Words: 'erase remove'),
     (Title: 'Copy files to clipboard'; Bar: 'Copy'; Key: Ord('C'); Mods: kmCtrl; Key2: 0; Mods2: 0; Words: ''),
     (Title: 'Cut files to clipboard'; Bar: 'Cut'; Key: Ord('X'); Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'move'),
@@ -109,8 +110,8 @@ const
   );
 
   Menus: array[0..4] of TMenu = (
-    (Title: 'File'; Items: (cmOpen, cmView, cmEdit, cmNone, cmCopy, cmMove, cmRename, cmDuplicate,
-                            cmDelete, cmTrashNow, cmNone, cmMkDir, cmNewFile, cmQuit, cmNone, cmNone); Count: 14),
+    (Title: 'File'; Items: (cmOpen, cmView, cmEdit, cmNone, cmCopy, cmMove, cmRename, cmDuplicate, cmPdfJoin,
+                            cmDelete, cmTrashNow, cmNone, cmMkDir, cmNewFile, cmQuit, cmNone); Count: 15),
     (Title: 'Mark'; Items: (cmMark, cmMarkAll, cmMarkNone, cmMarkInvert, cmNone, cmMarkMask, cmUnmarkMask,
                             cmCompare, cmNone, cmClipCopy, cmClipCut, cmClipPaste, cmCopyPath, cmNone, cmNone, cmNone); Count: 13),
     (Title: 'Go'; Items: (cmPlacesL, cmPlacesR, cmGoto, cmBookmark, cmNone, cmUp, cmBack, cmForward,
@@ -263,8 +264,8 @@ begin
   Result := 0;
   for A := Succ(cmNone) to High(TCmd) do
   begin
-    { every F11 is taken in the terminal interface, so this one is only in the menu and the palette }
-    if (Cmds[A].Title = '') or (Cmds[A].Bar = '') or ((Cmds[A].Key = 0) and (A <> cmMailTo)) then
+    { few keys are free in both interfaces, so these are only in the menu and the palette }
+    if (Cmds[A].Title = '') or (Cmds[A].Bar = '') or ((Cmds[A].Key = 0) and not (A in [cmMailTo, cmPdfJoin])) then
     begin Inc(Result); WriteLn('incomplete command #', Ord(A)) end;
     if A < High(TCmd) then
       for B := Succ(A) to High(TCmd) do

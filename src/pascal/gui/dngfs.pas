@@ -81,6 +81,10 @@ function  CloseF(F: TFile_): Boolean;
 function  LoadBytes(const P: AnsiString; Max: Int64; out S: RawByteString): Boolean;
 { Writes beside the target, then replaces it, so a failed save loses nothing. }
 function  SaveBytes(const P: AnsiString; const S: RawByteString): Boolean;
+{ The two halves of it, for a file that something else writes: a name beside P for the
+  new version, and putting that in the place of P (Dst: P, or what the link P leads to) }
+function  NewVersion(const P: AnsiString; out Dst: AnsiString): AnsiString;
+function  PutInPlace(const T, Dst: AnsiString): Boolean;
 
 function  Space(const P: AnsiString; out Free, Total: Int64): Boolean;
 function  Places: TPlaces;
@@ -1257,17 +1261,12 @@ begin
   CloseF(F);
 end;
 
-function SaveBytes(const P: AnsiString; const S: RawByteString): Boolean;
-var
-  T, Dst: AnsiString;
-  F: TFile_;
-  Old: Boolean;
+function NewVersion(const P: AnsiString; out Dst: AnsiString): AnsiString;
 {$IFDEF UNIX}
-  St: BaseUnix.Stat;
+var
   L: AnsiString;
   Hops: Integer;
 {$ENDIF}
-  Keep: {$IFDEF MSWINDOWS}DWORD{$ELSE}LongInt{$ENDIF};
 begin
   Dst := P;
 {$IFDEF UNIX}
@@ -1279,12 +1278,19 @@ begin
     Dst := FullPath(L, ParentOf(Dst));
   end;
 {$ENDIF}
-  T := Dst + '.dnr-new';
-  if Exists(T) then RemoveFile(T);
-  F := OpenNew(T);
-  if F = NoFile then Exit(False);
-  Result := (S = '') or WriteF(F, @S[1], Length(S));
-  Result := CloseF(F) and Result;
+  Result := Dst + '.dnr-new';
+  if Exists(Result) then RemoveFile(Result);
+end;
+
+function PutInPlace(const T, Dst: AnsiString): Boolean;
+var
+  Old: Boolean;
+{$IFDEF UNIX}
+  St: BaseUnix.Stat;
+{$ENDIF}
+  Keep: {$IFDEF MSWINDOWS}DWORD{$ELSE}LongInt{$ENDIF};
+begin
+  Result := True;
   Old := Exists(Dst);
 {$IFDEF UNIX}
   if Result and Old and (fpStat(PChar(Dst), St) = 0) then fpChmod(PChar(T), St.st_mode and &7777);
@@ -1296,6 +1302,21 @@ begin
     else Result := Rename_(T, Dst, False);
 {$ENDIF}
   if not Result then begin Keep := ErrCode; RemoveFile(T); ErrCode := Keep end;
+end;
+
+function SaveBytes(const P: AnsiString; const S: RawByteString): Boolean;
+var
+  T, Dst: AnsiString;
+  F: TFile_;
+  Keep: {$IFDEF MSWINDOWS}DWORD{$ELSE}LongInt{$ENDIF};
+begin
+  T := NewVersion(P, Dst);
+  F := OpenNew(T);
+  if F = NoFile then Exit(False);
+  Result := (S = '') or WriteF(F, @S[1], Length(S));
+  Result := CloseF(F) and Result;
+  if Result then Exit(PutInPlace(T, Dst));
+  Keep := ErrCode; RemoveFile(T); ErrCode := Keep;
 end;
 
 function LowerU(const S: AnsiString): AnsiString;

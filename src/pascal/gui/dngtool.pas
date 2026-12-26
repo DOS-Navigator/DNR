@@ -35,6 +35,8 @@ type
     Pid, FOut, FErr, FIn: LongInt;
 {$ENDIF}
     procedure Drain;
+    { Bytes of its output, waiting up to Ms for the first: 0 = none yet, -1 = it is gone }
+    function  Read_(P: Pointer; Max, Ms: LongInt): LongInt;
   public
     Running: Boolean;
     ExitCode: Integer;
@@ -45,6 +47,9 @@ type
                     const Input: RawByteString): Boolean;
     function  Done: Boolean;             { polls; True once finished }
     function  Send(const S: RawByteString): Boolean;
+    { For a program that answers with "ok N" or "err N" in a line and then N bytes.
+      Waits up to Ms. 0 = no answer yet, 1 = here it is, -1 = the program is gone }
+    function  Answer(out Good: Boolean; out R: RawByteString; Ms: LongInt): Integer;
     procedure EndInput;
     procedure Wait;
     procedure Kill_;
@@ -392,6 +397,23 @@ begin
   Take(HErr, Err_);
 end;
 
+function TProc.Read_(P: Pointer; Max, Ms: LongInt): LongInt;
+var
+  N, G: DWORD;
+begin
+  repeat
+    N := 0;
+    if not PeekNamedPipe(HOut, nil, 0, nil, @N, nil) then Exit(-1);
+    if (N > 0) or (Ms <= 0) then Break;
+    SysUtils.Sleep(1);
+    Dec(Ms);
+  until False;
+  if N = 0 then Exit(0);
+  G := 0;
+  if not ReadFile(HOut, P^, Max, G, nil) or (G = 0) then Exit(-1);
+  Result := LongInt(G);
+end;
+
 function TProc.Done: Boolean;
 var
   G: DWORD;
@@ -519,6 +541,18 @@ begin
   Take(FErr, Err_);
 end;
 
+function TProc.Read_(P: Pointer; Max, Ms: LongInt): LongInt;
+var
+  F: tpollfd;
+begin
+  F.fd := FOut; F.events := POLLIN; F.revents := 0;
+  if fpPoll(@F, 1, Ms) <= 0 then Exit(0);
+  Result := fpRead(FOut, P, Max);
+  if Result = 0 then Exit(-1);
+  if Result < 0 then
+    if (fpGetErrno = ESysEAGAIN) or (fpGetErrno = ESysEINTR) then Result := 0 else Result := -1;
+end;
+
 function TProc.Done: Boolean;
 var
   St: LongInt;
@@ -560,6 +594,42 @@ begin
   if Running then fpKill(-Pid, SIGTERM);
 end;
 {$ENDIF}
+
+function TProc.Answer(out Good: Boolean; out R: RawByteString; Ms: LongInt): Integer;
+var
+  B: array[0..65535] of Char;
+  I, N, L, At_: LongInt;
+begin
+  Good := False; R := '';
+  if not Running then Exit(-1);
+  I := Pos(#10, Out_);
+  if I = 0 then
+  begin
+    N := Read_(@B[0], SizeOf(B), Ms);
+    if N <= 0 then Exit(N);
+    L := Length(Out_);
+    SetLength(Out_, L + N);
+    Move(B[0], Out_[L + 1], N);
+    I := Pos(#10, Out_);
+    if I = 0 then Exit(0);
+  end;
+  Good := Copy(Out_, 1, 3) = 'ok ';
+  L := StrToIntDef(Copy(Out_, Pos(' ', Out_) + 1, I - Pos(' ', Out_) - 1), -1);
+  if L < 0 then Exit(-1);
+  { it has all of the answer ready, so the rest comes without a pause }
+  At_ := Length(Out_) - I;
+  if At_ > L then At_ := L;
+  SetLength(R, L);
+  if At_ > 0 then Move(Out_[I + 1], R[1], At_);
+  System.Delete(Out_, 1, I + At_);
+  while At_ < L do
+  begin
+    N := Read_(@R[At_ + 1], L - At_, 10000);
+    if N <= 0 then Exit(-1);
+    Inc(At_, N);
+  end;
+  Result := 1;
+end;
 
 procedure TProc.Wait;
 begin
