@@ -1,4 +1,4 @@
-{ PDF documents. Reading: the pages in one long column, drawn by the engine in dngpdf as
+{ PDF documents, and the pages that the engine makes of Word and PowerPoint files. Reading: the pages in one long column, drawn by the engine in dngpdf as
   they come into view. Editing: an overview of small pages that are marked, moved, turned
   and deleted like files in a panel. Included by dngapp.pas; the terminal interface has
   the same keys in PDFVIEW.PAS. }
@@ -23,7 +23,8 @@ end;
 
 procedure TApp.PdReset;
 begin
-  FreeAndNil(Pd);
+  FreeAndNil(Bk); FreeAndNil(Pd);
+  GdHeadBook := nil; GdTab := 0; GdMoved := True; GdDrag := False; GdCur.W := 0;
   PdPics := nil; PdSmall := nil; PdLinks := nil; PdPos := nil; PdMark := nil; PdHist := nil; PdHeads := nil;
   PdHits := nil; PdSel := nil; PdSelText := '';
   PdZ := 0; PdRevAt := -1; PdTop := 0; PdLeft := 0; PdHistAt := 0; PdCur := 0; PdGTop := 0;
@@ -68,6 +69,8 @@ end;
 procedure TApp.PdOpened;
 begin
   PdReady := True;
+  { their pages cannot be changed, only copied: that is asked for with F4 here }
+  if Pd.Office and PdOver then begin PdOver := False; Say('Office files can be read here, but not changed') end;
   SetLength(PdMark, Pd.Pages);
   PdHeads := Pd.Outline;
   Dirty := True;
@@ -216,7 +219,8 @@ begin
     if W_ = pwOpen then
     begin
       if Good then
-        if Pd.NeedPass then Ask(prPdfPw, NameOf(Pd.Path) + ' is protected', 'Password', 'Open', '')
+        if Pd.Sheets > 0 then GdOpened
+        else if Pd.NeedPass then Ask(prPdfPw, NameOf(Pd.Path) + ' is protected', 'Password', 'Open', '')
         else PdOpened
       else begin
         { its bytes can still be looked at }
@@ -715,8 +719,10 @@ begin
   end;
   if Msg <> '' then DrawShell(R.Y + R.H + D(1));
   if PdDark then Tip := 'White paper' else Tip := 'Dark paper';
-  BarCells(['Esc', 'Tab', 'Ctrl+L', 'Alt+F1', 'F4', 'F7', 'Shift+F7', 'F8'],
-           ['Close', 'Next link', 'Go to', 'Contents', 'Edit pages', 'Find', 'Find next', Tip]);
+  if Pd.Office then BarCells(['Esc', 'Tab', 'Ctrl+L', 'Alt+F1', 'F2', 'F4', 'F7', 'Shift+F7', 'F8'],
+                             ['Close', 'Next link', 'Go to', 'Contents', 'Save as PDF', 'Pages', 'Find', 'Find next', Tip])
+  else BarCells(['Esc', 'Tab', 'Ctrl+L', 'Alt+F1', 'F4', 'F7', 'Shift+F7', 'F8'],
+                ['Close', 'Next link', 'Go to', 'Contents', 'Edit pages', 'Find', 'Find next', Tip]);
 end;
 
 { ---- the overview ---- }
@@ -818,7 +824,8 @@ begin
     for I := 0 to High(PdSmall) do
       if (PdSmall[I].Pix <> nil) and (Abs(I - PdCur) > 300) then PdSmall[I] := Default(TPdfPic);
   if Msg <> '' then DrawShell(R.Y + R.H + D(1));
-  BarCells(['Esc', 'Space', 'F2', 'F5', 'Shift+F5', 'F6', 'F8', 'Ctrl+Right', 'Ctrl+Z'],
+  if Pd.Office then BarCells(['Esc', 'Space', 'Num +', 'Ctrl+A', 'F2', 'F5'], ['Read', 'Mark', 'Mark 1-3, 7', 'Mark all', 'Save as PDF', 'Copy out'])
+  else BarCells(['Esc', 'Space', 'F2', 'F5', 'Shift+F5', 'F6', 'F8', 'Ctrl+Right', 'Ctrl+Z'],
            ['Read', 'Mark', 'Save', 'Copy out', 'Add', 'Move', 'Delete', 'Turn', 'Undo']);
 end;
 
@@ -849,7 +856,8 @@ end;
 function TApp.PdMayEdit: Boolean;
 begin
   Result := Pd.MayEdit;
-  if not Result then Say('The author of this document does not allow changes. Opening it with the author''s password would.', True);
+  if Pd.Office then Say('Office files can be read here, but not changed. F5 copies pages to a PDF.', True)
+  else if not Result then Say('The author of this document does not allow changes. Opening it with the author''s password would.', True);
 end;
 
 { What is left and in which order, after L has been taken out and put before page At_ of the rest; 0 = nowhere }
@@ -956,6 +964,20 @@ begin
   else Ask(prPdfSave, 'Save ' + PdName + ' as', 'File', 'Save', Pd.Path, True);
 end;
 
+{ The pages of an Office file, All_ or the marked ones, become a PDF }
+procedure TApp.PdAsPdf(All_: Boolean);
+var
+  F: AnsiString;
+begin
+  F := JoinPath(ParentOf(Pd.Path), ChangeFileExt(NameOf(Pd.Path), ''));
+  PdAll := All_;
+  if All_ then Ask(prPdfOut, 'Save ' + PdName + ' as a PDF', 'File', 'Save', FreeName_(F + '.pdf'), True)
+  else begin
+    if Length(PdChosen) < 9 then F := F + ' ' + PageList(PdChosen) else F := F + ' ' + IntToStr(Length(PdChosen)) + ' pages';
+    Ask(prPdfOut, 'Copy ' + PdPagesText(PdChosen) + ' to a new file', 'File', 'Copy', FreeName_(F + '.pdf'), True);
+  end;
+end;
+
 { How: 0 asks what has to be asked, 1 has asked }
 procedure TApp.PdSave(How: Integer);
 var
@@ -1042,6 +1064,7 @@ procedure TApp.OpenHeads;
 var
   I: Integer;
 begin
+  if Screen = scSheet then begin GdSheets; Exit end;
   if PdHeads = nil then begin Say('This document has no table of contents'); Exit end;
   Ov := ovHeads;
   List := 0; ListTop := 0;
@@ -1059,6 +1082,7 @@ begin
     kkEnter:
       begin
         Ov := ovNone;
+        if Screen = scSheet then begin Bk.ToSheet(List); GdMoved := True; Exit end;
         if PdHeads[List].Page < 1 then begin Say('This line leads nowhere'); Exit end;
         if PdOver then PdCur := PdHeads[List].Page - 1 else PdGo(PdHeads[List].Page, 0, True);
       end;
@@ -1100,7 +1124,8 @@ begin
   if K = kkF2 then
   begin
     PdLeave := False;
-    if M = kmShift then PdSaveAs(False) else PdSave(0);
+    if Pd.Office then PdAsPdf(True)
+    else if M = kmShift then PdSaveAs(False) else PdSave(0);
     Exit;
   end;
   if (K = kkF4) and (M = 0) then
@@ -1271,6 +1296,7 @@ begin
       end
       else begin
         L := PdChosen;
+        if Pd.Office then begin PdAsPdf(False); Exit end;
         if not PdMayEdit then Exit;
         F := PageList(L);
         if Length(F) > 24 then F := IntToStr(Length(L));
@@ -1302,6 +1328,7 @@ var
   L: TPages;
 begin
   Why := '';
+  if Screen = scSheet then begin GdPrompt(X, Why); Exit end;
   case PrKind of
     prPdfGo:
       begin
@@ -1360,10 +1387,18 @@ end;
 procedure TApp.PdPutFile;
 var
   L: TPages;
+  I: Integer;
 begin
   if PdFileOut then
   begin
     L := PdChosen;
+    if Pd.Office and PdAll then
+    begin
+      SetLength(L, Pd.Pages);
+      for I := 0 to High(L) do L[I] := I + 1;
+      if Pd.Extract(L, PdFile) then Say('Saved ' + NameOf(PdFile)) else Say('Not saved: ' + Pd.Err, True);
+      Exit;
+    end;
     if Pd.Extract(L, PdFile) then Say('Copied ' + PdPagesText(L) + ' to ' + NameOf(PdFile))
     else Say('Not written: ' + Pd.Err, True);
   end
@@ -1443,8 +1478,16 @@ begin
     PvPdf.Open(PvPath);
     Exit;
   end;
+  if PvBook <> nil then Exit;
   if not PvPdf.Poll(W_, Good, R) then Exit;
   Dirty := True;
+  if Good and (W_ = pwOpen) and (PvPdf.Sheets > 0) then
+  begin
+    { the engine stays for as long as its cells are shown }
+    PvBook := TBook.Create(PvPdf);
+    if PvBook.Load then Exit;
+    FreeAndNil(PvBook);
+  end;
   if Good and (W_ = pwOpen) and not PvPdf.NeedPass and (PvPdf.Pages > 0) then
   begin
     PvPages := PvPdf.Pages;

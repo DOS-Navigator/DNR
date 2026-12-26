@@ -1,12 +1,16 @@
 {/////////////////////////////////////////////////////////////////////////
 //
-//  DOS Navigator Revived (DNR) - PDF documents
+//  DOS Navigator Revived (DNR) - PDF and Office documents
 //
 //  PDFium is linked into dn (tools/bundle/pdf.py, tools/bundle/pdfium). To show
 //  a document dn starts itself with PdfArg, and that second process answers
 //  requests over its standard input and output. A damaged or hostile file can
 //  only end that process, and nothing is unpacked. The requests are described
 //  in tools/bundle/pdfium/dnrpdf.cc.
+//
+//  The same engine makes pages of Word and PowerPoint files, which are read
+//  like a PDF then but cannot be changed. An Excel file has no pages: Sheets
+//  is not 0, and dngsheet.pas does the rest.
 //
 //  TPdfDoc is the side that asks. Both interfaces use it. Pages count from 1,
 //  distances are points (1/72 inch) from the top left corner of a page.
@@ -31,6 +35,7 @@ type
   TPdfHeads = array of TPdfHead;
   TPdfSize = record W, H: Single end;
   TPages = array of Integer;
+  TDocKind = (dkOther, dkPdf, dkText, dkSheets, dkSlides);
 
   { What a request is about, given back with its answer }
   TPdfWhat = (pwNone, pwOpen, pwRender, pwThumb, pwText, pwLinks, pwFind, pwSelect);
@@ -52,6 +57,8 @@ type
     Time: TDateTime; Size: Int64;        { of the file, when it was read or written }
     Pages: Integer;
     Sizes: array of TPdfSize;            { from 0 }
+    Sheets: Integer;                     { of a workbook, which has no pages }
+    Office: Boolean;                     { the pages were made of an Office file }
     NeedPass, Signed, MayEdit, CanUndo, CanRedo, Modified: Boolean;
     Rev: Integer;                        { counts the changes: pictures of an older one are wrong }
     Err: AnsiString;                     { why something failed, one sentence without its full stop }
@@ -87,6 +94,11 @@ procedure PdfEngine;
 function  PdfLicence: RawByteString;
 
 function  IsPdf(const Path: AnsiString): Boolean;
+{ What the name of a file says about it }
+function  DocKind(const Path: AnsiString): TDocKind;
+{ Everything that the engine can show: PDF, Word, Excel and PowerPoint }
+function  IsPaper(const Path: AnsiString): Boolean;
+function  IsOffice(const Path: AnsiString): Boolean;
 { A PDF, or a picture that can become a page of one }
 function  IsPdfPart(const Path: AnsiString): Boolean;
 
@@ -102,10 +114,15 @@ function  NextLine(const R: RawByteString; var P: Integer): AnsiString;
 { Is this link one that leads to the web? Everything else a PDF may name is not followed. }
 function  PdfMayGo(const Url: AnsiString): Boolean;
 
+var
+  { Words in what the engine makes of an Office file: for a picture in text, and above the notes of a slide }
+  WordPicture: AnsiString = 'Picture';
+  WordNotes: AnsiString = 'Notes';
+
 implementation
 
 uses
-  SysUtils, Math;
+  SysUtils, Math{$IFDEF DN_PDF}, dngfont{$ENDIF};
 
 const
   NoAnswer = 'the PDF reader stopped. The file may be damaged';
@@ -121,6 +138,7 @@ const
 {$ENDIF}
 
 function dnr_pdf_licence: PChar; cdecl; external name 'dnr_pdf_licence';
+procedure dnr_office_font(Which: PtrUInt; Data: Pointer; Size: PtrUInt); cdecl; external name 'dnr_office_font';
 
 {$IFDEF MSWINDOWS}
 function dnr_pdf_start(Load, Find: Pointer): PChar; cdecl; external name 'dnr_pdf_start';
@@ -131,7 +149,12 @@ procedure dnr_pdf_start(Count: LongInt; Values: PPChar); cdecl; external name 'd
 {$ENDIF}
 
 procedure PdfEngine;
+var
+  I, N: LongInt;
+  P: Pointer;
 begin
+  { the pages of Office files are set in the letters of dn when the computer lacks others }
+  for I := 0 to 3 do begin FontBytes(I, P, N); dnr_office_font(I, P, N) end;
   { Pascal stops at a division by zero, C goes on }
   SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide, exOverflow, exUnderflow, exPrecision]);
 {$IFDEF MSWINDOWS}
@@ -172,6 +195,43 @@ end;
 function IsPdf(const Path: AnsiString): Boolean;
 begin
   Result := ExtOf(NameOf(Path)) = 'pdf';
+end;
+
+{ .pot is also a list of texts to translate, .dot a drawing for Graphviz, and .doc and .xls
+  are often plain text. Office files are zip files or, the old ones, compound files. }
+function OfficeInside(const Path: AnsiString): Boolean;
+var
+  F: THandle;
+  B: LongWord;
+begin
+  F := FileOpen(Path, fmOpenRead or fmShareDenyNone);
+  if F = THandle(-1) then Exit(True);  { the engine can say why }
+  B := 0;
+  FileRead(F, B, 4);
+  FileClose(F);
+  Result := (LEtoN(B) = $04034B50) or (LEtoN(B) = $E011CFD0);
+end;
+
+function DocKind(const Path: AnsiString): TDocKind;
+begin
+  case ExtOf(NameOf(Path)) of
+    'pdf': Result := dkPdf;
+    'doc', 'docx', 'docm', 'dot', 'dotx', 'dotm': Result := dkText;
+    'xls', 'xlsx', 'xlsm', 'xlsb', 'xlt', 'xltx', 'xltm': Result := dkSheets;
+    'ppt', 'pptx', 'pptm', 'pps', 'ppsx', 'ppsm', 'pot', 'potx', 'potm': Result := dkSlides;
+  else Result := dkOther;
+  end;
+  if (Result in [dkText, dkSheets, dkSlides]) and not OfficeInside(Path) then Result := dkOther;
+end;
+
+function IsPaper(const Path: AnsiString): Boolean;
+begin
+  Result := DocKind(Path) <> dkOther;
+end;
+
+function IsOffice(const Path: AnsiString): Boolean;
+begin
+  Result := DocKind(Path) in [dkText, dkSheets, dkSlides];
 end;
 
 function IsPdfPart(const Path: AnsiString): Boolean;
@@ -408,7 +468,7 @@ begin
     if AWhat = pwOpen then
     begin
       State(R);
-      if not NeedPass then Good := Changed([]);
+      if not NeedPass and (Sheets = 0) then Good := Changed([]);
       if not Good then R := Err;
     end;
   end
@@ -446,6 +506,7 @@ var
   S, K: AnsiString;
 begin
   P := 1;
+  Office := False;
   while P <= Length(R) do
   begin
     S := NextLine(R, P);
@@ -457,6 +518,8 @@ begin
     case K of
       'pass': NeedPass := N <> 0;
       'pages': Pages := N;
+      'sheets': Sheets := N;
+      'office': Office := N <> 0;
       'signed': Signed := N > 0;
       'edit': MayEdit := N <> 0;
       'undo': CanUndo := N > 0;
@@ -498,7 +561,8 @@ var
 begin
   Path := APath;
   if Stat(Path, E, True) then begin Time := E.Time; Size := E.Size end;
-  Post(pwOpen, ['open', Plain_(Path)]);
+  if IsOffice(Path) then Post(pwOpen, ['office', Plain_(Path), WordPicture, WordNotes])
+  else Post(pwOpen, ['open', Plain_(Path)]);
 end;
 
 function TPdfDoc.OpenNew_: Boolean;

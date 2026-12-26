@@ -1444,7 +1444,7 @@ const
                   'lua pl sh bash zsh ps1 bat cmd asm nasm s sql html htm css scss xml json yaml yml toml ini cfg ' +
                   'conf mk cmake gradle def rc vue m r jl ex hs ml scad '),
     (K: kExe; X: ' exe com msi dll so dylib app appimage scr sys '),
-    (K: kDoc; X: ' pdf doc docx odt rtf xls xlsx ods csv ppt pptx odp epub ')
+    (K: kDoc; X: ' pdf doc docx docm dot dotx dotm odt rtf xls xlsx xlsm xlsb xlt xltx xltm ods csv ppt pptx pptm pps ppsx ppsm pot potx potm odp epub ')
   );
 var
   E: AnsiString;
