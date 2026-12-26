@@ -374,6 +374,13 @@ begin
                then C := 0 else C := -1;
      end;
    end;
+ { Name is cut to 8.3, so two files can share it: report.doc and report.docx,
+   or two long names with the same beginning. Without this one of them would be
+   taken for a duplicate and vanish from the panel or from a selection. The mode
+   141 looks for short names on purpose. }
+ if (C = 0) and (SM <> 141) and (FileRecName(@T1) <> FileRecName(P2)) then
+   if (((SM >= 1) and (SM <= 4)) or (SM = 30)) and (FileRecName(@T1) > FileRecName(P2)) then C := 1
+   else C := -1;
  Compare := C;
 end;
 

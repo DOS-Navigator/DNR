@@ -402,7 +402,7 @@ begin
         for J := 0 to Files^.Count - 1 do
          begin
            P := Files^.Items^[J];
-           if (P^.Name = PP^.Name) and (WasLoaded or (P^.Owner^ = PP^.Owner^)) then
+           if (P^.Name = PP^.Name) and (FileRecName(P) = FileRecName(PP)) and (WasLoaded or (P^.Owner^ = PP^.Owner^)) then
              begin
               TF := PP^;
               PP^ := P^;
@@ -444,7 +444,8 @@ begin
      for I := 0 to Files^.Count-1 do
       begin
         P := Files^.At(I);
-        if (CurP^.Name = P^.Name) and (CurP^.Owner^ = P^.Owner^) then
+        if (CurP^.Name = P^.Name) and (FileRecName(PFileRec(CurP)) = FileRecName(P)) and
+           (CurP^.Owner^ = P^.Owner^) then
            begin Pos := I; break; end;
       end;
     end;
