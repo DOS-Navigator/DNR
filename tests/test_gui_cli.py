@@ -27,6 +27,7 @@ import zlib
 from pathlib import Path
 
 import mailserver
+import offices
 import pdfs
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1260,6 +1261,136 @@ class GuiPdf(Pdf):
         self.assertIn("plain bytes", s["message"][-1])
 
 
+class Office(Case):
+    """The same few things in Word, Excel and PowerPoint files, made by offices.py."""
+
+    def setUp(self):
+        super().setUp()
+        if "office_oxide" not in subprocess.run([str(DN), "--licenses"], capture_output=True, timeout=60).stdout.decode("utf-8", "replace"):
+            self.assertFalse(os.environ.get("DNR_REQUIRE_TOOLS"), "this dn does not read Office files")
+            self.skipTest("this dn was built without office_oxide")
+
+    def put(self, name):
+        kind = name.rpartition(".")[2]
+        data = {"docx": lambda: offices.docx(png()), "xlsx": offices.xlsx, "pptx": offices.pptx,
+                "doc": lambda: offices.doc(["Harbour report", "More ships than ever.", "All caf\u00e9s were open."]),
+                "xls": lambda: offices.xls({"Traffic": [["Month", "Ships"], ["January", 120.0], ["February", 127.5]], "Other": [["x"]]}),
+                "ppt": lambda: offices.ppt([("Harbour plans", "Port office"), ("What we want", "A deeper channel\rTwo cranes")])}[kind]()
+        (self.l / name).write_bytes(data)
+        return self.l / name
+
+
+class OfficeEngine(Office):
+    def open_(self, e, name):
+        return e.ask("office", self.put(name), "Picture", "Notes").decode()
+
+    def test_word(self):
+        with Engine() as e:
+            self.assertIn("pages 2", self.open_(e, "report.docx"))
+            self.assertIn("title Harbour report", e.ask("state").decode())
+            one, two = e.words(1), e.words(2)
+            for x in ("more container ships than", "1. Containers\n2. Bulk cargo", "\u2502 March      \u2502 114    \u2502"):
+                self.assertIn(x, one)
+            self.assertIn("[Picture: The new lights]\nThe \u00c5lesund lights, \u041f\u0440\u0438\u0432\u0435\u0442", two)
+            self.assertIn(b"\x1b[1mcontainer ships", e.ask("text", 1, 80, 0).replace(b"\x1b[0;1m", b"\x1b[1m"))
+            self.assertEqual(e.ask("outline"), b"0 1 Harbour report\n0 2 Pictures\n")
+            self.assertTrue(e.ask("links", 1).endswith(b" https://harbour.example/\n"))
+            self.assertTrue(e.ask("find", 1, 1, 9, "\u043f\u0440\u0438\u0432\u0435\u0442").startswith(b"page 2\n"), "Cyrillic letters in the pages")
+            self.assertEqual(e.ask("sizes", 1, 1), b"595.3 841.9\n")
+            head, _, pix = e.ask("render", 2, 1000, 0, 0, 0, 0, 0).partition(b"\n")
+            self.assertGreater(len({pix[i:i + 4] for i in range(0, len(pix), 4)}), 9, "nothing on the page")
+
+    def test_powerpoint(self):
+        with Engine() as e:
+            self.assertIn("pages 2", self.open_(e, "plans.pptx"))
+            self.assertEqual([x.strip() for x in e.words(1).split("\n") if x.strip()], ["Harbour plans", "Port office"])
+            for x in ("A deeper channel", "\u2502 North  \u2502 4", "Notes\nMention the budget"):
+                self.assertIn(x, e.words(2))
+
+    def test_old_formats(self):
+        with Engine() as e:
+            self.open_(e, "report.doc")
+            self.assertEqual([x for x in e.words(1).split("\n") if x], ["Harbour report", "More ships than ever.", "All caf\u00e9s were open."])
+            self.open_(e, "plans.ppt")
+            self.assertIn("Two cranes", e.words(2))
+            self.assertIn("sheets 2", self.open_(e, "traffic.xls"))
+            self.assertEqual(e.ask("copy", 0, 0, 0, 9, 9).decode().split("\n")[:3], ["Month\tShips", "January\t120", "February\t127.5"])
+
+    def test_excel(self):
+        with Engine() as e:
+            self.assertIn("sheets 3", self.open_(e, "traffic.xlsx"))
+            self.assertEqual(e.ask("sheets").decode().splitlines(), ["15 5 t- Traffic", "1 1 h- Hidden", "500 2 t- Long"])
+            self.assertEqual(e.ask("copy", 0, 1, 0, 1, 4), b"January\t100\t54,000.50\t7.10%\t2026-01-03")
+            self.assertEqual(e.ask("cell", 0, 13, 1), b"text 1662\nformula =SUM(B2:B13)\n")
+            self.assertIn(b"note Harbour: Two were late", e.ask("cell", 0, 2, 1))
+            self.assertIn(b"link https://harbour.example/", e.ask("cell", 0, 1, 0))
+            self.assertEqual(e.ask("sum", 0, 1, 0, 12, 2), b"36 24 735,468")
+            self.assertEqual(e.ask("look", 0, 0, 0, 0, "SECRET"), b"1 0 0")
+            self.assertEqual(e.ask("look", 0, 0, 0, 0, "nowhere"), b"none")
+            self.assertEqual(e.ask("edge", 2, 0, 0, 1, 0), b"499 0")
+            self.assertFalse(e.send("cells", 9, 0, 0, 5, 5)[0])
+
+    def test_damaged_files(self):
+        """Whatever a file holds, the engine says so or shows something, and goes on."""
+        with Engine() as e:
+            for name in ("a.docx", "a.xlsx", "a.pptx", "a.doc", "a.xls", "a.ppt"):
+                good = self.put(name).read_bytes()
+                for i, data in enumerate((b"", b"no document", good[:len(good) // 2], good[:-30], good[:600] + bytes(200) + good[800:],
+                                          bytes(b ^ (0x5A if j % 97 == 0 else 0) for j, b in enumerate(good)))):
+                    f = self.l / f"bad{i}{name[1:]}"
+                    f.write_bytes(data)
+                    if e.send("office", f, "Picture", "Notes")[0]:
+                        e.send("text", 1, 80, 0)
+                        e.send("cells", 0, 0, 0, 20, 20)
+                self.open_(e, name)
+
+
+class GuiOffice(Office):
+    def test_word_as_pdf(self):
+        self.put("report.docx")
+        s = self.gui("text:report", "f3", "wait", "expect:screen=pdf", "f7", "text:pictures", "enter", "wait", "dump", "f2", "ctrl+a", "text:out.pdf", "enter", "wait")
+        self.assertEqual((s["title"][0], s["pages"][0], s["at"][0]), ("Harbour report", "2", "2"))
+        with Engine(self.l / "out.pdf") as e:
+            self.assertEqual(e.pages(), ["Harbour report", "Pictures"])
+
+    def test_nothing_changes_them(self):
+        was = self.put("plans.pptx").read_bytes()
+        s = self.gui("text:plans", "f4", "wait", "expect:screen=pdf", "dump", "f4", "wait", "f8", "wait", "ctrl+right", "wait")
+        self.assertIn("not changed", s["message"][0])
+        self.assertEqual((s["pages"][-1], s["changed"][-1]), ("2", "0"))
+        self.assertEqual((self.names(self.l), (self.l / "plans.pptx").read_bytes()), (["plans.pptx"], was))
+
+    def test_sheets(self):
+        self.put("traffic.xlsx")
+        s = self.gui("text:traffic", "f3", "wait", "expect:screen=sheet", "dump", "ctrl+l", "text:b3", "enter", "wait", "dump",
+                     "ctrl+l", "text:A2:C13", "enter", "wait", "dump", "tab", "wait", "ctrl+down", "wait", "dump",
+                     "f7", "text:december", "enter", "wait", "dump", "f3", "expect:screen=panels")
+        self.assertEqual(s["cell"], ["A2", "B3", "A2:C13", "A500", "A13"])
+        self.assertEqual(s["sheet"], ["Traffic"] * 3 + ["Long", "Traffic"])
+        self.assertEqual((s["note"][1], s["link"][0]), ("Harbour: Two were late", "https://harbour.example/"))
+        self.assertEqual(s["sums"][2], "36 cells, sum 735,468")
+        self.assertGreater(int(s["top"][3]), 400, "the cursor is not on the screen")
+
+    def test_hidden_sheet(self):
+        self.put("traffic.xlsx")
+        s = self.gui("text:traffic", "f3", "wait", "alt+f1", "down", "enter", "wait")
+        self.assertEqual((s["sheet"], s["celltext"]), (["Hidden"], ["secret"]))
+
+    def test_preview(self):
+        self.put("traffic.xls")
+        self.assertEqual(self.gui("text:traffic", "f9", "wait")["sheetpreview"], ["Traffic"])
+
+    def test_not_an_office_file(self):
+        """Translations have the ending of a PowerPoint template, for one."""
+        (self.l / "dn.pot").write_text('msgid "File"\n')
+        s = self.gui("text:dn", "f3", "wait", "dump", "esc", "f4", "wait")
+        self.assertEqual(s["screen"], ["view", "edit"])
+        (self.l / "dn.pot").write_bytes(b"PK\3\4 but nothing that can be read")
+        s = self.gui("text:dn", "f3", "wait")
+        self.assertNotIn(s["screen"], (["pdf"], ["sheet"]))
+        self.assertIn("plain bytes", s["message"][-1])
+
+
 class Screen:
     """What a terminal shows after the output it was fed. dn sends only the cells that change, so a word on
     the screen need not be a word in the output. Colours are ignored."""
@@ -1697,7 +1828,9 @@ class TuiMail(Mail):
         self.assertEqual([p.get_content() for p in m.iter_attachments()], ["1;2\n"])
 
 
-class TuiPdf(Pdf):
+class InTerminal:
+    """For a class of tests that opens the last file of a folder in the terminal interface."""
+
     def setUp(self):
         if WIN:
             try:
@@ -1709,16 +1842,18 @@ class TuiPdf(Pdf):
         self.exe.parent.mkdir()
         shutil.copy2(DN, self.exe)
 
-    def open_(self, key, *words):
+    def open_(self, key, *words, name="report"):
         s = self.s = Terminal(self.exe, self.l)
         self.addCleanup(s.close)
-        s.until(lambda: s.shows("F10", "report"))
+        s.until(lambda: s.shows("F10", name))
         s.drain(0.5)
         s.send(END)
         s.send(key)
         s.until(lambda: s.shows(*words))
         return s
 
+
+class TuiPdf(InTerminal, Pdf):
     def test_read(self):
         s = self.open_(F3, "Harbour report", "See the tides", "Page 1 of 4")
         s.send(F7)
@@ -1790,6 +1925,67 @@ class TuiPdf(Pdf):
         s.until("password is wrong")
         s.send("sesame\r")
         s.until("Harbour report")
+
+
+class TuiOffice(InTerminal, Office):
+    def test_word(self):
+        self.put("report.docx")
+        s = self.open_(F3, "Harbour report", "1. Containers", "Page 1 of 2")
+        s.send(F2)
+        s.until("Save as a PDF")
+        s.send("\r")
+        s.until("Saved report.pdf")
+        s.send(ALT_F1)
+        s.until("Contents")
+        s.send(END + "\r")
+        s.until(lambda: s.shows("Page 2 of 2", "[Picture: The new lights]"))
+        self.assertTrue(s.close())
+        with Engine(self.l / "report.pdf") as e:
+            self.assertEqual(e.pages(), ["Harbour report", "Pictures"])
+
+    def test_sheets(self):
+        self.put("traffic.xlsx")
+        s = self.open_(F3, "54,000.50", "A2 January", "Enter opens https://harbour.example/", name="traffic")
+        s.send(DOWN + "\x1b[C")
+        s.until(lambda: s.shows("B3 107", "Note: Harbour: Two were late"))
+        s.send("\x0c")
+        s.until("Go to")
+        s.send("A2:C13\r")
+        s.until(lambda: s.shows("36 cells, sum 735,468"))
+        s.send("\t")
+        s.until("Square")
+        s.send("\x1b[1;5B")
+        s.until(lambda: s.shows("A500 499", "249001", "Number"))
+        s.send(F7)
+        s.until("Find in all sheets")
+        s.send("december\r")
+        s.until(lambda: s.shows("Found in Traffic"))
+        s.send(ALT_F1)
+        s.until(lambda: s.shows("Hidden (hidden)", "500 rows"))
+        s.send("\x1b")
+        s.until(lambda: not s.shows("(hidden)"))
+        self.assertTrue(s.close())
+
+    def test_not_an_office_file(self):
+        (self.l / "report.doc").write_text("Only some words\n")
+        s = self.open_(F4, "Only some words")
+        s.send("New ")
+        s.send(F2)
+        s.drain(0.5)
+        self.assertEqual((self.l / "report.doc").read_text(), "New Only some words\n")
+
+    def test_names_that_shorten_to_the_same(self):
+        """report.doc and report.docx are both "report doc" in the panel, and one of them was missing."""
+        for n in ("report.doc", "report.docx", "a long name 1.txt", "a long name 2.txt"):
+            (self.l / n).write_bytes(b"x")
+            os.utime(self.l / n, (1.7e9, 1.7e9))
+        s = Terminal(self.exe, self.l)
+        self.addCleanup(s.close)
+        s.until(lambda: s.shows("F10", "report"))
+        s.drain(0.5)
+        s.send(HOME + DOWN)
+        s.send(4 * INS)
+        s.until(lambda: re.search("4.*selected", str(s.screen)))
 
 
 class TrashCan(Case):
