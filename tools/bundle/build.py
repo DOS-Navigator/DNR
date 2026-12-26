@@ -286,7 +286,9 @@ def build_tmsu(name, t, out, cc):
     go = Path(os.environ["GO"]) if os.environ.get("GO") else \
         unpack(f"go{GO}.linux-amd64.tar.gz", WORK / "go") / "bin/go"
     env = {k: v for k, v in os.environ.items() if not k.startswith("GO")}
-    env.update(t.go, CC=str(cc), CGO_ENABLED="1", CGO_CFLAGS="-O2 -D_LARGEFILE64_SOURCE", GOFLAGS="-mod=mod -modcacherw",
+    # Every target is little-endian, but this SQLite takes the __ppc__ of Clang for a big-endian machine
+    cflags = "-O2 -D_LARGEFILE64_SOURCE -DSQLITE_BYTEORDER=1234"
+    env.update(t.go, CC=str(cc), CGO_ENABLED="1", CGO_CFLAGS=cflags, GOFLAGS="-mod=mod -modcacherw",
                GOTOOLCHAIN="local", GOPATH=str(WORK / "gopath"), GOCACHE=str(WORK / "gocache"))
     run([go, "build", "-trimpath", "-ldflags", "-s -w -linkmode external", "-o", out / ("tmsu" + t.exe), "."], cwd=src,
         env=env, log=WORK / f"tmsu-{name}.log")

@@ -696,8 +696,9 @@ begin
   while NextLine(S, L) do
   begin
     L := Trim(L);
-    { notes about tags being created are not the problem }
-    if (L = '') or StartsWith(L, 'tmsu: new ') then Continue;
+    { notes about tags or the database being created are not the problem }
+    if (L = '') or StartsWith(L, 'tmsu: new ') or
+       (StartsWith(L, 'tmsu: ') and (Copy(L, Length(L) - 18, 19) = ': creating database')) then Continue;
     if StartsWith(L, 'tmsu: ') then System.Delete(L, 1, 6);
     Exit(L);
   end;
