@@ -2,7 +2,7 @@
 # reuse-override: compiles TMSU from source for ten platforms, it does not wrap its commands
 """Builds the programs that dn carries inside itself, for any platform, on Linux x86_64.
 
-    python3 tools/bundle/build.py TARGET...     # writes build/tools/TARGET/{fd,tmsu,exiftool,elinks}.pak
+    python3 tools/bundle/build.py TARGET...     # writes build/tools/TARGET/{fd,tmsu,exiftool,elinks,himalaya}.pak
     python3 tools/bundle/build.py --list
 
 fd        The project's own release files, or built from source where there is none.
@@ -13,10 +13,12 @@ ExifTool  The project's own files. For Windows they include Perl. For all other
 ELinks    Built from source, without scripting. Its licence rules out OpenSSL, so
           elinks/ has the code to use Mbed TLS instead. It needs no other library.
 
+Himalaya  Built from source, with the parts that dn uses.
+
 Zig is the C compiler and linker for every target, so no SDK or sysroot is needed.
 Everything downloaded is pinned by SHA-256 or commit. ZIG and GO can name programs
 that are already there, DNR_DOWNLOADS a folder that already holds some of the files.
-Needed: gcc, make, patch, git, tar, meson, ninja, and cargo with rustup for the two targets without fd releases.
+Needed: gcc, make, patch, git, tar, meson, ninja, and cargo with rustup.
 """
 import hashlib
 import http.client
@@ -40,6 +42,7 @@ WORK = Path(os.environ.get("DNR_BUNDLE_WORK", ROOT / "build" / "bundle"))
 FD, EXIF, PERL, CROSS, GO = "10.5.2", "13.71", "5.42.0", "1.6.5", "1.25.7"
 ELINKS, MBEDTLS, ZLIB, CACERT = "0.20.1.1", "3.6.8", "1.4", "2026-12-03"
 TMSU_REPO, TMSU_COMMIT = "https://github.com/Foadsf/TMSU", "824c94638fa1200553e55bad8467eafe4c2c946b"
+HIMALAYA, HIMALAYA_COMMIT = "3.0.0", "24f28e0f0a98d646cc72f68680891e8e1aa5ff29"
 FD_COMMIT = "b2a287b3993768e0ec52f0852916917f23fb2a38"
 
 FD_URL = f"https://github.com/sharkdp/fd/releases/download/v{FD}/"
@@ -224,33 +227,137 @@ def licences(out, *parts):
     (out / "LICENSES.txt").write_text(text, "utf-8")
 
 
-# ---- fd
+# ---- What macOS brings
 
-FREEBSD_RUST_LD = """# Rust's libc crate asks for these on FreeBSD; fd calls nothing in them and Zig has no stubs
+# Zig has no stubs for these libraries, which Go and Rust name in their macOS programs. A symbol that is missing here is
+# reported when the program is linked.
+TBD = """--- !tapi-tbd
+tbd-version: 4
+targets: [ x86_64-macos, arm64-macos ]
+install-name: '%s'
+exports:
+  - targets: [ x86_64-macos, arm64-macos ]
+    symbols: [ %s ]
+...
+"""
+FRAMEWORKS = {
+    "CoreFoundation": """CFArrayCreate CFDataCreate CFDateCreate CFErrorCopyDescription CFErrorGetCode CFRelease
+        CFStringCreateWithBytes CFStringGetBytes CFStringGetCStringPtr CFStringGetLength CFTimeZoneCopySystem
+        CFTimeZoneGetName CFTimeZoneResetSystem kCFAbsoluteTimeIntervalSince1970 kCFAllocatorDefault
+        kCFTypeArrayCallBacks""",
+    "Security": """SecCertificateCopySubjectSummary SecCertificateCreateWithData SecCopyErrorMessageString
+        SecPolicyCreateSSL SecTrustCreateWithCertificates SecTrustEvaluateWithError SecTrustSetAnchorCertificates
+        SecTrustSetAnchorCertificatesOnly SecTrustSetOCSPResponse SecTrustSetVerifyDate""",
+}
+
+
+def mac_stubs():
+    folder = WORK / "stubs"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "libresolv.tbd").write_text(
+        TBD % ("/usr/lib/libresolv.9.dylib", "_res_9_nclose, _res_9_ninit, _res_9_nsearch"))
+    for name, symbols in FRAMEWORKS.items():
+        (folder / f"{name}.framework").mkdir(exist_ok=True)
+        (folder / f"{name}.framework/{name}.tbd").write_text(
+            TBD % (f"/System/Library/Frameworks/{name}.framework/Versions/A/{name}", ", ".join("_" + s for s in symbols.split())))
+    return folder
+
+
+# ---- Rust
+
+RUST_CC = """# What Rust says to a C compiler, in the words of Zig
 for a; do
     shift
-    case "$a" in -lkvm|-lmemstat|-lprocstat|-ldevstat) ;; *) set -- "$@" "$a" ;; esac
+    case "$a" in
+    --target=*) ;; # Zig has its own name for it, below
+    -lkvm|-lmemstat|-lprocstat|-ldevstat) ;; # Rust's libc crate asks for these on FreeBSD, and nothing here calls them
+    -m32|-Wl,-melf_i386|-Wl,--large-address-aware|-lmsvcrt) ;; # settled by the target, or not known to Zig
+    -lsynchronization) set -- "$@" -lapi-ms-win-core-synch-l1-2-0 ;; # what that library stands for
+    -liconv) ;; # the same with macOS
+    -Wl,-Bdynamic) set -- "$@" -Wl,-search_paths_first ;; # Zig would no longer look at the libraries that Rust brings
+    -lgcc_eh|-lgcc_s|-l:libpthread.a|-lgcc) set -- "$@" -lunwind ;;
+    *) set -- "$@" "$a" ;;
+    esac
 done
-exec "%s" "$@\""""
+exec "%s" cc -target %s "$@\""""
+RUST_DLLTOOL = """for a; do
+    shift
+    if [ "$skip" ]; then skip=; continue; fi
+    case "$a" in
+    --no-leading-underscore) ;; # not known to Zig, which never adds one
+    --temp-prefix|-f) skip=1 ;;
+    *) set -- "$@" "$a" ;;
+    esac
+done
+exec "%s" dlltool "$@\""""
+# 32-bit Windows: Rust wants names without a leading underscore, and Zig always adds one. So each function gets an object
+# of its own here, with everything Windows needs to find it.
+RUST_DLLTOOL32 = r"""while [ $# -gt 0 ]; do
+    case "$1" in
+    -d) def=$2; shift ;;
+    -D) dll=$2; shift ;;
+    -l) lib=$2; shift ;;
+    esac
+    shift
+done
+t=$(mktemp -d) || exit 1
+n=0
+for f in $(grep -v "^EXPORTS" "$def"); do
+    case "$f" in *@*) echo "dlltool: $f is not a plain name" >&2; exit 1 ;; esac
+    n=$((n + 1))
+    printf '%%s\n' '.section .idata$2,"dw"' '.rva Llist' '.long 0, 0' '.rva Ldll' ".rva __imp_$f" \
+        '.section .idata$4,"dw"' 'Llist: .rva Lname' '.long 0' \
+        '.section .idata$5,"dw"' ".globl __imp_$f" "__imp_$f: .rva Lname" '.long 0' \
+        '.section .idata$6,"dw"' '.p2align 1' 'Lname: .short 0' ".asciz \"$f\"" \
+        '.section .idata$7,"dw"' "Ldll: .asciz \"$dll\"" > "$t/$n.s"
+    "%s" cc -target x86-windows-gnu -c "$t/$n.s" -o "$t/$n.o" || exit 1
+done
+rm -f "$lib" && "%s" ar rcs "$lib" "$t"/*.o
+s=$?; rm -r "$t"; exit $s"""
+# Rust's start file for 32-bit Windows tells libgcc where the tables for unwinding are. The programs here end at a panic
+# instead, and Zig has no libgcc.
+NO_UNWIND = "void __register_frame_info(const void *a, void *b) {}\nvoid *__deregister_frame_info(const void *a) { return 0; }\n"
+# The names above are those of fd's own files. Windows is built for the GNU world here, which is what Zig has.
+RUST_OWN = {"x86_64-pc-windows-msvc": "x86_64-pc-windows-gnu", "i686-pc-windows-msvc": "i686-pc-windows-gnu",
+            "arm-unknown-linux-musleabihf": "armv7-unknown-linux-musleabihf"}
 
 
-def build_fd(name, t, out, cc):
+def cargo(name, t, src, what, zigexe, *options):
+    """Builds the program what and returns where it is"""
+    rust = RUST_OWN.get(t.rust, t.rust)
+    run(["rustup", "target", "add", rust], cwd=src)
+    cc = script(WORK / "cc" / (name + "-rust"), RUST_CC % (zigexe, t.zig))
+    ar = script(WORK / "cc" / (name + "-ar"), f'exec "{zigexe}" ar "$@"')
+    var, low = "CARGO_TARGET_" + rust.upper().replace("-", "_"), rust.replace("-", "_")
+    env = dict(os.environ, **{var + "_LINKER": str(cc), "CC_" + low: str(cc), "AR_" + low: str(ar),
+                              "CARGO_TARGET_DIR": str(WORK / f"{what}-{name}")})
+    if "musl" in rust:
+        # Zig brings the C start files, Rust must not add its own
+        env[var + "_RUSTFLAGS"] = "-C link-self-contained=no -C target-feature=+crt-static"
+    elif "windows" in rust:
+        lib = script(WORK / "cc" / (name + "-dlltool"),
+                     RUST_DLLTOOL32 % (zigexe, zigexe) if "i686" in rust else RUST_DLLTOOL % zigexe)
+        env[var + "_RUSTFLAGS"] = f"-C link-self-contained=no -C dlltool={lib}"
+        if "i686" in rust:
+            c = WORK / "cc/no-unwind.c"
+            c.write_text(NO_UNWIND)
+            env[var + "_RUSTFLAGS"] += f" -C link-arg={c}"
+    elif "apple" in rust:
+        env[var + "_RUSTFLAGS"] = f"-C link-arg=-F{mac_stubs()}"
+    run(["cargo", "build", "--release", "--locked", "--no-default-features", *options, "--target", rust], cwd=src, env=env,
+        log=WORK / f"{what}-{name}.log")
+    return WORK / f"{what}-{name}" / rust / "release" / (what + t.exe)
+
+
+# ---- fd
+
+def build_fd(name, t, out, zigexe):
     asset = [f for f in FILES if f.startswith(f"fd-v{FD}-{t.rust}.")]
     if asset:
         exe = unpack(asset[0], WORK / f"fd-{name}") / ("fd" + t.exe)
     else:
         src = checkout("https://github.com/sharkdp/fd", FD_COMMIT, WORK / f"fd-src-{name}")
-        run(["rustup", "target", "add", t.rust], cwd=src)
-        if "freebsd" in t.zig:
-            cc = script(WORK / "cc" / (name + "-rust"), FREEBSD_RUST_LD % cc)
-        var = "CARGO_TARGET_" + t.rust.upper().replace("-", "_")
-        env = dict(os.environ, **{var + "_LINKER": str(cc), "CARGO_TARGET_DIR": str(WORK / f"fd-{name}")})
-        if "musl" in t.rust:
-            # Zig brings the C start files, Rust must not add its own
-            env[var + "_RUSTFLAGS"] = "-C link-self-contained=no -C target-feature=+crt-static"
-        run(["cargo", "build", "--release", "--locked", "--no-default-features", "--target", t.rust], cwd=src, env=env,
-            log=WORK / f"fd-{name}.log")
-        exe = WORK / f"fd-{name}" / t.rust / "release" / "fd"
+        exe = cargo(name, t, src, "fd", zigexe)
     shutil.copy2(exe, out / ("fd" + t.exe))
     where = WORK / f"fd-{name}" if asset else src
     licences(out, (f"fd {FD}", "https://github.com/sharkdp/fd", [where / "LICENSE-MIT"]))
@@ -275,33 +382,10 @@ def tmsu_source(name):
     return src
 
 
-# Go names these system libraries in every macOS program with a C part. Zig has no stubs for them.
-TBD = """--- !tapi-tbd
-tbd-version: 4
-targets: [ x86_64-macos, arm64-macos ]
-install-name: '%s'
-exports:
-  - targets: [ x86_64-macos, arm64-macos ]
-    symbols: [ %s ]
-...
-"""
-
-
-def go_stubs(folder):
-    fw = folder / "CoreFoundation.framework"
-    fw.mkdir(parents=True, exist_ok=True)
-    (folder / "libresolv.tbd").write_text(
-        TBD % ("/usr/lib/libresolv.9.dylib", "_res_9_nclose, _res_9_ninit, _res_9_nsearch"))
-    # only used on iOS
-    (fw / "CoreFoundation.tbd").write_text(
-        TBD % ("/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", "_CFRelease"))
-    return folder
-
-
 def build_tmsu(name, t, out, cc):
     src = tmsu_source(name)
     if "macos" in t.zig:
-        stubs = go_stubs(WORK / "stubs")
+        stubs = mac_stubs()
         cc = script(WORK / "cc" / (name + "-go"), f'exec "{cc}" -L"{stubs}" -F"{stubs}" "$@"')
     go = Path(os.environ["GO"]) if os.environ.get("GO") else \
         unpack(f"go{GO}.linux-amd64.tar.gz", WORK / "go") / "bin/go"
@@ -615,6 +699,81 @@ endian = 'little'
     return ["@elinks" + t.exe]
 
 
+# ---- Himalaya
+
+HIMALAYA_PARTS = "rustls-ring,imap,smtp,jmap,maildir"
+
+
+def crates(src, rust, features):
+    """The licences of the libraries in a Rust program, those with the same text together"""
+    tree = run(["cargo", "tree", "--locked", "--no-default-features", "--features", features, "--target", rust,
+                "-e", "normal", "--prefix", "none", "--format", "{p}|{l}"], cwd=src)
+    home = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
+    same = {}
+    for line in sorted({s for s in tree.splitlines() if "|" in s}):
+        name, licence = line.replace(" (*)", "").split("|")
+        if "(/" in name:
+            continue
+        name, version = name.split()[:2]
+        folder = next(home.glob(f"registry/src/*/{name}-{version[1:]}"))
+        files = sorted(f for f in folder.iterdir() if f.is_file() and f.name.lower().startswith(("licen", "copying", "notice")))
+        # one licence is enough where there is a choice, and Apache is the long one
+        short = [f for f in files if "apache" not in f.name.lower()] if " OR " in licence or "/" in licence else files
+        texts = tuple(f.read_text("utf-8", "replace").strip() for f in short or files)
+        same.setdefault((licence, texts), []).append((f"{name} {version[1:]}", short or files))
+    return [(", ".join(n for n, _ in found) + f" ({licence})", "https://crates.io", found[0][1])
+            for (licence, _), found in same.items()]
+
+# Himalaya makes the names of attachments harmless, but not for Windows, where a:b.txt is a stream of
+# the file a and con.txt is a device
+WINDOWS_NAMES = """    let name = path_component(stripped);
+    if cfg!(windows) {
+        windows_name(&name)
+    } else {
+        name
+    }
+}
+
+/// A name that Windows takes for an ordinary file.
+fn windows_name(name: &str) -> String {
+    let mut s: String = name
+        .chars()
+        .map(|c| if matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c })
+        .collect();
+    while s.ends_with('.') || s.ends_with(' ') {
+        s.pop();
+    }
+    let stem = s.split('.').next().unwrap_or("").trim().to_ascii_uppercase();
+    let port = stem.len() == 4
+        && (stem.starts_with("COM") || stem.starts_with("LPT"))
+        && stem.ends_with(|c: char| c.is_ascii_digit());
+    if s.is_empty() || port || matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") {
+        s.insert(0, '_');
+    }
+    s
+}
+"""
+
+
+def build_himalaya(name, t, out, zigexe):
+    src = checkout("https://github.com/pimalaya/himalaya", HIMALAYA_COMMIT, WORK / f"himalaya-src-{name}")
+    f = src / "src/unified/attachment/download.rs"
+    text = f.read_text("utf-8")
+    if WINDOWS_NAMES not in text:
+        old = "    path_component(stripped)\n}\n"
+        if text.count(old) != 1:
+            sys.exit("Himalaya names attachments in another way now")
+        f.write_text(text.replace(old, WINDOWS_NAMES), "utf-8")
+    # what people have mail in: any IMAP and SMTP server, JMAP, and folders on this computer
+    exe = cargo(name, t, src, "himalaya", zigexe, "--features", HIMALAYA_PARTS)
+    shutil.copy2(exe, out / ("himalaya" + t.exe))
+    if name == "linux-x86_64" and HIMALAYA not in run([out / "himalaya", "--version"]):
+        sys.exit("Himalaya does not run")
+    licences(out, (f"Himalaya {HIMALAYA}, under the MIT licence", "https://github.com/pimalaya/himalaya", [src / "LICENSE-MIT"]),
+             *crates(src, RUST_OWN.get(t.rust, t.rust), HIMALAYA_PARTS))
+    return ["@himalaya" + t.exe]
+
+
 def build(name):
     t = TARGETS[name]
     z = zig()
@@ -622,9 +781,10 @@ def build(name):
     dst = ROOT / "build/tools" / name
     dst.mkdir(parents=True, exist_ok=True)
     only = os.environ.get("DNR_ONLY", "").split()  # to try out one of them
-    for tool, make in (("fd", lambda o: build_fd(name, t, o, cc)), ("tmsu", lambda o: build_tmsu(name, t, o, cc)),
+    for tool, make in (("fd", lambda o: build_fd(name, t, o, z)), ("tmsu", lambda o: build_tmsu(name, t, o, cc)),
                        ("exiftool", lambda o: build_exiftool(name, t, o, z)),
-                       ("elinks", lambda o: build_elinks(name, t, o, z))):
+                       ("elinks", lambda o: build_elinks(name, t, o, z)),
+                       ("himalaya", lambda o: build_himalaya(name, t, o, z))):
         if only and tool not in only:
             continue
         out = fresh(WORK / "out" / name / tool)

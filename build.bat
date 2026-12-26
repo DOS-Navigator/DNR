@@ -87,7 +87,7 @@ if exist "build\tools\%TARGET_OS%-%TARGET_CPU%\fd.pak" (
     if errorlevel 1 exit /b 1
     set "TOOLS_FLAG=-dDN_TOOLS"
 ) else (
-    echo NOTE: no built-in fd, TMSU, ExifTool and ELinks in this build, see tools\bundle.
+    echo NOTE: no built-in fd, TMSU, ExifTool, ELinks and Himalaya in this build, see tools\bundle.
 )
 rem Units compiled with and without the tools differ
 del /q "%UNIT_DIR%\dngpak.*" 2>nul

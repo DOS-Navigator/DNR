@@ -62,6 +62,8 @@ type
     { Another program wrote the file since we read it. }
     function  Stale: Boolean;
     procedure Insert_(const S: AnsiString; Typing: Boolean);
+    { Breaks the line that is being typed when it gets longer than this }
+    procedure WrapTyped(Cols: Integer);
     procedure DelSel;
     procedure Undo;
     procedure Redo;
@@ -584,6 +586,25 @@ begin
   I := Length(L[N - 1]);
   L[N - 1] := L[N - 1] + Tail;
   Replace(Y0, Y1 - Y0 + 1, L, I, Y0 + N - 1, Typing);
+end;
+
+procedure TDoc.WrapTyped(Cols: Integer);
+var
+  L: AnsiString;
+  X, Y, Cut_: Integer;
+begin
+  Y := CY; X := CX;
+  L := Lines[Y];
+  if (ColOf(L, Length(L)) <= Cols) or (Pos('>', L) = 1) then Exit;
+  Cut_ := AtCol(L, Cols) + 1;
+  if Cut_ > Length(L) then Exit;
+  while (Cut_ > 1) and (L[Cut_] <> ' ') do Dec(Cut_);
+  { a word that is longer than the line stays whole }
+  if (Cut_ <= 1) or (Trim(Copy(L, 1, Cut_)) = '') or (Cut_ = Length(L)) then Exit;
+  Move_(Cut_ - 1, Y, False);
+  Move_(Cut_, Y, True);
+  Insert_(#10, False);
+  if X < Cut_ then Move_(X, Y, False) else Move_(X - Cut_, Y + 1, False);
 end;
 
 procedure TDoc.DelSel;

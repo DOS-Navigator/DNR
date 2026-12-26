@@ -2,7 +2,7 @@
 //
 //  DOS Navigator Revived (DNR) - the programs carried inside this binary
 //
-//  fd, TMSU, ELinks and ExifTool (with the Perl it needs) are packed into dn by
+//  fd, TMSU, ELinks, Himalaya and ExifTool (with the Perl it needs) are packed into dn by
 //  tools/bundle/pack.py. A program can only be started from a file, so each
 //  one is written to a private cache folder the first time it is needed and
 //  reused after that. The folder name holds a checksum of the contents, so
@@ -23,7 +23,7 @@ interface
 uses dngfs;
 
 type
-  TPak = (pkExif, pkWeb, pkTmsu, pkFd);
+  TPak = (pkExif, pkMail, pkWeb, pkTmsu, pkFd);
 
 { Is it inside this binary? }
 function  PakHas(P: TPak): Boolean;
@@ -48,7 +48,7 @@ uses
 const
   Magic: array[0..7] of AnsiChar = 'DNRPAK1'#10;
   HeadLen = 32;
-  PakName: array[TPak] of AnsiString = ('exiftool', 'elinks', 'tmsu', 'fd');
+  PakName: array[TPak] of AnsiString = ('exiftool', 'himalaya', 'elinks', 'tmsu', 'fd');
 
 {$IFDEF DN_TOOLS}
 {$IFDEF MSWINDOWS}
@@ -71,10 +71,12 @@ var
   RawExif: Byte; external name 'dnr_pak_exiftool';
   RawFd:   Byte; external name 'dnr_pak_fd';
   RawWeb:  Byte; external name 'dnr_pak_elinks';
+  RawMail: Byte; external name 'dnr_pak_himalaya';
   EndTmsu: Byte; external name 'dnr_pak_tmsu_end';
   EndExif: Byte; external name 'dnr_pak_exiftool_end';
   EndFd:   Byte; external name 'dnr_pak_fd_end';
   EndWeb:  Byte; external name 'dnr_pak_elinks_end';
+  EndMail: Byte; external name 'dnr_pak_himalaya_end';
 
 function PakData(P: TPak; out Len: LongWord): PByte;
 var
@@ -84,6 +86,7 @@ begin
     pkTmsu: begin Result := @RawTmsu; E := @EndTmsu end;
     pkExif: begin Result := @RawExif; E := @EndExif end;
     pkWeb: begin Result := @RawWeb; E := @EndWeb end;
+    pkMail: begin Result := @RawMail; E := @EndMail end;
   else
     Result := @RawFd; E := @EndFd;
   end;

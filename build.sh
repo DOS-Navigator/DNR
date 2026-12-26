@@ -41,7 +41,7 @@ OUT_BIN="${OUT_DIR}/dn-${TARGET_OS}-${TARGET_CPU}${EXE_EXT}"
 
 mkdir -p "$HOST_DIR" "$UNIT_DIR" "$OUT_DIR"
 
-# fd, TMSU, ExifTool and ELinks, packed by tools/bundle/build.py, become part of the binary.
+# fd, TMSU, ExifTool, ELinks and Himalaya, packed by tools/bundle/build.py, become part of the binary.
 TOOLS_DIR="build/tools/${TARGET_OS}-${TARGET_CPU}"
 TOOLS_FLAGS=""
 if [ -f "${TOOLS_DIR}/fd.pak" ]; then
@@ -55,7 +55,7 @@ if [ -f "${TOOLS_DIR}/fd.pak" ]; then
     fi
     TOOLS_FLAGS="-dDN_TOOLS -Fo${TOOLS_DIR}"
 elif [ "${1:-}" != "resources" ]; then
-    echo "NOTE: ${TOOLS_DIR} is empty, so this dn will not carry fd, TMSU, ExifTool and ELinks."
+    echo "NOTE: ${TOOLS_DIR} is empty, so this dn will not carry fd, TMSU, ExifTool, ELinks and Himalaya."
     echo "      tools/bundle/build.py makes them."
 fi
 

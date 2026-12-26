@@ -9,6 +9,8 @@ a script, so this suite works on any OS, over ssh and in CI without a display.
 """
 import atexit
 import codecs
+import email
+import email.policy
 import http.server
 import json
 import os
@@ -23,6 +25,8 @@ import time
 import unittest
 import zlib
 from pathlib import Path
+
+import mailserver
 
 ROOT = Path(__file__).resolve().parents[1]
 WIN = os.name == "nt"
@@ -260,7 +264,8 @@ class Start(Case):
         for s in ("Inter Project", "Adobe", "Noto Project", "SIL OPEN FONT LICENSE Version 1.1", "DISCLAIMER"):
             self.assertIn(s, out)
         if carried("fd"):
-            for s in ("sharkdp/fd", "Foadsf/TMSU", "exiftool.org", "rkd77/elinks", "Mbed TLS", "GNU GENERAL PUBLIC LICENSE", "Artistic"):
+            for s in ("sharkdp/fd", "Foadsf/TMSU", "exiftool.org", "rkd77/elinks", "Mbed TLS", "GNU GENERAL PUBLIC LICENSE", "Artistic",
+                      "pimalaya/himalaya", "rustls"):
                 self.assertIn(s, out)
 
     def test_selftest_keys_and_contrast(self):
@@ -841,6 +846,223 @@ class GuiWeb(Tools):
         self.assertIn("not found", self.web("f7", "text:zebra", "enter")["message"][0])
 
 
+class Mail(Tools):
+    """The mail of Anna in a folder, and a server that takes what Anna sends. Nothing leaves this computer,
+    and the password store of the system is left alone."""
+    TOOL = "himalaya"
+    PW = mailserver.PASSWORD
+    NAMES = [m["Subject"].replace("\u202e", "") for m in mailserver.letters()]
+
+    def setUp(self):
+        super().setUp()
+        for f in self.l.iterdir():
+            f.unlink()
+        (self.l / "chart north.txt").write_bytes(b"north\n")
+        (self.l / "log.csv").write_bytes(b"1;2\n")
+        cfg = self.tmp / "cfg"
+        self.set("APPDATA" if WIN else "XDG_CONFIG_HOME", str(cfg))
+        self.set("DNR_KEYRING", "off")
+        self.cfg = cfg / ("DNR" if WIN else "dnr") / "mail"
+        self.cfg.mkdir(parents=True)
+        self.open_()
+
+    def set(self, k, v):
+        old = os.environ.get(k)
+        os.environ[k] = v
+        self.addCleanup(lambda: os.environ.pop(k) if old is None else os.environ.__setitem__(k, old))
+
+    def open_(self):
+        c = mailserver.certificate(self.tmp / "cert")
+        if not c:
+            self.assertFalse(os.environ.get("DNR_REQUIRE_TOOLS"), "openssl is missing")
+            self.skipTest("needs openssl")
+        self.post = self.tmp / "post"
+        mailserver.maildir(self.post, mailserver.letters())
+        self.smtp = mailserver.Smtp(*c)
+        self.addCleanup(self.smtp.close)
+        self.account(self.post, c[0])
+
+    def account(self, incoming, cert):
+        (self.cfg / "accounts.ini").write_text(
+            "[account]\nemail=%s\nname=Anna Berg\nincoming=%s\noutgoing=localhost:%d\ncertificate=%s\n"
+            % (mailserver.USER, incoming, self.smtp.port, cert), encoding="utf-8")
+
+    def sent(self, i=-1):
+        """(sender, recipients, the message)"""
+        a, b, raw = self.smtp.got[i]
+        return a, b, email.message_from_bytes(raw, policy=email.policy.default)
+
+    def nothing_left(self):
+        """Neither letters nor the password stay behind in the folder of the settings"""
+        self.assertEqual([x.name for x in self.cfg.iterdir()], ["accounts.ini"])
+        self.assertNotIn(self.PW, (self.cfg / "accounts.ini").read_text(encoding="utf-8"))
+
+
+class GuiMail(Mail):
+    def mail(self, *steps, **kw):
+        return self.gui("f11", "wait", "expect:overlay=prompt", "text:" + self.PW, "enter", "wait",
+                        "expect:screen=mail", "expect:problem=", *steps, **kw)
+
+    def here(self, s):
+        return [x.split(": ", 1)[1].split(" [")[0] for x in s["mail"] if x.endswith("[here]")]
+
+    def test_list_and_messages(self):
+        s = self.mail("enter", "wait", "expect:subject=Berth for the weekend", "tab")
+        self.assertEqual((s["total"], s["mailbox"]), (["67"], ["Inbox"]))
+        self.assertEqual(sum("[new]" in x for x in s["mail"]), 2)
+        self.assertEqual([x.split(": ", 1)[1].split(" [")[0] for x in s["mail"]][:7], self.NAMES[:7])
+        self.assertIn("Berth 14 on the north pier is free from Friday. The depth is 4.5 m.", s["text"])
+        self.assertEqual(s["link"], ["https://harbour.example/berths?pier=north&n=14"])
+        self.assertEqual(self.mail("esc")["screen"], ["panels"])
+        self.nothing_left()
+        s = self.mail("down", "down", "down", "enter", "wait")
+        self.assertIn("Winter storage", s["text"])
+        self.assertNotIn("color", " ".join(s["text"]))
+        s = self.mail("down", "down", "down", "down", "down", "enter", "wait")
+        self.assertEqual(s["text"][0], "This has ]0;a new title and [2J control characters.")
+        self.assertEqual(self.here(self.mail("end")), ["Logbook entry 59"])
+
+    def test_save_files(self):
+        self.mail("down", "f5", "wait")
+        self.assertEqual((self.l / "tides december.csv").read_bytes(), b"day;high\n1;06:12\n")
+        self.assertEqual((self.l / "m\u00f6we & co.bin").read_bytes(), bytes(range(256)))
+        before = set(self.names(self.l))
+        # names that would leave the folder, are devices or streams in Windows, or are there twice
+        self.mail(*["down"] * 6, "f5", "wait")
+        new = [self.l / n for n in set(self.names(self.l)) - before]
+        self.assertEqual(sorted(f.read_bytes()[:4] for f in new), sorted([b"up", b"con", b"stre", b"anot", b"\xff\xd8\xff\xe0"]), new)
+        self.assertEqual(self.names(self.tmp), ["cert", "cfg", "left", "post", "right"])
+
+    def test_reply(self):
+        self.smtp.refuse = lambda a: a.startswith("office")
+        s = self.mail("f4", "wait", "expect:screen=write", "expect:subject:Re: Berth for the weekend",
+                      "text:Yes, with \u20ac 20 and a gr\u00fc\u00df.", "f9", "wait")
+        self.assertEqual(s["screen"], ["write"], "what was refused is still there")
+        self.assertIn("no such mailbox", s["error"][0])
+        self.assertEqual(self.smtp.got, [])
+        self.smtp.refuse = lambda a: False
+        s = self.mail("f4", "wait", "text:Yes, with \u20ac 20 and a gr\u00fc\u00df.", "ctrl+enter", "wait")
+        self.assertIn("[answered]", s["mail"][0])
+        a, to, m = self.sent()
+        self.assertEqual((a, to), (mailserver.USER, ["office@harbour.example"]))
+        self.assertEqual((m["From"], m["In-Reply-To"], m["References"]), ("Anna Berg <anna@example.org>", "<m0@example.org>", "<m0@example.org>"))
+        text = m.get_body().get_content().replace("\r", "")
+        self.assertTrue(text.startswith("Yes, with \u20ac 20 and a gr\u00fc\u00df."), text)
+        self.assertIn("\n> Berth 14 on the north pier", text)
+        self.assertIn("\n>> We arrive late.", text)
+        self.assertEqual(self.mail("alt+f1", "text:s", "enter", "wait")["mailbox"], ["Sent"])
+        self.nothing_left()
+
+    def test_forward_with_its_files(self):
+        self.mail("down", "f2", "wait", "expect:attach=tides december.csv", "text:bob@example.org", "f9", "wait", "expect:screen=mail")
+        m = self.sent()[2]
+        self.assertEqual({p.get_filename(): p.get_content() for p in m.iter_attachments()},
+                         {"tides december.csv": b"day;high\n1;06:12\n", "m\u00f6we & co.bin": bytes(range(256))})
+        self.assertIn("The tables are attached.", m.get_body().get_content())
+
+    def test_send_files_and_go_on_with_a_draft(self):
+        s = self.gui("space", "ctrl+p", "text:files by mail", "enter", "wait", "text:" + self.PW, "enter", "wait", "expect:screen=write",
+                     "expect:attach=chart north.txt", "text:marit@example.net", "tab", "tab", "text:secret@example.net", "tab",
+                     "text:Charts, \u00e9t\u00e9", "tab", "text:Two lines\n", "f2", "wait", "expect:screen=mail")
+        self.assertEqual(self.smtp.got, [])
+        s = self.mail("alt+f1", "text:d", "enter", "wait", "expect:mailbox=Drafts", "f4", "wait", "expect:screen=write",
+                      "expect:bcc:secret@example.net", "expect:attach=chart north.txt", "text:First. ", "f9", "wait")
+        self.assertEqual(s["total"], ["0"], "a draft that is sent is no draft")
+        a, to, m = self.sent()
+        self.assertEqual(sorted(to), ["marit@example.net", "secret@example.net"])
+        self.assertEqual((m["Bcc"], m["Subject"]), (None, "Charts, \u00e9t\u00e9"))
+        self.assertEqual(m.get_body().get_content().replace("\r", "").strip(), "First. Two lines")
+        self.assertEqual([p.get_filename() for p in m.iter_attachments()], ["chart north.txt"])
+        self.nothing_left()
+
+    def test_leaving_asks(self):
+        s = self.mail("ctrl+n", "text:a@example.org", "esc")
+        self.assertEqual((s["screen"], s["overlay"]), (["write"], ["confirm"]))
+        self.assertEqual(self.mail("ctrl+n", "esc")["screen"], ["mail"], "nothing was written")
+
+    def test_mark_move_delete(self):
+        s = self.mail("space", "space", "f6", "text:a", "enter", "wait", "expect:total=65", "ctrl+d", "wait", "f8", "wait",
+                      "expect:total=64", "alt+f1", "text:t", "enter", "wait")
+        self.assertEqual((s["mailbox"], [self.here(s), s["total"]]), (["Trash"], [[self.NAMES[2]], ["1"]]))
+        s = self.mail("alt+f1", "text:t", "enter", "wait", "f8")
+        self.assertEqual((s["overlay"], s["total"]), (["confirm"], ["1"]), "this cannot be undone, so it is asked")
+        s = self.mail("alt+f1", "text:a", "enter", "wait")
+        self.assertEqual((s["mailbox"], s["total"]), (["Archive"], ["2"]))
+
+    def test_flags_and_find(self):
+        s = self.mail("ctrl+d", "ctrl+u", "wait", "f7", "text:subject:Newsletter", "enter", "wait")
+        self.assertEqual((len(s["mail"]), self.here(s)), (1, ["Newsletter: winter storage"]))
+        s = self.mail()
+        self.assertIn("[star]", s["mail"][0])
+        self.assertNotIn("[new]", s["mail"][0])
+        self.assertEqual(self.mail("f7", "text:zebra", "enter", "wait").get("mail", []), [])
+
+    def test_a_wrong_password(self):
+        s = self.gui("f11", "wait", "text:wrong", "enter", "wait", "ctrl+n", "text:a@example.org", "tab", "tab", "tab", "text:x", "f9", "wait")
+        self.assertEqual((s["screen"], s["overlay"], self.smtp.got), (["write"], ["prompt"], []))
+
+    def test_account_form(self):
+        (self.cfg / "accounts.ini").unlink()
+        s = self.gui("f11", "wait", "expect:overlay=account", "text:Bo", "tab", "text:bo@gmail.com", "tab")
+        self.assertEqual(s["guess"], ["imap.gmail.com smtp.gmail.com"])
+        s = self.gui("f11", "wait", "text:Bo", "tab", "text:bo@example.org", "tab", "text:" + self.PW, "tab", "ctrl+a", "text:/no/such folder", "enter")
+        self.assertIn("There is no folder", s["error"][0])
+        s = self.gui("f11", "wait", "text:Bo", "tab", "text:bo@example.org", "tab", "text:" + self.PW, "tab", "ctrl+a",
+                     "text:" + str(self.post), "enter", "wait")
+        self.assertEqual((s["screen"], s["account"]), (["mail"], ["bo@example.org"]))
+        self.nothing_left()
+
+    def test_certificate_is_checked(self):
+        f = self.cfg / "accounts.ini"
+        f.write_text(re.sub("certificate=.*", "", f.read_text()))
+        s = self.mail("ctrl+n", "text:a@example.org", "tab", "tab", "tab", "text:x", "f9", "wait")
+        self.assertIn("certificate", s["error"][0])
+        self.assertEqual(self.smtp.got, [])
+
+    @unittest.skipUnless(WIN and os.environ.get("DNR_TEST_KEYRING"), "writes to the password store of Windows")
+    def test_password_store(self):
+        me = "dnr-test-%d@example.org" % os.getpid()
+        (self.cfg / "accounts.ini").unlink()
+        os.environ["DNR_KEYRING"] = "on"
+        import ctypes
+        forget = ctypes.windll.advapi32.CredDeleteW
+        self.addCleanup(forget, "DOS Navigator mail: " + me, 1, 0)
+        form = ("f11", "wait", "text:Bo", "tab", "text:" + me, "tab", "text:" + self.PW, "tab", "ctrl+a", "text:" + str(self.post), "tab", "ctrl+a",
+                "text:localhost:%d" % self.smtp.port, "enter", "wait")
+        self.assertEqual(self.gui(*form)["overlay"], ["none"])
+        s = self.gui("f11", "wait")
+        self.assertEqual((s["overlay"], s["account"]), (["none"], [me]), "it does not ask again")
+        self.nothing_left()
+
+
+@unittest.skipUnless(mailserver.Imap.program, "needs Dovecot")
+class GuiImap(GuiMail):
+    """The same with a real server"""
+
+    def open_(self):
+        imap = mailserver.Imap(self.tmp / "post", mailserver.letters())
+        self.addCleanup(imap.close)
+        self.smtp = mailserver.Smtp(imap.cert, imap.key)
+        self.addCleanup(self.smtp.close)
+        self.post, self.imap = "localhost:%d" % imap.port, imap
+        self.account(self.post, imap.cert)
+        (self.tmp / "cert").mkdir()     # what the other class has, too
+
+    def test_a_wrong_password(self):
+        s = self.gui("f11", "wait", "text:wrong", "enter", "wait")
+        self.assertEqual((s["screen"], s["overlay"], s.get("mail", [])), (["mail"], ["prompt"], []))
+
+    def test_certificate_is_checked(self):
+        f = self.cfg / "accounts.ini"
+        f.write_text(re.sub("certificate=.*", "", f.read_text()))
+        s = self.gui("f11", "wait", "text:" + self.PW, "enter", "wait")
+        self.assertIn("certificate", s["problem"][0])
+        self.assertNotIn("Login", self.imap.log().split("method=PLAIN")[-1])
+
+    def test_account_form(self):
+        pass        # there is no server for Bo
+
+
 class Screen:
     """What a terminal shows after the output it was fed. dn sends only the cells that change, so a word on
     the screen need not be a word in the output. Colours are ignored."""
@@ -1008,6 +1230,7 @@ class Terminal:
 
 F12, SHIFT_F12, ALT_F12, ALT_F6 = "\x1b[24~", "\x1b[24;2~", "\x1b[24;3~", "\x1b[17;3~"
 CTRL_F12 = "\x1b[24;5~"
+F4, F5, F8, F9, F11 = "\x1bOS", "\x1b[15~", "\x1b[19~", "\x1b[20~", "\x1b[23~"
 END, HOME, DOWN, DEL, INS = "\x1b[F", "\x1b[H", "\x1b[B", "\x1b[3~", "\x1b[2~"
 
 
@@ -1157,6 +1380,15 @@ class TuiMeta(Tui):
         s.drain(0.5)
         self.assertTrue(s.close())
 
+    def test_letters_with_accents(self):
+        s = self.start()
+        s.send(SHIFT_F12)
+        s.until("Metadata of")
+        s.send("\r")
+        s.until("Title")
+        s.send("\u00e9t\u00e9 na\u00efve\r")
+        s.until(lambda: self.title() == "\u00e9t\u00e9 na\u00efve")
+
 
 class TuiWeb(Tui):
     TOOL = "elinks"
@@ -1187,6 +1419,84 @@ class TuiWeb(Tui):
         if sys.platform != "darwin":
             kept = Path(CACHE) / "config" / ("DNR" if WIN else "dnr") / "elinks" / "globhist"
             self.assertIn("Harbour guide", kept.read_text(encoding="utf-8"))
+
+
+class TuiMail(Mail):
+    def setUp(self):
+        if WIN:
+            try:
+                import winpty  # noqa: F401
+            except ImportError:
+                self.skipTest("needs pywinpty")
+        super().setUp()
+        self.exe = self.tmp / "app" / DN.name
+        self.exe.parent.mkdir()
+        shutil.copy2(DN, self.exe)
+        self.s = Terminal(self.exe, self.l)
+        self.addCleanup(self.s.close)
+        self.s.until(lambda: self.s.shows("F10", "chart"))
+        self.s.drain(0.5)
+
+    def enter(self):
+        self.s.send(F11)
+        self.s.until("Password for")
+        self.s.send(self.PW + "\r")
+        self.s.until(lambda: self.s.shows("Harbour Office", "67 messages"))
+
+    def test_read_reply_save(self):
+        s = self.s
+        self.enter()
+        s.send("\r")
+        s.until(lambda: s.shows("Berth 14", "Esc Back"))
+        s.send("\t")
+        s.until("harbour.example/berths")
+        s.send(F4)
+        s.until(lambda: s.shows("Re: Berth", "F9 Send"))
+        # longer than the queue for keys
+        words = "Gr\u00fc\u00dfe, this is a line that is longer than what fits, so that it goes on in the next one by itself."
+        s.send(words)
+        s.send(F9)
+        s.until("Sent to Harbour Office")
+        a, to, m = self.sent()
+        self.assertEqual((to, m["In-Reply-To"]), (["office@harbour.example"], "<m0@example.org>"))
+        self.assertTrue(" ".join(m.get_body().get_content().split()).startswith(words), m)
+        s.send(DOWN)
+        s.send(F5)
+        s.until("Saved 2 files")
+        self.assertEqual((self.l / "tides december.csv").read_bytes(), b"day;high\n1;06:12\n")
+        s.send(F8)
+        s.until("to the trash")
+        s.send("\x1b")
+        s.until(lambda: s.shows("F10", "chart"))
+        self.assertTrue(s.close())
+        self.nothing_left()
+
+    def test_write_attach_draft(self):
+        s = self.s
+        self.enter()
+        s.send("\x0e")
+        s.until("New message")
+        s.send("marit@example.net\t\t\tCharts\tHello")
+        s.send(F5)
+        s.until("Attach a file")
+        s.send("lo")
+        s.send("\r")
+        s.until(lambda: s.shows("Files", "log.csv", "F9 Send"))
+        s.send("\x1b")
+        s.until("Keep this message")
+        s.send("\r")
+        s.until("Kept in Drafts")
+        self.assertEqual(self.smtp.got, [])
+        s.send("\x7f")
+        s.until("Mailboxes")
+        s.send(DOWN + "\r")
+        s.until(lambda: s.shows("Charts", "1 message"))
+        s.send(F4)
+        s.until(lambda: s.shows("log.csv", "Hello", "F9 Send"))
+        s.send(F9)
+        s.until("Sent to marit")
+        m = self.sent()[2]
+        self.assertEqual([p.get_content() for p in m.iter_attachments()], ["1;2\n"])
 
 
 class TrashCan(Case):

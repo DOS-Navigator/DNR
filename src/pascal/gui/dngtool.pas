@@ -1,7 +1,7 @@
 {/////////////////////////////////////////////////////////////////////////
 //
-//  DOS Navigator Revived (DNR) - search (fd), tags (TMSU), metadata (ExifTool)
-//  and web pages (ELinks)
+//  DOS Navigator Revived (DNR) - search (fd), tags (TMSU), metadata (ExifTool),
+//  web pages (ELinks) and mail (Himalaya, see dngmail)
 //
 //  All are separate programs, carried inside this binary. This unit finds them,
 //  runs them without a shell and understands what they print. The terminal
@@ -24,24 +24,28 @@ interface
 uses dngfs;
 
 type
-  TTool = (tlTmsu, tlExif, tlFd, tlWeb);
+  TTool = (tlTmsu, tlExif, tlFd, tlWeb, tlMail);
 
   { A child process with separate output and error text, polled without blocking }
   TProc = class
   private
 {$IFDEF MSWINDOWS}
-    HProc, HOut, HErr, HJob: THandle;
+    HProc, HOut, HErr, HJob, HIn: THandle;
 {$ELSE}
-    Pid, FOut, FErr: LongInt;
+    Pid, FOut, FErr, FIn: LongInt;
 {$ENDIF}
     procedure Drain;
   public
     Running: Boolean;
     ExitCode: Integer;
     Out_, Err_: RawByteString;
+    Talk: Boolean;                       { set before Start: Send may follow }
+    EnvName, EnvValue: AnsiString;       { set before Start: only the child gets to see it }
     function  Start(const Exe: AnsiString; const Argv: TStrings_; const Dir: AnsiString;
                     const Input: RawByteString): Boolean;
     function  Done: Boolean;             { polls; True once finished }
+    function  Send(const S: RawByteString): Boolean;
+    procedure EndInput;
     procedure Wait;
     procedure Kill_;
     destructor Destroy; override;
@@ -60,10 +64,10 @@ type
   TMetaFiles = array of TMetaFile;
 
 const
-  ToolName: array[TTool] of AnsiString = ('TMSU', 'ExifTool', 'fd', 'ELinks');
+  ToolName: array[TTool] of AnsiString = ('TMSU', 'ExifTool', 'fd', 'ELinks', 'Himalaya');
 
 { Full path, or '' when it cannot be used. The copy inside this binary comes first;
-  DNR_TMSU, DNR_EXIFTOOL, DNR_FD and DNR_ELINKS name another one. }
+  DNR_TMSU, DNR_EXIFTOOL, DNR_FD, DNR_ELINKS and DNR_HIMALAYA name another one. }
 function  ToolPath(T: TTool): AnsiString;
 function  ToolMissing(T: TTool): AnsiString;
 { Unpacks the built-in tools in the background, so that their first use is quick }
@@ -335,7 +339,7 @@ begin
     SetHandleInformation(HErr, HANDLE_FLAG_INHERIT, 0);
     SetHandleInformation(WIn, HANDLE_FLAG_INHERIT, 0);
     if Input <> '' then WriteFile(WIn, Input[1], Length(Input), N, nil);
-    Shut(WIn);
+    if not Talk then Shut(WIn);
     FillChar(SI, SizeOf(SI), 0);
     SI.cb := SizeOf(SI);
     SI.dwFlags := STARTF_USESTDHANDLES;
@@ -345,10 +349,14 @@ begin
     for I := 0 to High(Argv) do L := L + ' ' + Quote(UTF8Decode(Argv[I]));
     UniqueString(L);
     WD := UTF8Decode(Dir);
+    if EnvName <> '' then
+      SetEnvironmentVariableW(PWideChar(UTF8Decode(EnvName)), PWideChar(UTF8Decode(EnvValue)));
     Result := CreateProcessW(PWideChar(WX), PWideChar(L), nil, nil, True, CREATE_NO_WINDOW or CREATE_SUSPENDED,
                              nil, PWideChar(WD), SI, PI);
+    if EnvName <> '' then SetEnvironmentVariableW(PWideChar(UTF8Decode(EnvName)), nil);
   end;
-  Shut(WOut); Shut(WErr); Shut(RIn); Shut(WIn);
+  Shut(WOut); Shut(WErr); Shut(RIn);
+  if Result then HIn := WIn else Shut(WIn);
   if not Result then begin Shut(HOut); Shut(HErr); Exit end;
   { launchers start the real program as a child: the job stops both }
   HJob := CreateJobObjectW(nil, nil);
@@ -397,11 +405,26 @@ begin
   begin
     GetExitCodeProcess(HProc, G);
     ExitCode := LongInt(G);
+    EndInput;
     CloseHandle(HProc); CloseHandle(HOut); CloseHandle(HErr);
     if HJob <> 0 then CloseHandle(HJob);
     Running := False;
   end;
   Result := Over;
+end;
+
+function TProc.Send(const S: RawByteString): Boolean;
+var
+  N: DWORD;
+begin
+  N := 0;
+  Result := (HIn <> 0) and (S <> '') and WriteFile(HIn, S[1], Length(S), N, nil) and (LongInt(N) = Length(S));
+end;
+
+procedure TProc.EndInput;
+begin
+  if HIn <> 0 then CloseHandle(HIn);
+  HIn := 0;
 end;
 
 procedure TProc.Kill_;
@@ -413,9 +436,12 @@ end;
 function TProc.Start(const Exe: AnsiString; const Argv: TStrings_; const Dir: AnsiString;
                      const Input: RawByteString): Boolean;
 var
-  PO, PE: TFilDes;
-  A: array of PChar;
+  PO, PE, PI: TFilDes;
+  A, E: array of PChar;
   I, N: LongInt;
+  P: PPChar;
+  X: AnsiString;
+  Feed: Boolean;
 begin
   Out_ := ''; Err_ := ''; ExitCode := -1;
   { built before the fork: the child must not allocate }
@@ -423,21 +449,48 @@ begin
   A[0] := PChar(Exe);
   for I := 0 to High(Argv) do A[I + 1] := PChar(Argv[I]);
   A[High(A)] := nil;
+  P := envp;
+  if EnvName <> '' then
+  begin
+    N := 0;
+    while P[N] <> nil do Inc(N);
+    SetLength(E, N + 2);
+    for I := 0 to N - 1 do E[I] := P[I];
+    X := EnvName + '=' + EnvValue;
+    E[N] := PChar(X); E[N + 1] := nil;
+    P := @E[0];
+  end;
+  Feed := Talk or (Input <> '');
   if fpPipe(PO) <> 0 then Exit(False);
   if fpPipe(PE) <> 0 then begin fpClose(PO[0]); fpClose(PO[1]); Exit(False) end;
+  if Feed and (fpPipe(PI) <> 0) then
+  begin fpClose(PO[0]); fpClose(PO[1]); fpClose(PE[0]); fpClose(PE[1]); Exit(False) end;
   Pid := fpFork;
   if Pid = 0 then
   begin
     fpSetSid;
     if fpChDir(PChar(Dir)) <> 0 then fpExit(126);
-    N := fpOpen('/dev/null', O_RDONLY);
+    if Feed then N := PI[0] else N := fpOpen('/dev/null', O_RDONLY);
     fpDup2(N, 0); fpDup2(PO[1], 1); fpDup2(PE[1], 2);
     for N := 3 to 63 do fpClose(N);
-    fpExecve(PChar(Exe), @A[0], envp);
+    fpExecve(PChar(Exe), @A[0], P);
     fpExit(127);
   end;
   fpClose(PO[1]); fpClose(PE[1]);
-  if Pid < 0 then begin fpClose(PO[0]); fpClose(PE[0]); Exit(False) end;
+  if Feed then fpClose(PI[0]);
+  if Pid < 0 then
+  begin
+    fpClose(PO[0]); fpClose(PE[0]);
+    if Feed then fpClose(PI[1]);
+    Exit(False);
+  end;
+  FIn := 0;
+  if Feed then
+  begin
+    FIn := PI[1];
+    if Input <> '' then Send(Input);
+    if not Talk then EndInput;
+  end;
   FOut := PO[0]; FErr := PE[0];
   fpFcntl(FOut, F_SETFL, fpFcntl(FOut, F_GETFL, 0) or O_NONBLOCK);
   fpFcntl(FErr, F_SETFL, fpFcntl(FErr, F_GETFL, 0) or O_NONBLOCK);
@@ -478,10 +531,28 @@ begin
   if Over then
   begin
     if wIfExited(St) then ExitCode := wExitStatus(St) else ExitCode := 128 + wTermSig(St);
+    EndInput;
     fpClose(FOut); fpClose(FErr);
     Running := False;
   end;
   Result := Over;
+end;
+
+function TProc.Send(const S: RawByteString): Boolean;
+var
+  Was: SignalHandler;
+begin
+  if (FIn = 0) or (S = '') then Exit(False);
+  { it may be gone already, which must not end dn as well }
+  Was := fpSignal(SIGPIPE, SignalHandler(SIG_IGN));
+  Result := fpWrite(FIn, S[1], Length(S)) = Length(S);
+  fpSignal(SIGPIPE, Was);
+end;
+
+procedure TProc.EndInput;
+begin
+  if FIn > 0 then fpClose(FIn);
+  FIn := 0;
 end;
 
 procedure TProc.Kill_;
@@ -564,9 +635,9 @@ end;
 
 function ToolPath(T: TTool): AnsiString;
 const
-  Base: array[TTool] of AnsiString = ('tmsu', 'exiftool', 'fd', 'elinks');
-  Env: array[TTool] of AnsiString = ('DNR_TMSU', 'DNR_EXIFTOOL', 'DNR_FD', 'DNR_ELINKS');
-  Pak: array[TTool] of TPak = (pkTmsu, pkExif, pkFd, pkWeb);
+  Base: array[TTool] of AnsiString = ('tmsu', 'exiftool', 'fd', 'elinks', 'himalaya');
+  Env: array[TTool] of AnsiString = ('DNR_TMSU', 'DNR_EXIFTOOL', 'DNR_FD', 'DNR_ELINKS', 'DNR_HIMALAYA');
+  Pak: array[TTool] of TPak = (pkTmsu, pkExif, pkFd, pkWeb, pkMail);
 var
   L, D: AnsiString;
   I: Integer;
@@ -635,6 +706,7 @@ begin
   if Why[T] <> '' then Exit(ToolName[T] + ' could not be unpacked: ' + Why[T]);
   if T = tlFd then Result := 'This needs fd, which is not installed. Get it at github.com/sharkdp/fd'
   else if T = tlWeb then Result := 'Web pages need ELinks, which is not installed. Get it at github.com/rkd77/elinks'
+  else if T = tlMail then Result := 'Mail needs Himalaya, which is not installed. Get it at github.com/pimalaya/himalaya'
   else if T = tlTmsu then Result := 'Tags need TMSU, which is not installed. Get it at tmsu.org'
   else Result := 'Metadata needs ExifTool, which is not installed. Get it at exiftool.org';
 end;

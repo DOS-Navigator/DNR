@@ -46,6 +46,10 @@ type
 
 var
   PlatUseCP866: Boolean = False;
+  { A terminal of Unix types UTF-8, byte by byte. When this is set a letter comes as
+    one key instead, in the code page of the screen, or as ? if it is not there.
+    The console of Windows always does that. }
+  PlatKeysToPage: Boolean = False;
 
 { Video / Screen }
 procedure PlatInitVideo(var W, H: Word);
@@ -1750,7 +1754,8 @@ var
 begin
   UnixFillInput(0);
 
-  while UnixInLen > 0 do
+  { what is pasted can be longer than the queue: the rest waits here }
+  while (UnixInLen > 0) and (KeyCount < EventQueueCap - 2) and (MouseCount < EventQueueCap - 2) do
   begin
     B := UnixInBuf[0];
 
@@ -1940,6 +1945,34 @@ begin
     TCSetAttr(0, TCSANOW, OrigTermios);
 end;
 
+{ The rest of the character that begins with Lead. Its other bytes are the next keys. }
+function RestOfLetter(Lead: Byte): Byte;
+var
+  U: LongWord;
+  N, I: Integer;
+begin
+  if Lead >= $F0 then begin N := 3; U := Lead and 7 end
+  else if Lead >= $E0 then begin N := 2; U := Lead and 15 end
+  else begin N := 1; U := Lead and 31 end;
+  while N > 0 do
+  begin
+    if KeyCount = 0 then
+    begin
+      if UnixInLen = 0 then UnixFillInput(25);
+      UnixPumpInput;
+    end;
+    if (KeyCount = 0) or (KeyQ[KeyHead].KeyCode < $80) or (KeyQ[KeyHead].KeyCode > $BF) then Break;
+    U := (U shl 6) or (KeyQ[KeyHead].KeyCode and $3F);
+    KeyHead := (KeyHead + 1) mod EventQueueCap;
+    Dec(KeyCount);
+    Dec(N);
+  end;
+  RestOfLetter := Ord('?');
+  if N = 0 then
+    for I := 128 to 255 do
+      if Ord(DosByteToWideChar(I)) = U then begin RestOfLetter := I; Break end;
+end;
+
 function PlatPollKey(var KeyCode: Word; var Shift: Byte): Boolean;
 begin
   UnixPumpInput;
@@ -1949,6 +1982,7 @@ begin
     Shift := KeyQ[KeyHead].Shift;
     KeyHead := (KeyHead + 1) mod EventQueueCap;
     Dec(KeyCount);
+    if PlatKeysToPage and (KeyCode >= $C2) and (KeyCode <= $F4) then KeyCode := RestOfLetter(KeyCode);
     PlatPollKey := True;
   end
   else
