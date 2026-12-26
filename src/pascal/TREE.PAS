@@ -827,7 +827,7 @@ procedure CreateDirectory;
 begin
  DC := nil; ST := nil;
  if not SaveTrees then Exit;
- S := DelSpaces(Advance.FExpand(S));
+ S := Advance.FExpand(S);
  FSplit(S, Dr, Nm, Xt);
  if  (Dr[1] <= 'B') then Exit;
  ST := New(PBufStream, Init(SourceDir+'Drive'+Dr[1]+'.DIR', stOpen, 4096));
@@ -949,6 +949,7 @@ function GetDirLen(Dir: PathStr): LongInt;
  var DC: PCollection;
      I: Integer;
      R: Boolean;
+     Slot: Char;
 
  procedure MakeReread(P: PView); far;
   var Event: TEvent;
@@ -961,8 +962,11 @@ function GetDirLen(Dir: PathStr): LongInt;
 
 begin
  GetDirLen := 0;
- Dir := UpStrg(DelSpaces(Dir));
- R := (DrvTrees[Dir[1]].C <> nil) and not (DrvTrees[Dir[1]].Len);
+ if Dir = '' then Exit;
+ { FindDir compares the names as the system does, so their case stays }
+ Dir[1] := UpCase(Dir[1]);
+ Slot := TreeSlot(Dir[1]); if Slot = #0 then Exit;
+ R := (DrvTrees[Slot].C <> nil) and not (DrvTrees[Slot].Len);
  DC := GetDirCollection(Dir[1], On); if DC = nil then Exit;
  if R then Desktop^.ForEach(@MakeReread);
  I := FindDir(DC, Dir); if I < 0 then Exit;

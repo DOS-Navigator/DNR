@@ -482,6 +482,7 @@ procedure TFilePanelRoot.ReadDirectory;
      AllFiles: Boolean;
      FreeSpc, TotalLen: LongInt;
      S: String;
+     NewFiles: PFilesCollection;
 begin
  LineLength := Drive^.CalcLength(ShowFlags);
  ShowFlags := Drive^.Flags;
@@ -495,8 +496,12 @@ begin
  PosChanged := Off; Loaded := Off;
  Abort := Off; AllFiles := FileMask = x_x; ClrIO; FreeSpc := 0;
  FreeSpace := ''; TotalInfo := ''; TotalLen := 0;
+ { counting the length of folders lets events through, also to this panel }
  if Files <> nil then Dispose(Files, Done);
- Files := PFilesCollection(Drive^.GetDirectory(SortMode, PanelFlags, FileMask, FreeSpace, TotalInfo));
+ Files := New(PFilesCollection, Init(10,10));
+ NewFiles := PFilesCollection(Drive^.GetDirectory(SortMode, PanelFlags, FileMask, FreeSpace, TotalInfo));
+ if Files <> nil then Dispose(Files, Done);
+ Files := NewFiles;
  if Files = nil then Files := New(PFilesCollection, Init(10,10));
  PFilesCollection(Files)^.Owner := @Self;
  SelNum := 0; SelectedLen := 0; PackedLen := 0;
