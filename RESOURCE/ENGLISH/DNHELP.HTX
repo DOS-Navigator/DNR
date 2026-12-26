@@ -3095,3 +3095,42 @@ and < means that you have replied.
 never in a file. Pictures that a message would load from
 elsewhere are not loaded, so nobody learns that you read it.
 
+.topic PdfRead=48083, PdfPages=48084
+.title PDF documents
+
+ F3 on a PDF reads it, F4 shows its pages. The keys are the
+same in the graphical interface, which shows the pages as they
+are printed. Here is their text.
+
+ While you read
+
+  PgUp, PgDn   Scroll, Space goes on
+  Left, Right  The page before or after
+  Ctrl-L       Go to a page
+  Alt-F1       Contents
+  Tab          Next link, Shift-Tab the one before
+  Enter        Follow the link, Alt-Left goes back
+  F7           Find, Shift-F7 finds the next place
+  F8           Lines as long as the window, or every word where
+               it stands on the page, for tables
+  Ctrl-C       Copy the text of the page
+  F4           The pages
+  F2           Save, Shift-F2 saves under another name
+  Esc          Close
+
+ In the list of pages
+
+  Space        Mark, the keys + and - mark by numbers
+  Ctrl-A       Mark all, * turns the marks round
+  F5           Copy the pages to a new file
+  Shift-F5     Add the pages of a PDF, JPEG or PNG file
+  F6           Move
+  F8           Delete
+  Ctrl-Right   Turn right, Ctrl-Left turns left
+  Ctrl-Z       Undo, Ctrl-Y does it again
+  F2           Save, Shift-F2 saves under another name
+  Enter        Read the page
+
+ The file is only changed when you save. To join files, mark
+them and choose Join into one PDF in the menu File.
+

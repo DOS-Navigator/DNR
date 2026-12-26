@@ -16,17 +16,34 @@ unit MailView;
 
 interface
 
+uses
+  { the views come last: both worlds have a TEvent and a TRect }
+  SysUtils, dngfs, dngwin, dngtext, dngtool, dngmail, Objects, Advance, DnHelp, Drivers, Views;
+
 procedure CM_Mail(AFP: Pointer);
 { The files that are chosen in the panel, in a new message }
 procedure CM_MailFiles(AFP: Pointer);
 
 
+{ What PDFVIEW.PAS needs too. Between U8On and U8Off: }
+function  Chars(const S: AnsiString; P: Integer): Integer;
+function  Cut(const S: AnsiString; W: Integer): ShortString;
+function  Many(N: Integer; const One, More, Ru: ShortString): ShortString;
+procedure Put(var B: TDrawBuffer; X, W: Integer; const S: ShortString; Color: Byte);
+function  KeyOf(const E: TEvent; out M: Byte; out Ch: AnsiString): Word;
+function  KeyHalf: Boolean;              { more of the character is to come }
+function  AskLine(const ATitle, ALabel: ShortString; var S: AnsiString; Hist: Word): Boolean;
+function  Confirm(const Text: ShortString; Buttons: Word): Word;
+{ Dir: where the files are shown first, and then where one was chosen; '' = none was }
+function  PickFile(const ATitle, AButton: ShortString; var Dir: AnsiString; Ctx: Word): AnsiString;
+procedure OpenWeb(const Url: AnsiString; out Why: AnsiString);
+{ and outside }
+function  PasswordBox(const ATitle, ALabel, AButton: ShortString; Ctx: Word; out Pw: AnsiString): Boolean;
+
 implementation
 
 uses
-  { the views come last: both worlds have a TEvent and a TRect }
-  SysUtils, dngfs, dngwin, dngtext, dngtool, dngmail, Objects, Advance, DnHelp, Drivers, Views, Dialogs, DnApp,
-  DnMessages, Commands, FlPanelX, Drives, DnPlat, DnUtil, TagMeta;
+  Dialogs, DnApp, DnMessages, Commands, FlPanelX, Drives, DnPlat, DnUtil, TagMeta;
 
 const
   hsMailFind = 152;
@@ -97,15 +114,11 @@ type
     procedure Write_(AKind: TDraftKind);
     procedure EndWrite;
     procedure Send(Keep: Boolean);
-    function  PickFile: AnsiString;
     procedure WriteKey(K: Word; M: Byte);
     function  FileCount: Integer;
     function  FileName_(I: Integer): AnsiString;
     function  ClipGet: AnsiString;
     procedure ClipPut(const S: AnsiString);
-    { and these around the dialogs that a key opens }
-    function  AskLine(const ATitle, ALabel: ShortString; var S: AnsiString; Hist: Word): Boolean;
-    function  Confirm(const Text: ShortString; Buttons: Word): Word;
   end;
 
   PMailDlg = ^TMailDlg;
@@ -153,7 +166,7 @@ end;
 { A key of the terminal as the GUI knows it. 0 = none; Ch: what it types }
 function KeyOf(const E: TEvent; out M: Byte; out Ch: AnsiString): Word;
 const
-  Keys: array[0..29] of record Code, K: Word; M: Byte end = (
+  Keys: array[0..33] of record Code, K: Word; M: Byte end = (
     (Code: kbEsc; K: kkEsc; M: 0), (Code: kbEnter; K: kkEnter; M: 0), (Code: kbCtrlEnter; K: kkEnter; M: kmCtrl),
     (Code: kbAltEnter; K: kkEnter; M: kmCtrl), (Code: kbTab; K: kkTab; M: 0), (Code: kbShiftTab; K: kkTab; M: kmShift),
     (Code: kbBack; K: kkBack; M: 0), (Code: kbCtrlBack; K: kkBack; M: kmCtrl), (Code: kbAltBack; K: Ord('Z'); M: kmCtrl),
@@ -165,7 +178,8 @@ const
     (Code: kbUp; K: kkUp; M: 0), (Code: kbDown; K: kkDown; M: 0), (Code: kbLeft; K: kkLeft; M: 0),
     (Code: kbRight; K: kkRight; M: 0), (Code: kbHome; K: kkHome; M: 0), (Code: kbEnd; K: kkEnd; M: 0),
     (Code: kbPgUp; K: kkPgUp; M: 0), (Code: kbPgDn; K: kkPgDn; M: 0), (Code: kbF11; K: kkF11; M: 0),
-    (Code: kbGrayAst; K: kkStar; M: 0));
+    (Code: kbAltLeft; K: kkLeft; M: kmAlt), (Code: kbAltRight; K: kkRight; M: kmAlt),
+    (Code: kbGrayPlus; K: kkPlus; M: 0), (Code: kbGrayMinus; K: kkMinus; M: 0), (Code: kbGrayAst; K: kkStar; M: 0));
 var
   I: Integer;
 begin
@@ -177,8 +191,8 @@ begin
       Result := Keys[I].K;
       { Shift with a movement key selects }
       if (Result >= kkUp) and (Result <= kkPgDn) and (PlatGetShiftState and 3 <> 0) then M := M or kmShift;
-      { this one also types }
-      if Result = kkStar then Ch := '*';
+      { these also type }
+      case Result of kkStar: Ch := '*'; kkPlus: Ch := '+'; kkMinus: Ch := '-' end;
       Exit;
     end;
   for I := 0 to 9 do
@@ -209,6 +223,30 @@ begin
   end;
 end;
 
+function KeyHalf: Boolean;
+begin
+  Result := Half <> '';
+end;
+
+{ Shows an address in ELinks. A document comes from outside, so it must not open files of this computer }
+procedure OpenWeb(const Url: AnsiString; out Why: AnsiString);
+var
+  Code: Integer;
+  Args: TStrings_;
+begin
+  Why := '';
+  if not WebMayGo('https:', Url) then
+  begin Why := FromDos(Tr('Links of this kind do not work here: ', 'Такие ссылки здесь не открываются: ')) + Url; Exit end;
+  if ToolPath(tlWeb) = '' then begin Why := ToolMissing(tlWeb); Exit end;
+  Args := WebHereArgs(Url);
+  U8Off;
+  LeaveScreen;
+  U8On; Code := ToolHere(tlWeb, Args, HomeDir); U8Off;
+  ReturnToScreen;
+  U8On;
+  if Code < 0 then Why := FromDos(Tr('ELinks could not be started', 'Не удалось запустить ELinks'));
+end;
+
 { ---- the window ---- }
 
 constructor TMailDlg.Init;
@@ -231,6 +269,8 @@ end;
 procedure TMailDlg.GetEvent(var Event: TEvent);
 begin
   inherited GetEvent(Event);
+  { Alt-X was answered with Yes: this window ends first, see Poll }
+  if (Event.What = evCommand) and (Event.Command = cmQuit) then begin Application^.EndModal(cmQuit); ClearEvent(Event) end;
   if Event.What = evNothing then View^.Poll;
 end;
 
@@ -750,9 +790,8 @@ end;
 
 procedure TMailView.Follow(I: Integer);
 var
-  U: AnsiString;
-  K, Code: Integer;
-  Args: TStrings_;
+  U, Why: AnsiString;
+  K: Integer;
 begin
   if (I < 0) or (I > High(Ml.Page.Links)) then
   begin Say(FromDos(Tr('Choose a link first with Tab', 'Сначала выберите ссылку: Tab'))); Exit end;
@@ -766,17 +805,8 @@ begin
     if Mode = mdWrite then InputSet(F[0], OneLine(StringReplace(U, '%40', '@', [rfReplaceAll])));
     Exit;
   end;
-  { a message comes from outside, so it must not open files of this computer }
-  if not WebMayGo('https:', U) then
-  begin Say(FromDos(Tr('Links of this kind do not work here: ', 'Такие ссылки здесь не открываются: ')) + U, True); Exit end;
-  if ToolPath(tlWeb) = '' then begin Say(ToolMissing(tlWeb), True); Exit end;
-  Args := WebHereArgs(U);
-  U8Off;
-  LeaveScreen;
-  U8On; Code := ToolHere(tlWeb, Args, HomeDir); U8Off;
-  ReturnToScreen;
-  U8On;
-  if Code < 0 then Say(FromDos(Tr('ELinks could not be started', 'Не удалось запустить ELinks')), True);
+  OpenWeb(U, Why);
+  if Why <> '' then Say(Why, True);
 end;
 
 { Looks for it from the line after the last match, and starts over at the end }
@@ -802,7 +832,7 @@ end;
 
 { ---- questions ---- }
 
-function TMailView.AskLine(const ATitle, ALabel: ShortString; var S: AnsiString; Hist: Word): Boolean;
+function AskLine(const ATitle, ALabel: ShortString; var S: AnsiString; Hist: Word): Boolean;
 var
   T: ShortString;
   Lossy: Boolean;
@@ -815,7 +845,7 @@ begin
   if Result then S := FromDos(T);
 end;
 
-function TMailView.Confirm(const Text: ShortString; Buttons: Word): Word;
+function Confirm(const Text: ShortString; Buttons: Word): Word;
 begin
   U8Off;
   Result := MessageBox(^C + Plain(Text), nil, mfConfirmation + Buttons);
@@ -1036,17 +1066,16 @@ begin
 end;
 
 { True when something was typed }
-function PasswordBox(const ATitle, ALabel: ShortString; out Pw: AnsiString): Boolean;
+function PasswordBox(const ATitle, ALabel, AButton: ShortString; Ctx: Word; out Pw: AnsiString): Boolean;
 var
   W: PDialog;
   R: TRect;
   L: PInputLine;
 begin
-  { called outside U8On }
   R.Assign(0, 0, 56, 8);
   W := New(PDialog, Init(R, ATitle));
   W^.Options := W^.Options or ofCentered;
-  W^.HelpCtx := hcMailList;
+  W^.HelpCtx := Ctx;
   R.Assign(3, 3, 53, 4);
   L := New(PInputLine, Init(R, 200));
   L^.Options := L^.Options or ofSecurity;
@@ -1054,7 +1083,7 @@ begin
   R.Assign(2, 2, 53, 3);
   W^.Insert(New(PLabel, Init(R, Copy(ALabel, 1, 50), L)));
   R.Assign(3, 5, 18, 7);
-  W^.Insert(New(PButton, Init(R, Tr('~S~ign in', '~В~ойти'), cmOK, bfDefault)));
+  W^.Insert(New(PButton, Init(R, AButton, cmOK, bfDefault)));
   R.Assign(19, 5, 32, 7);
   W^.Insert(New(PButton, Init(R, Tr('Cancel', 'Отмена'), cmCancel, bfNormal)));
   L^.Select;
@@ -1518,7 +1547,7 @@ begin
 end;
 
 { '' when none was chosen }
-function TMailView.PickFile: AnsiString;
+function PickFile(const ATitle, AButton: ShortString; var Dir: AnsiString; Ctx: Word): AnsiString;
 var
   W: PFileDlg;
   R: TRect;
@@ -1528,23 +1557,22 @@ begin
   U8Off;
   H := Desktop^.Size.Y - 4;
   if H > 24 then H := 24;
-  W := New(PFileDlg, Init(Tr(' Attach a file ', ' Приложить файл '), 62, H, '',
+  W := New(PFileDlg, Init(ATitle, 62, H, '',
     Tr('Backspace goes up. A letter goes to the name', 'Backspace - вверх. Буква - к имени')));
   { the folder stands above its files }
   R.Assign(3, 1, W^.Size.X - 2, 2);
   W^.Where_ := New(PStaticText, Init(R, ' '));
   W^.Insert(W^.Where_);
   W^.Enter_ := tcGoto;
-  W^.HelpCtx := hcMailWrite;
-  W^.Button(Tr('~A~ttach', '~П~риложить'), tcGoto, bfDefault);
+  W^.HelpCtx := Ctx;
+  W^.Button(AButton, tcGoto, bfDefault);
   W^.Button(Tr('Cancel', 'Отмена'), cmCancel, bfNormal);
-  U8On; W^.Dir_ := ''; W^.Typed_ := ''; if (PickDir <> '') and DirExists_(PickDir) then W^.Show_(PickDir, '') else W^.Show_(Dir, ''); U8Off;
+  U8On; W^.Dir_ := ''; W^.Typed_ := ''; W^.Show_(Dir, ''); U8Off;
   W^.List^.Select;
   if (Exec_(W) = tcGoto) and (W^.List^.Focused <= High(W^.What)) then
   begin
     Result := W^.What[W^.List^.Focused].Path;
-    { the next one is often beside it }
-    PickDir := W^.Dir_;
+    Dir := W^.Dir_;
   end;
   W^.List^.Rows := nil; W^.What := nil; W^.Dir_ := '';
   Dispose(W, Done);
@@ -1594,7 +1622,9 @@ begin
     kkF2: begin Send(True); Exit end;
     kkF5:
       begin
-        X := PickFile;
+        { the next one is often beside it }
+        if (PickDir = '') or not DirExists_(PickDir) then PickDir := Dir;
+        X := PickFile(Tr(' Attach a file ', ' Приложить файл '), Tr('~A~ttach', '~П~риложить'), PickDir, hcMailWrite);
         if X = '' then Exit;
         Add_(D.Files, X);
         Touched := True;
@@ -1779,6 +1809,16 @@ var
   Ctx: Word;
 begin
   if Ml = nil then Exit;
+  if Application^.EndState <> 0 then
+  begin
+    { a letter comes first }
+    U8On;
+    if (Mode = mdWrite) and (Touched or Doc.Modified) then begin Application^.EndState := 0; Key(kkEsc, 0); New_ := False end
+    else New_ := True;
+    U8Off;
+    if New_ then PMailDlg(Owner)^.EndModal(cmCancel) else DrawView;
+    Exit;
+  end;
   Ask := asNone;
   U8On;
   New_ := Ml.Tick;
@@ -1846,9 +1886,9 @@ begin
         U8On; S := Tr('Password for ', 'Пароль для ') + ToDos(Ml.Accounts[Ml.Acc].Id); U8Off;
         if Ml.Rejected then
         begin
-          if PasswordBox(Tr(' The server did not accept this password ', ' Сервер не принял этот пароль '), S, Pw) then Ask := asNone;
+          if PasswordBox(Tr(' The server did not accept this password ', ' Сервер не принял этот пароль '), S, Tr('~S~ign in', '~В~ойти'), hcMailList, Pw) then Ask := asNone;
         end
-        else if PasswordBox(Tr(' Sign in ', ' Вход '), S, Pw) then Ask := asNone;
+        else if PasswordBox(Tr(' Sign in ', ' Вход '), S, Tr('~S~ign in', '~В~ойти'), hcMailList, Pw) then Ask := asNone;
         U8On;
         if Ask = asNone then begin Problem := ''; Ml.GivePassword(Pw, True) end
         else begin
