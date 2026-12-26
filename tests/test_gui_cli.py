@@ -8,6 +8,7 @@ a script, so this suite works on any OS, over ssh and in CI without a display.
   python tests/test_gui_cli.py [path/to/dn] [-v] [-k NAME]
 """
 import atexit
+import codecs
 import json
 import os
 import re
@@ -742,11 +743,76 @@ class GuiMeta(Tools):
         self.assertIn("Title=Seen", d.get("peek", []))
 
 
+class Screen:
+    """What a terminal shows after the output it was fed. dn sends only the cells that change, so a word on
+    the screen need not be a word in the output. Colours are ignored."""
+
+    CODE = re.compile(r"\x1b\[([0-?]*)[ -/]*([@-~])|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[^\[\]]|[^\x1b]")
+
+    def __init__(self, rows=30, cols=100):
+        self.rows, self.cols, self.y, self.x, self.rest = rows, cols, 0, 0, ""
+        self.cells = [[" "] * cols for _ in range(rows)]
+
+    def feed(self, text):
+        text, i = self.rest + text, 0
+        while m := self.CODE.match(text, i):
+            i = m.end()
+            if m[2]:
+                if re.fullmatch("[0-9;]*", m[1]):
+                    self.code(m[2], [int(n or 0) for n in m[1].split(";")])
+            elif len(m[0]) == 1:
+                self.put(m[0])
+        self.rest = text[i:]        # a code that has not arrived completely
+
+    def put(self, ch):
+        if ch == "\r":
+            self.x = 0
+        elif ch == "\b":
+            self.x = max(self.x - 1, 0)
+        elif ch == "\n":
+            if self.y == self.rows - 1:
+                self.cells = self.cells[1:] + [[" "] * self.cols]
+            else:
+                self.y += 1
+        elif ch >= " ":
+            if self.x >= self.cols:
+                self.x = 0
+                self.put("\n")
+            self.cells[self.y][self.x] = ch
+            self.x += 1
+
+    def code(self, kind, n):
+        first = n[0] or 1
+        if kind in "Hf":
+            self.y, self.x = first - 1, (n[1] if len(n) > 1 and n[1] else 1) - 1
+        elif kind in "AB":
+            self.y += first if kind == "B" else -first
+        elif kind in "CD":
+            self.x += first if kind == "C" else -first
+        elif kind == "G":
+            self.x = first - 1
+        elif kind == "d":
+            self.y = first - 1
+        elif kind == "X":
+            for i in range(self.x, min(self.x + first, self.cols)):
+                self.cells[self.y][i] = " "
+        elif kind in "JK":
+            at = self.y * self.cols + min(self.x, self.cols - 1)
+            lo, hi = (self.y * self.cols, (self.y + 1) * self.cols) if kind == "K" else (0, self.rows * self.cols)
+            for i in range(at if n[0] == 0 else lo, at + 1 if n[0] == 1 else hi):
+                self.cells[i // self.cols][i % self.cols] = " "
+        self.y, self.x = min(max(self.y, 0), self.rows - 1), min(max(self.x, 0), self.cols)
+
+    def __str__(self):
+        return "\n".join("".join(r).rstrip() for r in self.cells)
+
+
 class Terminal:
     """The terminal interface in a pseudo-terminal, 100 by 30."""
 
     def __init__(self, exe, cwd, *args):
         self.text = ""
+        self.screen, self.before = Screen(), ""
         self.closed = False
         if WIN:
             import threading
@@ -757,19 +823,27 @@ class Terminal:
             import fcntl
             import pty
             import termios
+            self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
             self.pid, self.fd = pty.fork()
             if self.pid == 0:
+                fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("4H", 30, 100, 0, 0))
                 os.chdir(cwd)
                 os.environ["TERM"] = "xterm-256color"
                 os.execv(str(exe), [str(exe), *map(str, args)])
-            fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("4H", 30, 100, 0, 0))
 
     def _pump(self):
         try:
             while True:
-                self.text += self.p.read(4096)
+                self.got(self.p.read(4096))
         except EOFError:
             pass
+
+    def got(self, s):
+        self.screen.feed(s)
+        self.text += s
+
+    def shows(self, *words):
+        return all(w in str(self.screen) for w in words)
 
     def drain(self, quiet=0.25, limit=5):
         end = time.time() + limit
@@ -781,7 +855,7 @@ class Terminal:
                 import select
                 if select.select([self.fd], [], [], 0.05)[0]:
                     try:
-                        self.text += os.read(self.fd, 65536).decode("utf-8", "replace")
+                        self.got(self.decoder.decode(os.read(self.fd, 65536)))
                     except OSError:
                         return
             if len(self.text) != seen:
@@ -795,14 +869,14 @@ class Terminal:
         self.drain()
 
     def until(self, what, limit=25):
+        """Waits for a condition, or for words that were sent or have appeared since the last wait."""
         end = time.time() + limit
         while time.time() < end:
             self.drain(0.05, 1)
-            if what() if callable(what) else what in self.text:
-                self.text = ""
+            if what() if callable(what) else what in self.text or (self.shows(what) and what not in self.before):
+                self.text, self.before = "", str(self.screen)
                 return
-        plain = re.sub(r"\x1b(\[[0-9;?]*[A-Za-z]|[78])", "", self.text)
-        raise AssertionError("waited in vain for %r; output since: %r" % (what, plain[-6000:]))
+        raise AssertionError("waited in vain for %r; the screen:\n%s" % (what, self.screen))
 
     def close(self):
         """Leaves through Alt-X. Returns True when the program ended by itself."""
@@ -859,7 +933,7 @@ class Tui(Tools):
     def start(self, *args):
         s = Terminal(self.exe, self.t, *args)
         self.addCleanup(s.close)
-        s.until(lambda: "F10" in s.text and "plain" in s.text)
+        s.until(lambda: s.shows("F10", "plain"))
         s.drain(0.5)
         s.send(END)
         return s
@@ -922,20 +996,19 @@ class TuiStart(Tui):
     TOOL = "fd"
 
     def test_opens_the_folders_and_the_file_it_is_given(self):
-        # only cells that change are drawn, so these share no letter with the files shown before
-        for n, x in (("one", "kkkkk"), ("two", "wwwww")):
+        for n, x in (("one", "alpha"), ("two", "bravo")):
             (self.tmp / n).mkdir()
             (self.tmp / n / (x + ".txt")).write_text("charlie delta")
         s = Terminal(self.exe, self.t, "--tui", self.tmp / "one", os.path.join("..", "..", "two"))
         self.addCleanup(s.close)
-        s.until(lambda: "F10" in s.text and "kkkkk" in s.text and "wwwww" in s.text)
+        s.until(lambda: s.shows("F10", "alpha", "bravo"))
         self.assertTrue(s.close())
         # the saved desktop has other folders in the panels now
         s = Terminal(self.exe, self.t, ".")
         self.addCleanup(s.close)
-        s.until(lambda: "F10" in s.text and "plain" in s.text)
+        s.until(lambda: s.shows("F10", "plain"))
         self.assertTrue(s.close())
-        s = Terminal(self.exe, self.t, self.tmp / "one" / "kkkkk.txt")
+        s = Terminal(self.exe, self.t, self.tmp / "one" / "alpha.txt")
         self.addCleanup(s.close)
         s.until("charlie delta")
         self.assertTrue(s.close())
@@ -958,8 +1031,8 @@ class TuiFind(Tui):
         (self.t / "sub" / "a much longer name.json").write_text("x")
         (self.t / "sub" / "short.jso").write_text("x")
         s = self.search("*.json")
-        s.until("a much longe")
-        self.assertNotIn("SHORT", s.text.upper())
+        s.until(lambda: s.shows("a much longe"))
+        self.assertFalse(s.shows("short"), s.screen)
         self.assertTrue(s.close())
 
 
