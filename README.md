@@ -21,6 +21,7 @@ One file is two programs: `dn` is the classic terminal interface and `dn --gui` 
   - Four themes, sharp at any display scaling. Fonts are embedded and drawing is done in software, so it looks the same everywhere and needs no GPU, toolkit or installed font.
   - Windows, X11 (and Wayland through XWayland) and macOS.
 - **Search, tags and metadata** in both interfaces, with fd, TMSU and ExifTool built in, see [below](#search-tags-and-metadata).
+- **Web pages** as text in both interfaces, with ELinks built in, see [below](#web-pages).
 - **Cross-Platform & Architecture-Agnostic (`src/pascal/DNPLAT.PAS`)**:
   - **Windows** (`x86_64` / `i386` / `aarch64`): native Win32/Win64 Console API (`WriteConsoleOutputW` with Unicode CP437/CP866 glyph rendering, `ReadConsoleInputA` keyboard + mouse + wheel + resize, 64-bit `GetDiskFreeSpaceExA`, Win32 clipboard).
   - **Unix / Linux / macOS / FreeBSD** (`x86_64` / `aarch64` / any FPC target): raw `termios` VT100/xterm/kitty keyboard & SGR 1006 mouse + wheel + resize (`SIGWINCH` / `TIOCGWINSZ`), UTF-8 ANSI SGR alternate-screen differential renderer with zero `ncurses` dependency. On Linux, FPC produces a **statically linked ELF binary** (`ldd`: `not a dynamic executable`).
@@ -148,7 +149,17 @@ The command line only starts the program. Working with files is what the two int
 - **Metadata** is stored inside the files. Every change first keeps the previous version as `NAME_original`, and the Undo command goes back to it. Delete those copies when you no longer need them. They still contain what you removed.
 - Removing all metadata leaves orientation and colour information. In a PDF, removed metadata can be recovered, so do not rely on it there.
 
-A program can only be started from a file, so `dn` unpacks these three once into a private cache folder: `%LOCALAPPDATA%\DNR` on Windows, `~/Library/Caches/dnr` on macOS and `~/.cache/dnr` elsewhere (`XDG_CACHE_HOME` is respected). You can delete it at any time. To use another copy, set `DNR_FD`, `DNR_TMSU` or `DNR_EXIFTOOL` to its full path. How they are built is in [tools/bundle](tools/bundle/build.py).
+A program can only be started from a file, so `dn` unpacks these three and ELinks once into a private cache folder: `%LOCALAPPDATA%\DNR` on Windows, `~/Library/Caches/dnr` on macOS and `~/.cache/dnr` elsewhere (`XDG_CACHE_HOME` is respected). You can delete it at any time. To use another copy, set `DNR_FD`, `DNR_TMSU`, `DNR_EXIFTOOL` or `DNR_ELINKS` to its full path. How they are built is in [tools/bundle](tools/bundle/build.py).
+
+### Web pages
+
+**Ctrl-F12** opens the HTML file under the cursor, or asks for an address. The window also has **Ctrl+E** for it. [ELinks](https://github.com/rkd77/elinks) loads the page and lays it out as text; it is inside the `dn` binary too.
+
+- In the **terminal** ELinks takes the whole screen. Arrows move between links, Enter follows one, Left goes back, `g` asks for an address, Esc opens its menu and `q` returns to the panels. Its settings, bookmarks and cookies are in the `elinks` folder beside the settings of the window. ELinks itself speaks English only.
+- The **window** has a [page reader](docs/GUI.md#web-pages) of its own. It keeps no cookies and no history.
+- Scripts do not run, so pages that consist of a program show little or nothing. Addresses with letters outside the Latin alphabet have to be typed in their `xn--` form.
+- HTTPS certificates are always checked, against the authorities of your system and a list from Mozilla that is built in. A page that fails the check is not shown.
+- On Windows, ELinks in the terminal needs Windows 10 or later.
 ---
 
 ## Automated Verification
@@ -160,7 +171,7 @@ python3 tests/test_gui_cli.py dist/dn-linux-x86_64       # behaviour, needs no d
 python3 tests/test_gui_window.py dist/dn-linux-x86_64    # a real window
 ```
 
-They also drive the terminal interface in a pseudo-terminal, which on Windows needs `pywinpty`. Tests of searching, tags and metadata are skipped when `dn` was built without those programs.
+They also drive the terminal interface in a pseudo-terminal, which on Windows needs `pywinpty`. Tests of searching, tags, metadata and web pages are skipped when `dn` was built without those programs.
 
 The TUI is verified headlessly in real pseudo-terminals using [`tools/surfaces/dn_surface.py`](tools/surfaces/dn_surface.py) (powered by `surfacekit.py`):
 

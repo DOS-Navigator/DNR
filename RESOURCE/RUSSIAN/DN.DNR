@@ -1797,6 +1797,7 @@ Menu dlgMainMenu
     MenuItem '~Э~лектронная таблица', 'Shift-F11', kbShiftF11, cmSheetLoad, hcUtilMenu,
     MenuItem 'CD Прои~г~рыватель', 'Ctrl-F11', kbCtrlF11, cmPlayCD, hcUtilMenu,
     MenuLine
+    MenuItem '~В~еб-страница...', 'Ctrl-F12', kbCtrlF12, cmWebPage, hcUtilMenu,
     MenuItem 'Т~е~рминал', 'Ctrl-J', kbCtrlJ, cmTerminal, hcUtilMenu,
     MenuItem 'Navigator ~L~ink', 'Alt-F11', kbAltF11, cmNavyLink, hcUtilMenu,
     MenuItem 'Р~у~чной набор...', 'Ctrl-N', kbCtrlN, cmUndial, hcUtilMenu,

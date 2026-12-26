@@ -19,7 +19,7 @@ type
     cmMark, cmMarkAll, cmMarkNone, cmMarkInvert, cmMarkMask, cmUnmarkMask, cmCompare, cmDirSize,
     cmSwitch, cmUp, cmBack, cmForward, cmRoot, cmHome, cmPlacesL, cmPlacesR, cmGoto, cmBookmark,
     cmSwap, cmMirror,
-    cmPalette, cmFind, cmByTag, cmTags, cmMeta, cmShell, cmOutput, cmRefresh,
+    cmPalette, cmFind, cmByTag, cmTags, cmMeta, cmWeb, cmShell, cmOutput, cmRefresh,
     cmBrief, cmHidden, cmFilter, cmSortName, cmSortExt, cmSortSize, cmSortTime,
     cmTheme, cmBigger, cmSmaller, cmNormalSize);
 
@@ -88,6 +88,7 @@ const
     (Title: 'Find by tag'; Bar: 'By tag'; Key: kkF6; Mods: kmAlt; Key2: kkF12; Mods2: kmAlt; Words: 'tmsu search label query'),
     (Title: 'Edit tags'; Bar: 'Tags'; Key: kkF5; Mods: kmAlt; Key2: kkF12; Mods2: 0; Words: 'tmsu label add remove'),
     (Title: 'Show or change metadata'; Bar: 'Metadata'; Key: kkF3; Mods: kmAlt; Key2: kkF12; Mods2: kmShift; Words: 'exiftool exif iptc xmp info photo keywords author gps'),
+    (Title: 'Open web page'; Bar: 'Web page'; Key: Ord('E'); Mods: kmCtrl; Key2: kkF12; Mods2: kmCtrl; Words: 'elinks browser internet html address url site www'),
     (Title: 'Run a command here'; Bar: 'Run'; Key: Ord('T'); Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'shell terminal command line prompt'),
     (Title: 'Show last command output'; Bar: 'Output'; Key: Ord('O'); Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'shell terminal result'),
     (Title: 'Refresh'; Bar: 'Refresh'; Key: Ord('R'); Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'reload reread'),
@@ -114,8 +115,8 @@ const
                           cmRoot, cmHome, cmNone, cmSwitch, cmSwap, cmMirror); Count: 14),
     (Title: 'View'; Items: (cmPreview, cmBrief, cmHidden, cmFilter, cmNone, cmSortName, cmSortExt, cmSortSize,
                             cmSortTime, cmNone, cmTheme, cmBigger, cmSmaller, cmNormalSize); Count: 14),
-    (Title: 'Tools'; Items: (cmPalette, cmFind, cmByTag, cmShell, cmOutput, cmNone, cmTags, cmMeta, cmDirSize,
-                             cmRefresh, cmNone, cmHelp, cmNone, cmNone); Count: 12)
+    (Title: 'Tools'; Items: (cmPalette, cmFind, cmByTag, cmWeb, cmShell, cmOutput, cmNone, cmTags, cmMeta, cmDirSize,
+                             cmRefresh, cmNone, cmHelp, cmNone); Count: 13)
   );
 
 function FindCmd(Key: Word; Mods: Byte): TCmd;

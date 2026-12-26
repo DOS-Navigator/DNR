@@ -582,6 +582,7 @@ CONST
   cmFileTags        = 11110;  { TMSU }
   cmFindTag         = 11111;
   cmMetadata        = 11112;  { ExifTool }
+  cmWebPage         = 11113;  { ELinks }
   { 11120..11124 belong to the dialogs in TAGMETA.PAS }
 
   {  Additional Commands   }

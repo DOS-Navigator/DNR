@@ -1565,6 +1565,7 @@ begin
               cmFileTags: begin CM_Tags(@Self); CE end;
               cmFindTag: begin CM_FindTag(@Self); CE end;
               cmMetadata: begin CM_Metadata(@Self); CE end;
+              cmWebPage: begin CM_WebPage(@Self); CE end;
 {$ENDIF}
               cmPanelLongCopy: begin CM_LongCopy(@Self); CE end;
               cmEnableView: begin ViewEnabled := On; SendLocated; end;

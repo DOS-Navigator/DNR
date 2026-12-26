@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Packs the programs that dn carries (fd, TMSU, ExifTool) into its binary.
+"""Packs the programs that dn carries (fd, TMSU, ExifTool, ELinks) into its binary.
 
   pack.py pack OUT.pak FOLDER RUN [ARG...]
       Packs FOLDER. RUN is the program inside it, ARG its leading arguments;
@@ -7,7 +7,7 @@
   pack.py rc DIR OUT.rc       resource script for Windows
   pack.py elf DIR OUT.s       assembler file for Linux and FreeBSD
   pack.py macho DIR OUT.s     assembler file for macOS
-      Each embeds DIR/fd.pak, DIR/tmsu.pak and DIR/exiftool.pak. All three must be there.
+      Each embeds DIR/fd.pak, DIR/tmsu.pak, DIR/exiftool.pak and DIR/elinks.pak. All must be there.
 
 The format is described in src/pascal/gui/dngpak.pas. Only the Python standard library is used.
 """
@@ -17,7 +17,7 @@ import struct
 import sys
 import zlib
 
-TOOLS = ("tmsu", "exiftool", "fd")
+TOOLS = ("tmsu", "exiftool", "fd", "elinks")
 MAGIC = b"DNRPAK1\n"
 
 
