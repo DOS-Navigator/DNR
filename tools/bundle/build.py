@@ -206,6 +206,14 @@ def licences(out, *parts):
 
 # ---- fd
 
+FREEBSD_RUST_LD = """# Rust's libc crate asks for these on FreeBSD; fd calls nothing in them and Zig has no stubs
+for a; do
+    shift
+    case "$a" in -lkvm|-lmemstat|-lprocstat|-ldevstat) ;; *) set -- "$@" "$a" ;; esac
+done
+exec "%s" "$@\""""
+
+
 def build_fd(name, t, out, cc):
     asset = [f for f in FILES if f.startswith(f"fd-v{FD}-{t.rust}.")]
     if asset:
@@ -213,6 +221,8 @@ def build_fd(name, t, out, cc):
     else:
         src = checkout("https://github.com/sharkdp/fd", FD_COMMIT, WORK / f"fd-src-{name}")
         run(["rustup", "target", "add", t.rust], cwd=src)
+        if "freebsd" in t.zig:
+            cc = script(WORK / "cc" / (name + "-rust"), FREEBSD_RUST_LD % cc)
         var = "CARGO_TARGET_" + t.rust.upper().replace("-", "_")
         env = dict(os.environ, **{var + "_LINKER": str(cc), "CARGO_TARGET_DIR": str(WORK / f"fd-{name}")})
         if "musl" in t.rust:
@@ -305,15 +315,6 @@ s=$?; rm -r "$t"; exit $s"""
 def build_perl(name, t, zigexe):
     """A static Perl with the modules ExifTool uses. Returns its source folder."""
     src = WORK / f"perl-{name}"
-    if (src / ".complete").exists():
-        return src
-    shutil.rmtree(src, ignore_errors=True)
-    unpack(f"perl-{PERL}.tar.xz", src)
-    run(["tar", "xf", fetch(f"perl-cross-{CROSS}.tar.gz"), "-C", src, "--strip-components=1"])
-    # The error numbers must come from the target's headers, not from /usr/include
-    errno = src / "ext/Errno/Errno_pm.PL"
-    errno.chmod(0o644)
-    errno.write_text(errno.read_text().replace("$^O eq 'linux'", "$^O eq 'not here'"))
     b = WORK / f"bin-{name}"
     mac = "macos" in t.zig
     # Perl shows its build date, which Zig forbids unless told otherwise
@@ -326,20 +327,32 @@ def build_perl(name, t, zigexe):
     flags = [f"--target={t.gnu}", f"--with-cc={cc}", f"--with-cpp={cc} -E", f"--with-ranlib={ranlib}",
              f"--with-readelf={readelf}", "--with-objdump=objdump", "--host-cc=gcc", f"-Dar={ar}", "-Dnm=nm",
              f"-Dreadelf={readelf}", f"-Dbyteorder={order}", f"-Dcppstdin={cpp}", "-Uusedl", "--all-static", "--prefix=/dnr",
-             f"--disable-mod={PERL_WITHOUT}", "-Doptimize=-O2 -fno-strict-aliasing", "-Aldflags=-s",
-             # ExifTool does without locales, and every C library writes the name of a mixed one differently
-             "-Accflags=-DNO_LOCALE"]
+             f"--disable-mod={PERL_WITHOUT}", "-Doptimize=-O2 -fno-strict-aliasing", "-Aldflags=-s"]
+    # ExifTool does without locales, and every C library writes the name of a mixed one differently
+    ccflags = "-DNO_LOCALE"
     if "linux" in t.zig:
-        flags += ["-Accflags=-D_GNU_SOURCE"]
+        ccflags += " -D_GNU_SOURCE"
     else:
         # perl-cross does not look for these, it has them written down for Linux only
         flags += [f"-D{k}=define" for k in ("d_nanosleep", "d_voidsig", "d_clock", "d_clock_gettime", "d_clock_getres",
                                             "d_fcntl_can_lock", "usemallocwrap")]
         flags += ["-Dst_ino_size=8", "-Dst_ino_sign=1", "-Dlibswanted=m"]
     if mac:
-        flags += ["-Dosname=darwin", "-Accflags=-DPERL_DARWIN -DTIME_HIRES_CLOCKID_T"]
+        flags += ["-Dosname=darwin"]
+        ccflags += " -DPERL_DARWIN -DTIME_HIRES_CLOCKID_T"
     if "freebsd" in t.zig:
         flags += ["-Dosname=freebsd"]
+    flags += ["-Accflags=" + ccflags]  # once: perl-cross keeps only the last -A of a name
+    done = src / ".complete"
+    if done.exists() and done.read_text().splitlines() == flags:
+        return src
+    shutil.rmtree(src, ignore_errors=True)
+    unpack(f"perl-{PERL}.tar.xz", src)
+    run(["tar", "xf", fetch(f"perl-cross-{CROSS}.tar.gz"), "-C", src, "--strip-components=1"])
+    # The error numbers must come from the target's headers, not from /usr/include
+    errno = src / "ext/Errno/Errno_pm.PL"
+    errno.chmod(0o644)
+    errno.write_text(errno.read_text().replace("$^O eq 'linux'", "$^O eq 'not here'"))
     env = dict(os.environ, LC_ALL="C")
     run(["./configure", *flags], cwd=src, env=env, log=WORK / f"perl-{name}-configure.log")
     run(["make", f"-j{os.cpu_count()}"], cwd=src, env=env, log=WORK / f"perl-{name}-make.log")
@@ -352,7 +365,7 @@ def build_perl(name, t, zigexe):
 
     with ThreadPoolExecutor() as pool:
         list(pool.map(modules, mods))
-    (src / ".complete").touch()
+    done.write_text("\n".join(flags))
     return src
 
 
