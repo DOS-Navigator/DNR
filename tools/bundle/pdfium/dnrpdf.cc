@@ -1,5 +1,6 @@
 //
-// The PDF engine of DOS Navigator Revived: PDFium behind a pipe.
+// The document engine of DOS Navigator Revived: PDFium behind a pipe, and office_oxide,
+// which makes PDF pages of Word and PowerPoint files (../office).
 //
 // It is linked into dn. To show a document dn starts itself with a hidden argument,
 // calls dnr_pdf_start and talks to this code over standard input and output. So a
@@ -17,9 +18,13 @@
 //   open PATH                    see state
 //   pass TEXT                    see state; an error when it is wrong
 //   new                          an empty document; see state
+//   office PATH PICTURE NOTES    a Word, Excel or PowerPoint file; see state. The two words
+//                                stand for a picture in text, and above the notes of a slide.
 //   state                        lines "name value": pass, pages, signed, edit, undo,
 //                                redo, dirty, title. "pass 1" stands alone: a password
 //                                is needed. "edit 0": the author does not allow it.
+//                                "office 1" is there for a file made by office, which cannot
+//                                be changed. "sheets N" stands alone: this is a workbook.
 //   sizes FROM COUNT             lines "width height"
 //   render PAGE ZOOM DARK X Y W H
 //                                ZOOM in 1/1000, the rest in pixels, W = 0 is all;
@@ -41,6 +46,8 @@
 //   extract LIST PATH
 //   undo, redo                   see state
 //   save PATH
+//   sheets, widths, cells, cell, look, copy, sum, edge
+//                                of a workbook, see ../office/src/lib.rs
 //
 #include <math.h>
 #include <signal.h>
@@ -66,6 +73,12 @@
 #include <fcntl.h>
 #include <io.h>
 #endif
+#ifdef __APPLE__
+#include <pthread.h>
+#endif
+#ifdef __linux__
+#include <sys/resource.h>
+#endif
 
 #include "public/fpdf_annot.h"
 #include "public/fpdf_doc.h"
@@ -77,6 +90,9 @@
 #include "public/fpdf_text.h"
 #include "public/fpdfview.h"
 #include "third_party/zlib/zlib.h"
+
+// ../office/src/lib.rs
+extern "C" int dnr_office_ask(const char* line, size_t size, const uint8_t** out, size_t* out_size);
 
 namespace {
 
@@ -134,6 +150,8 @@ FPDF_DOCUMENT doc;
 FPDF_FORMHANDLE form;
 FPDF_FORMFILLINFO form_info;
 bool locked;
+bool office;        // base was made from a Word or PowerPoint file
+int sheets;         // of a workbook, which office keeps
 PLAIN vector<Step> steps;
 size_t done, saved;   // so many of the steps are in the document, and in the file
 
@@ -331,10 +349,12 @@ void use(FPDF_DOCUMENT d) {
 
 bool need_doc() {
   if (locked) return fail("the document needs its password");
+  if (sheets) return fail("this is a workbook");
   return doc || fail("no document is open");
 }
 
 bool may_edit() {
+  if (office) return false;
   if (!base) return true;  // a new document
   // one that was opened with the owner's password allows everything
   unsigned long p = FPDF_GetDocPermissions(doc);
@@ -343,6 +363,7 @@ bool may_edit() {
 
 bool need_edit() {
   if (!need_doc()) return false;
+  if (office) return fail("Office files can be read here, but not changed");
   return may_edit() || fail("the author of this document does not allow changes");
 }
 
@@ -392,9 +413,14 @@ string meta(const char* name) {
 }
 
 bool do_state() {
+  if (sheets) {
+    add("pass 0\nsheets %d\n", sheets);
+    return true;
+  }
   if (!doc && !locked) return fail("no document is open");
   add("pass %d\n", locked);
   if (locked) return true;
+  if (office) out += "office 1\n";
   add("pages %d\nsigned %d\nedit %d\nundo %d\nredo %d\ndirty %d\ntitle ", FPDF_GetPageCount(doc),
       std::max(0, FPDF_GetSignatureCount(doc)), may_edit(), static_cast<int>(done), static_cast<int>(steps.size() - done), done != saved);
   out += meta("Title") + "\n";
@@ -406,11 +432,45 @@ void start_steps() {
   done = saved = 0;
 }
 
-bool do_open(const vector<string>& a) {
+// Asks office; the answer is added to what goes back
+bool ask_office(const string& line, string* to) {
+  const uint8_t* p = nullptr;
+  size_t n = 0;
+  bool ok = dnr_office_ask(line.data(), line.size(), &p, &n);
+  (ok ? *to : error).assign(reinterpret_cast<const char*>(p), n);
+  return ok;
+}
+
+void start_open() {
   close_doc();
   start_steps();
-  locked = false;
+  locked = office = false;
+  sheets = 0;
   password.clear();
+  base = nullptr;
+}
+
+bool do_office(const string& line) {
+  start_open();
+  string kind;
+  if (!ask_office(line, &kind)) return false;
+  if (kind.starts_with("sheets ")) {
+    sheets = atoi(kind.c_str() + 7);
+    return do_state();
+  }
+  const uint8_t* p = nullptr;
+  size_t n = 0;
+  if (!dnr_office_ask("pdf", 3, &p, &n)) return fail("the pages could not be made");
+  base = std::make_shared<vector<uint8_t>>(p, p + n);
+  office = true;
+  FPDF_DOCUMENT d = load(base, "");
+  if (!d) return fail("the pages could not be made");
+  use(d);
+  return do_state();
+}
+
+bool do_open(const vector<string>& a) {
+  start_open();
   base = read_file(a[0]);
   if (!base) return false;
   FPDF_DOCUMENT d = load(base, "");
@@ -432,10 +492,7 @@ bool do_pass(const vector<string>& a) {
 }
 
 bool do_new() {
-  start_steps();
-  base = nullptr;
-  password.clear();
-  locked = false;
+  start_open();
   use(FPDF_CreateNewDocument());
   return do_state();
 }
@@ -874,6 +931,8 @@ void turn_page(int rotation) {
 }
 
 bool do_text(const vector<string>& a) {
+  // the text as it was written is better than what the pages tell about it
+  if (office && !atoi(a[2].c_str())) return ask_office("text\t" + a[0] + "\t" + a[1], &out);
   if (!use_page(a[0])) return false;
   use_chars();
   int width = std::min(std::max(atoi(a[1].c_str()), 20), 1000);
@@ -1270,7 +1329,7 @@ bool do_undo(bool redo) {
 bool do_extract(const vector<string>& a) {
   vector<int> pages;
   if (!need_doc() || !page_list(a[0], FPDF_GetPageCount(doc), &pages)) return false;
-  if (!may_edit()) return fail("the author of this document does not allow taking pages out");
+  if (!office && !may_edit()) return fail("the author of this document does not allow taking pages out");
   FPDF_DOCUMENT d = FPDF_CreateNewDocument();
   bool ok = FPDF_ImportPagesByIndex(d, doc, pages.data(), static_cast<unsigned long>(pages.size()), 0) || fail("the pages could not be copied");
   ok = ok && write_pdf(d, a[1]);
@@ -1310,6 +1369,11 @@ string unescape(const string& s) {
 }
 
 bool answer(const string& line) {
+  static const char* kOffice[] = {"sheets", "widths", "cells", "cell", "look", "copy", "sum", "edge"};
+  string first = line.substr(0, line.find('\t'));
+  if (first == "office") return do_office(line);
+  for (const char* v : kOffice)
+    if (first == v) return sheets ? ask_office(line, &out) : fail("this is not a workbook");
   vector<string> a;
   for (size_t at = 0;;) {
     size_t e = line.find('\t', at);
@@ -1379,6 +1443,48 @@ int engine_main() {
   return 0;
 }
 
+// Files can hold things in things in things, and reading them takes a deep stack
+constexpr size_t kStack = size_t{sizeof(void*) > 4 ? 256u : 64u} << 20;
+
+#if defined(_WIN32)
+DWORD WINAPI windows_thread(void*) { return static_cast<DWORD>(engine_main()); }
+
+int deep_main() {
+  DWORD code = 1;
+  HANDLE h = CreateThread(nullptr, kStack, windows_thread, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+  if (!h) return engine_main();
+  WaitForSingleObject(h, INFINITE);
+  GetExitCodeThread(h, &code);
+  return static_cast<int>(code);
+}
+#elif defined(__APPLE__)
+void* mac_thread(void*) {
+  engine_main();
+  return nullptr;
+}
+
+int deep_main() {
+  pthread_attr_t a;
+  pthread_t t;
+  pthread_attr_init(&a);
+  if (pthread_attr_setstacksize(&a, kStack) || pthread_create(&t, &a, mac_thread, nullptr)) return engine_main();
+  pthread_join(t, nullptr);
+  return 0;
+}
+#else
+int deep_main() {
+#ifdef __linux__
+  // it grows up to this limit, which is asked for only when it is reached
+  rlimit r;
+  if (!getrlimit(RLIMIT_STACK, &r) && r.rlim_cur < kStack) {
+    r.rlim_cur = std::min<rlim_t>(kStack, r.rlim_max);
+    setrlimit(RLIMIT_STACK, &r);
+  }
+#endif
+  return engine_main();  // FreeBSD gives 512 MB
+}
+#endif
+
 }  // namespace
 
 // dn is a Pascal program and brings no C library, so the one linked in here is
@@ -1396,6 +1502,7 @@ struct Import {
   void** where;
 };
 extern Import dnr_imports[];
+static void absent() { _exit(3); }
 
 const char* dnr_pdf_start(void*(__stdcall* load_dll)(const char*), void*(__stdcall* find)(void*, const char*)) {
   void* dll = nullptr;
@@ -1403,13 +1510,16 @@ const char* dnr_pdf_start(void*(__stdcall* load_dll)(const char*), void*(__stdca
   for (Import* i = dnr_imports; i->dll; i++) {
     if (i->dll != loaded) dll = load_dll(i->dll), loaded = i->dll;
     *i->where = dll ? find(dll, i->name) : nullptr;
-    if (!*i->where) return i->name;  // nothing has been started yet
+    // without the C library nothing works, and nothing has been started yet
+    if (!*i->where && strstr(i->dll, "crt")) return i->name;
+    // something that only a newer Windows has: PDFs can be read without it
+    if (!*i->where) *i->where = reinterpret_cast<void*>(absent);
   }
-  exit(engine_main());
+  exit(deep_main());
 }
 #elif defined(__linux__)
 int __libc_start_main(int (*)(int, char**, char**), int, char**, void (*)(void), void (*)(void), void (*)(void));
-static int linux_main(int, char**, char**) { return engine_main(); }
+static int linux_main(int, char**, char**) { return deep_main(); }
 void dnr_pdf_start(int argc, char** argv) { __libc_start_main(linux_main, argc, argv, nullptr, nullptr, nullptr); }
 #elif defined(__FreeBSD__)
 // What the start code of a static program does there (lib/csu), without which not even malloc works
@@ -1431,9 +1541,9 @@ void dnr_pdf_start(int argc, char** argv) {
     if (ELF64_R_TYPE(r->r_info) == R_X86_64_IRELATIVE)
       *reinterpret_cast<Elf64_Addr*>(r->r_offset) = reinterpret_cast<Choose>(r->r_addend)(d, c, more_b, more_c);
   _init_tls();
-  exit(engine_main());
+  exit(deep_main());
 }
 #else
-void dnr_pdf_start(int, char**) { exit(engine_main()); }
+void dnr_pdf_start(int, char**) { exit(deep_main()); }
 #endif
 }

@@ -16,6 +16,7 @@ others would add DLLs without which dn does not even start. So build()
 
 import hashlib
 import struct
+import sys
 from pathlib import Path
 
 DEBUG = (b".debug", b".llvm", b".gnu")
@@ -106,13 +107,25 @@ class Obj:
     def comdat(self, n):
         return n > 0 and struct.unpack_from("<I", self.data, self.section(n) + 36)[0] & 0x1000
 
+    def section_name(self, n):
+        name = bytes(self.data[self.section(n):self.section(n) + 8]).rstrip(b"\0")
+        return self.string(int(name[1:])) if name[:1] == b"/" else name
+
+    def contents(self, name):
+        """Of the first section with that name, and whether something in it depends on other places."""
+        for n in range(1, self.nsec + 1):
+            if self.section_name(n) == name:
+                size, at = struct.unpack_from("<II", self.data, self.section(n) + 16)
+                return bytes(self.data[at:at + size]), bool(struct.unpack_from("<H", self.data, self.section(n) + 32)[0])
+        return b"", False
+
     def drop_debug(self):
         for n in range(1, self.nsec + 1):
-            at = self.section(n)
-            name = bytes(self.data[at:at + 8]).rstrip(b"\0")
-            if name[:1] == b"/":
-                name = self.string(int(name[1:]))
-            if name.startswith((b".CRT$X", b".ctors")):
+            at, name = self.section(n), self.section_name(n)
+            if name.startswith(b".CRT$XL"):
+                # what Rust does when a thread ends, and the threads here end with the program: only a table
+                self.data[at:at + 8] = b".rdata\0\0"
+            elif name.startswith((b".CRT$X", b".ctors")):
                 raise SystemExit(f"{self.name} has code that must run before main, and nobody would call it")
             if name.startswith(DEBUG):
                 # no contents, no relocations, not part of the program
@@ -125,10 +138,7 @@ class Obj:
             raise SystemExit(f"{self.name}: the names are not at the end")
         renamed, seen = {}, set()
         for n in range(1, self.nsec + 1):
-            at = self.section(n)
-            name = bytes(self.data[at:at + 8]).rstrip(b"\0")
-            if name[:1] == b"/":
-                name = self.string(int(name[1:]))
+            at, name = self.section(n), self.section_name(n)
             if name in seen or brief(name) != name:
                 where = len(self.data) - self.strings
                 self.data += b"%s$%d\0" % (name[:60], n)
@@ -179,6 +189,26 @@ def short_import(data):
     return symbol, dll, name
 
 
+def long_imports(objects):
+    """(symbol, dll, name) of the objects that GNU dlltool makes, which hold the parts of an import table."""
+    owner = {s: o for o in objects for s in o.defined}
+
+    def dll(obj, left=4):
+        text, moves = obj.contents(b".idata$7")
+        if text and not moves:
+            return text.split(b"\0")[0]
+        there = [owner[u] for u in sorted(obj.undefined) if u in owner] if left else []
+        return next(filter(None, (dll(o, left - 1) for o in there)), None)
+
+    for obj in objects:
+        for s in obj.defined:
+            if s.startswith(b"__imp_"):
+                name, where = obj.contents(b".idata$6")[0][2:].split(b"\0")[0], dll(obj)
+                if not name or not where:
+                    raise SystemExit(f"{s.decode()} is imported in a way that is not known here")
+                yield s[6:], where, name
+
+
 def write_ar(path, files):
     """An archive with an index and short names, the way GNU ar writes them."""
     index = [(s, k) for k, (_, _, syms) in enumerate(files) for s in syms]
@@ -199,9 +229,22 @@ def write_ar(path, files):
             f.write(head(name.encode() + b"/", len(data)) + data + b"\n" * (len(data) & 1))
 
 
+def import_library(definition, dll, path):
+    """What Rust asks dlltool for on 32-bit Windows, where Zig would put an underscore before every name."""
+    files = []
+    for f in Path(definition).read_text().split("EXPORTS", 1)[1].split():
+        if "@" in f:
+            raise SystemExit(f"{f} is not a plain name")
+        names = f.encode() + b"\0" + dll.encode() + b"\0"
+        # 5: only the pointer __imp_NAME, and NAME is what the DLL calls it
+        files.append((f"i{len(files)}.o", struct.pack("<HHHHIIHH", 0, 0xFFFF, 0, 0x14C, 0, len(names), 0, 5) + names,
+                      [b"__imp_" + f.encode()]))
+    write_ar(path, files)
+
+
 def collect(roots, objects, libs):
     """The objects that are needed, and the imports: symbol -> (dll, name)."""
-    offers, imports = {}, {}
+    offers, imports, tables = {}, {}, []
 
     def offer(name, data):
         if data[:4] == b"\0\0\xff\xff" and data[6:8] in MACHINES:
@@ -209,6 +252,9 @@ def collect(roots, objects, libs):
             imports.setdefault(symbol, (dll, inside))
         elif data[:2] in MACHINES:
             obj = Obj(name, data)
+            if any(obj.section_name(n).startswith(b".idata$") for n in range(1, obj.nsec + 1)):
+                tables.append(obj)
+                return
             for s in (*obj.defined, *obj.common, *obj.weak):
                 offers.setdefault(s, obj)
 
@@ -217,6 +263,8 @@ def collect(roots, objects, libs):
     for lib in libs:
         for name, data in members(lib.read_bytes()):
             offer(name, data)
+    for symbol, dll, inside in long_imports(tables):
+        imports.setdefault(symbol, (dll, inside))
     order = [Obj(p.name, p.read_bytes()) for p in roots]
     taken, have, wanted, used, alias, queue = set(), set(TABLE), set(), {}, {}, []
     for obj in order:
@@ -309,3 +357,8 @@ def build(out, roots, objects, libs, assemble):
     imports.unlink()
     print(f"{out}: {len(files)} objects, {sum(len(f[1]) for f in files):,} bytes, {len(used)} imports from "
           + " ".join(sorted({d.decode() for d, _ in used.values()})))
+
+
+if __name__ == "__main__":  # as dlltool, see RUST_DLLTOOL32 in build.py
+    args = dict(zip(sys.argv, sys.argv[1:]))
+    import_library(args["-d"], args["-D"], args["-l"])

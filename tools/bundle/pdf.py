@@ -1,5 +1,5 @@
-"""The PDF engine of dn: PDFium and pdfium/dnrpdf.cc in one library, libdnrpdf.a, that Free
-Pascal links into dn. It holds all that is needed, also the C and C++ libraries of Zig.
+"""The document engine of dn: PDFium, office_oxide and pdfium/dnrpdf.cc in one library, libdnrpdf.a,
+that Free Pascal links into dn. It holds all that is needed, also the C and C++ libraries of Zig.
 
 build.py calls build(). PDFium is compiled without Google's build system: these are the lists
 of its BUILD.gn files, for drawing with AGG and FreeType, without JavaScript and XFA forms.
@@ -165,8 +165,8 @@ LICENCE = """extern "C" const char* dnr_pdf_licence() {
 """
 
 
-def build(name, zig_target, zig, cc, cxx, work, out, checkout, licences, run):
-    """out/libdnrpdf.a for one platform"""
+def build(name, zig_target, zig, cc, cxx, work, out, checkout, licences, run, office, terms):
+    """out/libdnrpdf.a for one platform. office: the library of office.py, and terms its licences"""
     win, linux = "windows" in zig_target, "linux" in zig_target
     src = checkout(*SOURCES[""], work / "pdfium-src")
     for folder, (repo, commit) in SOURCES.items():
@@ -181,7 +181,7 @@ def build(name, zig_target, zig, cc, cxx, work, out, checkout, licences, run):
     here = work / f"pdfium-{name}"
     here.mkdir(parents=True, exist_ok=True)
     objs = compile_all(src, here / "obj", cc, cxx, [], win, run)
-    licences(here, *licence_files(src, zig, zig_target))
+    licences(here, *licence_files(src, zig, zig_target), *terms)
     (here / "licence.cc").write_text(LICENCE)
     run([cxx, "-c", "-O2", "-g0", "-std=c++23", "-Wno-everything", here / "licence.cc", "-o", here / "licence.o"])
     objs.append(here / "licence.o")
@@ -190,7 +190,7 @@ def build(name, zig_target, zig, cc, cxx, work, out, checkout, licences, run):
     if win:
         # Free Pascal's own linker reads only simple objects
         mine = [p for p in libs if "mingw" in p.name or "zigc" in p.name or "compiler_rt" in p.name or "c++" in p.name or "unwind" in p.name]
-        coff.build(lib, [p for p in objs if "dnrpdf" in p.name or "licence" in p.name], objs, mine + [p for p in libs if p not in mine],
+        coff.build(lib, [p for p in objs if "dnrpdf" in p.name or "licence" in p.name], objs, [office] + mine + [p for p in libs if p not in mine],
                    lambda s, o: run([cc, "-c", s, "-o", o]))
         return lib
     # names in an archive can be the same, files in a folder cannot
@@ -199,7 +199,7 @@ def build(name, zig_target, zig, cc, cxx, work, out, checkout, licences, run):
     all_.mkdir()
     for p in objs:
         shutil.copy(p, all_ / f"p_{p.name}")
-    for k, p in enumerate(libs):
+    for k, p in enumerate([office, *libs]):
         for i, (_, data) in enumerate(coff.members(p.read_bytes())):
             (all_ / f"l{k}_{i}.o").write_bytes(data)
     lib.unlink(missing_ok=True)
