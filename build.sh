@@ -107,9 +107,11 @@ echo "=== Host: ${HOST_OS}-${HOST_CPU} | Target: ${TARGET_OS}-${TARGET_CPU} | FP
 # so that several targets can be compiled at the same time.
 if [ -z "${KEEP_RESOURCES:-}" ]; then
 echo "=== [1/4] Building host resource & help compilers (RCP, TVHC, MKRES) ==="
+"$FPC" -O2 -Xs $MACOS_FLAGS -FU"$HOST_DIR" -o"${HOST_DIR}/mkres${HOST_EXT}" src/pascal/MKRES.PAS
+# RCP is compiled from the units of dn, and some of them need the fonts
+"./${HOST_DIR}/mkres${HOST_EXT}" --fonts RESOURCE/FONTS src/pascal/embedded_fonts.inc
 "$FPC" $FPC_COMMON -FU"$HOST_DIR" -o"${HOST_DIR}/rcp${HOST_EXT}" src/pascal/RCP.PAS
 "$FPC" $FPC_COMMON -FU"$HOST_DIR" -o"${HOST_DIR}/tvhc${HOST_EXT}" src/pascal/TVHC.PAS
-"$FPC" -O2 -Xs $MACOS_FLAGS -FU"$HOST_DIR" -o"${HOST_DIR}/mkres${HOST_EXT}" src/pascal/MKRES.PAS
 
 echo "=== [2/4] Compiling English & Russian resources (.DLG, .LNG, .HLP) ==="
 "./${HOST_DIR}/rcp${HOST_EXT}"
@@ -118,7 +120,6 @@ echo "=== [2/4] Compiling English & Russian resources (.DLG, .LNG, .HLP) ==="
 
 echo "=== [3/4] Embedding resources into monolithic Pascal include ==="
 "./${HOST_DIR}/mkres${HOST_EXT}" build src/pascal/embedded_resources.inc
-"./${HOST_DIR}/mkres${HOST_EXT}" --fonts RESOURCE/FONTS src/pascal/embedded_fonts.inc
 fi
 if [ "${1:-}" = "resources" ]; then exit 0; fi
 

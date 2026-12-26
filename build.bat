@@ -50,6 +50,11 @@ echo Compiler: FPC %FPC_VER% ^| Target: %TARGET_OS%-%TARGET_CPU%
 echo.
 
 echo [1/4] Compiling host resource and help compilers (RCP, TVHC, MKRES)...
+fpc -O2 -Xs -FU"%HOST_DIR%" -o"%HOST_DIR%\mkres.exe" src\pascal\MKRES.PAS
+if errorlevel 1 exit /b 1
+rem RCP is compiled from the units of dn, and some of them need the fonts
+"%HOST_DIR%\mkres.exe" --fonts RESOURCE/FONTS src/pascal/embedded_fonts.inc
+if errorlevel 1 exit /b 1
 if not exist "%HOST_DIR%\rcp.exe" (
     fpc %FPC_COMMON% -FU"%HOST_DIR%" -o"%HOST_DIR%\rcp.exe" src\pascal\RCP.PAS
     if errorlevel 1 exit /b 1
@@ -58,8 +63,6 @@ if not exist "%HOST_DIR%\tvhc.exe" (
     fpc %FPC_COMMON% -FU"%HOST_DIR%" -o"%HOST_DIR%\tvhc.exe" src\pascal\TVHC.PAS
     if errorlevel 1 exit /b 1
 )
-fpc -O2 -Xs -FU"%HOST_DIR%" -o"%HOST_DIR%\mkres.exe" src\pascal\MKRES.PAS
-if errorlevel 1 exit /b 1
 
 echo [2/4] Compiling English and Russian resources (.DLG, .LNG, .HLP)...
 "%HOST_DIR%\rcp.exe"
@@ -71,8 +74,6 @@ if errorlevel 1 exit /b 1
 
 echo [3/4] Embedding resources into monolithic Pascal include...
 "%HOST_DIR%\mkres.exe" build src/pascal/embedded_resources.inc
-if errorlevel 1 exit /b 1
-"%HOST_DIR%\mkres.exe" --fonts RESOURCE/FONTS src/pascal/embedded_fonts.inc
 if errorlevel 1 exit /b 1
 
 echo [4/4] Compiling monolithic binary (%OUT_BIN%)...
