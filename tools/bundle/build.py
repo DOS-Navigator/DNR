@@ -19,6 +19,7 @@ that are already there, DNR_DOWNLOADS a folder that already holds some of the fi
 Needed: gcc, make, patch, git, tar, meson, ninja, and cargo with rustup for the two targets without fd releases.
 """
 import hashlib
+import http.client
 import importlib.util
 import os
 import re
@@ -26,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -138,8 +140,16 @@ def fetch(name):
         print("downloading", url + name, flush=True)
         path.parent.mkdir(parents=True, exist_ok=True)
         req = urllib.request.Request(url + name, headers={"User-Agent": "Wget/1.21"})
-        with urllib.request.urlopen(req, timeout=180) as r:
-            data = r.read()
+        for wait in (5, 20, 60, 0):     # a server can be busy for a moment
+            try:
+                with urllib.request.urlopen(req, timeout=180) as r:
+                    data = r.read()
+                break
+            except (OSError, http.client.HTTPException) as e:
+                if not wait or getattr(e, "code", 500) in (403, 404, 410):
+                    raise
+                print(f"{e}, trying again in {wait} s", flush=True)
+                time.sleep(wait)
         if hashlib.sha256(data).hexdigest() != sha:
             sys.exit(f"{name}: SHA-256 does not match")
         path.write_bytes(data)
