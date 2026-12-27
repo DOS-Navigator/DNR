@@ -55,6 +55,7 @@ mod song;
 mod tables;
 mod tags;
 mod tools;
+mod wasi;
 
 use std::cell::UnsafeCell;
 

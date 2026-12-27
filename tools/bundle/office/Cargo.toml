@@ -67,7 +67,14 @@ md-5 = { version = "0.11", default-features = false }
 sha1 = { version = "0.11", default-features = false }
 sha2 = { version = "0.11", default-features = false }
 rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
-wasmi = { version = "2.0.6", default-features = false, features = ["std"] }
+libc = "0.2"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+webpki-root-certs = "1"
+wasmi = { version = "2.0.6", default-features = false, features = ["std", "validate", "portable-dispatch"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Threading"] }
 
 [profile.release]
 opt-level = "s"
@@ -104,6 +111,15 @@ opt-level = 3
 [profile.release.package.tiny-skia]
 opt-level = 3
 [profile.release.package.tiny-skia-path]
+opt-level = 3
+
+[profile.release.package.wasmi]
+opt-level = 3
+[profile.release.package.wasmi_core]
+opt-level = 3
+[profile.release.package.wasmi_ir]
+opt-level = 3
+[profile.release.package.wasmi_collections]
 opt-level = 3
 
 [workspace]

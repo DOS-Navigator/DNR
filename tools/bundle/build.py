@@ -525,6 +525,7 @@ def build_exiftool(name, t, out, zigexe):
 
 # ---- ELinks
 
+ELINKS_THREAD = "start_thread(void (*fn)(void *, int), void *ptr, int l)\n{\n	ELOG\n"
 ELINKS_OPTIONS = {
     # what it can do
     "cookies": True, "formhist": True, "globhist": True, "bookmarks": True, "css": True, "ftp": True,
@@ -543,8 +544,6 @@ ELINKS_CHANGES = [
      "	if (!par_elformat.align) par_elformat.align = default_align;\n	elformat.style.attr |= AT_BOLD;\n"),
     ("meson.build", "if conf_data.get('CONFIG_GNUTLS') or conf_data.get('CONFIG_OPENSSL')", "if true"),
     ("meson.build", "if conf_data.get('CONFIG_GZIP')\n    zdeps", "if false\n    zdeps"),  # it is on the command line
-    # A whole TLS record must fit. select() does not tell about what is left of one.
-    ("src/network/socket.c", "	if (!rb->freespace) {", "	if (rb->freespace < (socket->ssl ? 16384 : 1)) {"),
     ("src/network/state.h", "	S_NO_FORCED_DNS		= -100019,\n",
      "	S_NO_FORCED_DNS		= -100019,\n	S_SSL_WRONG_NAME	= -100020,\n"
      "	S_SSL_EXPIRED		= -100021,\n	S_SSL_UNTRUSTED		= -100022,\n"),
@@ -556,17 +555,7 @@ ELINKS_CHANGES = [
 	{S_SSL_UNTRUSTED,	N_("The certificate of this site was not issued by anyone this computer trusts.\\n"
 				"Someone may be intercepting the connection.")},
 """),
-    # Windows with the headers that Zig has: one is missing, others clash with macros of ELinks
-    ("src/osdep/win32/win32.c", "#include <fcntl.h>\n", "#include <errno.h>\n#include <fcntl.h>\n"),
     ("src/protocol/map.cpp", '#ifdef HAVE_CONFIG_H\n', '#include <list>\n#include <map>\n#include <string>\n\n#ifdef HAVE_CONFIG_H\n'),
-    # file:///C:/folder is the form that everything else on Windows uses
-    ("src/protocol/uri.c", "		const char *pos;\n\n		assertm(!wants(URI_FILENAME)", """		const char *pos;
-
-#ifdef CONFIG_OS_WIN32
-		if (uri->protocol == PROTOCOL_FILE && uri->datalen > 2 && filename[0] == '/' && filename[2] == ':')
-			filename++;
-#endif
-		assertm(!wants(URI_FILENAME)"""),
     # a folder that is named in full needs no HOME, which Windows does not have
     ("src/config/home.c", '	pa = get_cmd_opt_str("config-dir");\n', """	pa = get_cmd_opt_str("config-dir");
 	if (pa && *pa) {
@@ -591,6 +580,27 @@ ELINKS_CHANGES = [
     ("src/config/options.inc", '"type", OPT_ZERO, 0, 5, 0,', '"type", OPT_ZERO, 0, 5, 2,'),
     ("src/config/options.inc", '"utf_8_io", OPT_ZERO, 0,', '"utf_8_io", OPT_ZERO, 1,'),
     ("src/config/options.inc", '"colors", OPT_ZERO, 0, COLOR_MODES - 1, 0,', '"colors", OPT_ZERO, 0, COLOR_MODES - 1, 3,'),
+    # what dn does for it, see wasm/dnr_wasm.h
+    ("meson.build", "compiler.has_header('sys/un.h')", "false"),   # for windows that share one program
+    ("meson.build", "compiler.has_header('sys/eventfd.h')", "false"),
+    ("src/network/dns.c", "	dnsquery->h = start_thread(async_dns_writer, dnsquery->name,\n"
+     "				   strlen(dnsquery->name) + 1);", "	dnsquery->h = dnr_lookup(dnsquery->name);"),
+    ("src/network/dns.c", '	if (!force_async && !get_opt_bool("connection.async_dns", NULL)) {', "	if (0) {"),
+    ("src/osdep/osdep.c", ELINKS_THREAD + "	int p[2];\n	pid_t pid;\n", ELINKS_THREAD +
+     "	/* only for programs: how to run it, the command, and a file to delete */\n"
+     "	char *path = (char *)ptr;\n\n"
+     "	return dnr_run(path + 1, path[0] == TERM_EXEC_BG, path + strlen(path + 1) + 2);\n}\n\n"
+     "#if 0\n	int p[2];\n	pid_t pid;\n"),
+    ("src/osdep/osdep.c", "	close(p[1]);\n	return p[0];\n}\n\n#endif\n\n#endif\n",
+     "	close(p[1]);\n	return p[0];\n}\n#endif\n\n#endif\n\n#endif\n"),
+    ("src/terminal/terminal.c", "#ifndef NO_FORK_ON_EXIT", "#if 0"),
+    # WebAssembly calls a function only with the parameters that it has
+    ("src/network/connection.c", "int\nregister_check_queue(void)\n",
+     "static void\ncheck_queue_later(void *nothing)\n{\n	check_queue();\n}\n\nint\nregister_check_queue(void)\n"),
+    ("src/network/connection.c", "register_bottom_half(check_queue, NULL)", "register_bottom_half(check_queue_later, NULL)"),
+    # rights and owners of files, which it does not get to see
+    ("src/osdep/unix/sysinfo.h", "#define FS_UNIX_RIGHTS\n", ""),
+    ("src/osdep/unix/sysinfo.h", "#define FS_UNIX_USERS\n", ""),
 ]
 
 
@@ -618,16 +628,16 @@ esac
 exec "%s" %s -target %s "$@\""""
 
 
-def build_elinks(name, t, out, zigexe):
-    base = WORK / f"elinks-{name}"
-    src = base / "src"
-    win, mac = "windows" in t.zig, "macos" in t.zig
-    cc = script(WORK / "cc" / (name + "-elinks"), ZIG_FOR_MESON % ((zigexe, "cc", t.zig + " -Wno-date-time") * 2))
-    cxx = script(WORK / "cc" / (name + "-elinks++"), ZIG_FOR_MESON % ((zigexe, "c++", t.zig) * 2))
-    ar = script(WORK / "cc" / (name + "-ar"), f'exec "{zigexe}" ar "$@"')
+def build_elinks(zigexe, base):
+    """One file for all systems: it is WebAssembly, which dn runs. See tools/bundle/office/src/wasi.rs."""
+    src, shim = base / "src", HERE / "elinks/wasm"
+    target = "wasm32-wasi -Wno-date-time -D_GNU_SOURCE -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_GETPID " \
+             f"-D_WASI_EMULATED_PROCESS_CLOCKS -I{shim} -include {shim}/dnr_wasm.h"
+    cc = script(WORK / "cc/elinks", ZIG_FOR_MESON % ((zigexe, "cc", target) * 2))
+    cxx = script(WORK / "cc/elinks++", ZIG_FOR_MESON % ((zigexe, "c++", target + " -fno-exceptions") * 2))
+    ar = script(WORK / "cc/elinks-ar", f'exec "{zigexe}" ar "$@"')
     fresh(base / "build")
     shutil.rmtree(src, ignore_errors=True)
-    tls = unpack(f"mbedtls-{MBEDTLS}.tar.bz2", base / "mbedtls")
     z = unpack(f"zlib-{ZLIB}.tar.xz", base / "zlib")
     unpack(f"elinks-{ELINKS}.tar.xz", src)
 
@@ -638,65 +648,36 @@ def build_elinks(name, t, out, zigexe):
         (src / f).write_text(text.replace(old, new), "utf-8")
     for f in (HERE / "elinks").glob("*.[ch]"):
         shutil.copy2(f, src / ("src/viewer/dump" if "dump" in f.name else "src/network/ssl") / f.name)
-    pem = fetch(f"cacert-{CACERT}.pem").read_bytes() + b"\0"
-    (src / "src/network/ssl/dnr_ca.c").write_text(
-        "#include <stddef.h>\nextern const unsigned char dnr_ca_pem[];\nextern const size_t dnr_ca_pem_size;\n"
-        "const unsigned char dnr_ca_pem[] = {" + ",".join(map(str, pem)) + "};\nconst size_t dnr_ca_pem_size = sizeof(dnr_ca_pem);\n")
-    (src / "src/network/ssl/meson.build").write_text("srcs += files('ssl.c', 'socket.c', 'dnr_ca.c')\n")
+    (src / "src/network/ssl/meson.build").write_text("srcs += files('dnr_tls.c')\n")
 
-    libs = [static_lib(cc, zigexe, base / "libmbedtls.a", sorted((tls / "library").glob("*.c")),
-                       ["-I", tls / "include", "-I", tls / "library",
-                        *(["-include", "strings.h"] if "freebsd" in t.zig else [])]),  # explicit_bzero
-            static_lib(cc, zigexe, base / "libz.a", sorted(z.glob("*.c")), ["-I", z, *([] if win else ["-DHAVE_UNISTD_H"])])]
-    link = ["-s", *(["-lws2_32"] if win else [])]
-    system, cpu = ("windows" if win else "darwin" if mac else "freebsd" if "freebsd" in t.zig else "linux"), t.zig.split("-")[0]
+    libs = [static_lib(cc, zigexe, base / "libdnr.a", [shim / "dnr_wasm.c"], []),
+            static_lib(cc, zigexe, base / "libz.a", sorted(z.glob("*.c")), ["-I", z, "-DHAVE_UNISTD_H"])]
+    link = [*libs, "-lwasi-emulated-signal", "-lwasi-emulated-getpid", "-lwasi-emulated-process-clocks", "-s",
+            "-Wl,-z,stack-size=4194304"]
 
     def args(a):
         return "[" + ", ".join(f"'{x}'" for x in a) + "]"
 
-    if win:
-        # file names in UTF-8, whatever the language of the system
-        shutil.copy2(HERE / "elinks/elinks.manifest", base)
-        (base / "elinks.rc").write_text('1 24 "elinks.manifest"\n')
-        run([zigexe, "rc", "elinks.rc", "elinks.res"], cwd=base)
-        libs.append(base / "elinks.res")
-
-    # only for the program itself: Meson links some two hundred others to find out what there is
-    f = src / "src/meson.build"
-    f.write_text(f.read_text().replace("link_args: static_link_args,", "link_args: static_link_args + " +
-                                       args([*libs, *(["-lbcrypt", "-lcrypt32"] if win else [])]) + ","))
     (base / "cross.txt").write_text(f"""[binaries]
 c = '{cc}'
 cpp = '{cxx}'
 ar = '{ar}'
 strip = 'true'
 [built-in options]
-c_args = {args(["-I" + str(tls / "include"), "-I" + str(z), "-O2"])}
+c_args = {args(["-I" + str(z), "-O2"])}
+cpp_args = {args(["-O2"])}
 c_link_args = {args(link)}
 cpp_link_args = {args(link)}
 [host_machine]
-system = '{system}'
-cpu_family = '{"ppc64" if "powerpc" in cpu else cpu}'
-cpu = '{cpu}'
+system = 'linux'
+cpu_family = 'wasm32'
+cpu = 'wasm32'
 endian = 'little'
 """)
-    options = dict(ELINKS_OPTIONS, **({"static": False} if mac or "freebsd" in t.zig else {}), **({"win32-vt100-native": True} if win else {}))
     run(["meson", "setup", base / "build", src, "--cross-file", base / "cross.txt", "--prefix=/dnr", "--buildtype=plain",
-         "--wrap-mode=nodownload", *[f"-D{k}={str(v).lower()}" for k, v in options.items()]], log=WORK / f"elinks-{name}-setup.log")
-    run(["ninja", "-l", os.cpu_count(), "-C", base / "build", "src/elinks" + t.exe], log=WORK / f"elinks-{name}.log")
-    shutil.copy2(base / "build/src" / ("elinks" + t.exe), out / ("elinks" + t.exe))
-    if name == "linux-x86_64":
-        page = base / "test.html"
-        page.write_text("<title>T</title><p>One <a href='https://example.com/'>two</a>")
-        if "One [1]two" not in run([out / "elinks", "-no-home", "-dump", "1", page]):
-            sys.exit("ELinks does not run")
-    licences(out, (f"ELinks {ELINKS}, changed to use Mbed TLS", "https://github.com/rkd77/elinks/releases/tag/"
-                   f"v{ELINKS}, with the changes in tools/bundle of DNR, https://github.com/DOS-Navigator/DNR", [src / "COPYING"]),
-             (f"Mbed TLS {MBEDTLS}, part of ELinks, here under the GPL, version 2", "https://github.com/Mbed-TLS/mbedtls", []),
-             (f"zlib {ZLIB}, part of ELinks", "https://zlib.net", [z / "LICENSE"]),
-             (f"List of certificate authorities by Mozilla, {CACERT}, under the MPL 2.0, https://mozilla.org/MPL/2.0/",
-              "https://curl.se/docs/caextract.html", []))
-    return ["@elinks" + t.exe]
+         "--wrap-mode=nodownload", *[f"-D{k}={str(v).lower()}" for k, v in ELINKS_OPTIONS.items()]], log=WORK / "elinks-setup.log")
+    run(["ninja", "-k", "0", "-l", os.cpu_count(), "-C", base / "build", "src/elinks"], log=WORK / "elinks.log")
+    return base / "build/src/elinks"
 
 
 # ---- Himalaya

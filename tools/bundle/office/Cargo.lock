@@ -669,12 +669,15 @@ dependencies = [
  "flate2",
  "himalaya",
  "image",
+ "libc",
  "md-5",
  "moxcms",
  "office_oxide",
  "pimalaya-cli",
  "resvg",
  "rusqlite",
+ "rustls",
+ "rustls-native-certs",
  "sha1",
  "sha2",
  "simd-cpu",
@@ -719,6 +722,8 @@ dependencies = [
  "tree-sitter-yaml",
  "tree-sitter-zig",
  "wasmi",
+ "webpki-root-certs",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
