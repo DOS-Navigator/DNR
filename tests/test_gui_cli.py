@@ -137,7 +137,9 @@ class Tools(Case):
         return p.stdout.decode("utf-8")
 
     def title(self, path):
-        return json.loads(self.exif("-j", "-Title", self.l / path))[0].get("Title", "")
+        # nothing comes back in the moment in which the file is replaced
+        said = self.exif("-j", "-Title", self.l / path)
+        return json.loads(said)[0].get("Title", "") if said.strip() else None
 
 
 class Tags(Tools):
@@ -2499,7 +2501,8 @@ class SongMoves(Songs):
 
 
 class Loudspeakers(Songs):
-    """The way to real loudspeakers, as far as a computer without them has it: a PulseAudio server that swallows the sound."""
+    """The way to real loudspeakers, as far as a computer without them has it: a PulseAudio server that swallows the sound.
+    Its device takes a little at a time, as a real one does; without the last word it would take two seconds at once."""
 
     def test_pulse(self):
         if not sys.platform.startswith("linux") or not shutil.which("pulseaudio"):
@@ -2509,7 +2512,7 @@ class Loudspeakers(Songs):
         at.mkdir(mode=0o700)
         env = dict(os.environ, XDG_RUNTIME_DIR=str(at), PULSE_RUNTIME_PATH=str(at), PULSE_STATE_PATH=str(at), PULSE_COOKIE=str(at / "cookie"), HOME=str(at))
         server = subprocess.Popen(["pulseaudio", "-n", "--daemonize=no", "--use-pid-file=no", "--exit-idle-time=-1", "--log-target=file:%s/log" % at,
-                                   "-L", "module-native-protocol-unix socket=%s/native" % at, "-L", "module-null-sink"], env=env)
+                                   "-L", "module-native-protocol-unix socket=%s/native" % at, "-L", "module-null-sink norewinds=1"], env=env)
         self.addCleanup(server.wait, 20)
         self.addCleanup(server.terminate)
         for _ in range(200):
@@ -2526,7 +2529,7 @@ class Loudspeakers(Songs):
             time.sleep(1.5)
             s, late = self.state(e), time.time() - begin
             begin += late
-            self.assertTrue(late - 1 < float(s["at"]) <= late + 0.15, (s, late))
+            self.assertTrue(late - 0.6 < float(s["at"]) <= late + 0.1, (s, late))
             time.sleep(1)
             t = self.state(e)
             self.assertAlmostEqual(float(t["at"]) - float(s["at"]), time.time() - begin, delta=0.3)
@@ -2629,8 +2632,10 @@ class TuiSongs(InTerminal, Songs):
         self.album(words=False)
         s = self.open_(F3, "Music - 3 of 3", name="3")
         s.until(lambda: re.search(r"0:0\d .* 0:20 +\u2502", str(s.screen)))
-        s.send("\x1b[<0;20;25M\x1b[<0;20;25m")
-        s.until(lambda: re.search(r"0:0[5-9] .* 0:20", str(s.screen)))
+        begin = time.time()
+        s.send("\x1b[<0;27;25M\x1b[<0;27;25m")
+        s.until(lambda: re.search(r"0:1\d .* 0:20", str(s.screen)))
+        self.assertLess(time.time() - begin, 8, "it came there by itself")
         s.send("\x1b[<0;60;3M\x1b[<0;60;3m\x1b[<0;60;3M\x1b[<0;60;3m")
         s.until("Music - 2 of 3")
         s.send("\x1b")

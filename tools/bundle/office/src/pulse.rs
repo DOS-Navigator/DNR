@@ -1,7 +1,7 @@
 //! Sound on Linux: the native protocol of PulseAudio, which PipeWire speaks too, over its socket.
 //!
 //! The program is static and has one thread, so libpulse is out of the question. A message is a head
-//! of five numbers and, for commands, values that each begin with a letter for their kind. Version 13
+//! of five numbers and, for commands, values that each begin with a letter for their kind. Version 14
 //! is spoken, which every server knows since 2009.
 
 use std::io::{ErrorKind, Read, Write};
@@ -139,6 +139,9 @@ pub struct Pulse {
     heard: (f64, Instant),
     running: bool,
     paused: bool,
+    /// it is stopped until enough was sent, and since when there is something
+    held: bool,
+    since: Option<Instant>,
     /// the question about the time that is on its way: its tag, and `sent` then
     asked: Option<(u32, u64)>,
     last: Instant,
@@ -210,12 +213,14 @@ impl Pulse {
             heard: (0.0, Instant::now()),
             running: false,
             paused: false,
+            held: true,
+            since: None,
             asked: None,
             last: Instant::now(),
             lost: None,
         };
         p.line.calm(true).map_err(|e| e.to_string())?;
-        p.ask(8, |s| s.n(13).bytes(&cookie()))?;
+        p.ask(8, |s| s.n(14).bytes(&cookie()))?;
         let names = [("application.name", "DOS Navigator"), ("application.id", "dn"), ("application.icon_name", "multimedia-player"), ("media.role", "music")];
         p.ask(9, |s| s.names(&names))?;
         let float = if cfg!(target_endian = "big") { 6 } else { 5 };
@@ -226,12 +231,13 @@ impl Pulse {
             s.0.extend([b'm', 2, 1, 2]);
             s = s.n(u32::MAX);
             s.0.push(b'N');
-            // at most, not paused, two seconds ahead, start with the first sound, ask as you like
-            s = s.n(u32::MAX).yes(false).n(bytes * 2).n(FRAME as u32).n(u32::MAX).n(0).loud(loudness(volume));
+            // at most, stopped (see `release`), two seconds ahead, start with the first sound, and ask for a tenth
+            // of a second at a time: with the last word below that is also what the device gets at once
+            s = s.n(u32::MAX).yes(true).n(bytes * 2).n(FRAME as u32).n(rate / 10 * FRAME as u32).n(0).loud(loudness(volume));
             for _ in 0..9 {
                 s = s.yes(false);
             }
-            s.names(&[("media.name", "Music"), ("media.role", "music")])
+            s.names(&[("media.name", "Music"), ("media.role", "music")]).yes(true).yes(true)
         })?;
         let mut t = Told(&answer);
         (p.stream, p.input, p.want) = (|| Some((t.n()?, t.n()?, t.n()? as usize)))().ok_or(odd)?;
@@ -369,6 +375,26 @@ impl Pulse {
         self.push();
     }
 
+    /// A device may take a second of sound at once. With less there it would fill up with silence, and
+    /// tell a wrong time until it notices: so it begins when all was sent that it wants, or no more came.
+    fn release(&mut self) {
+        let full = self.want < 4096 * FRAME;
+        if self.held && !self.paused && self.since.is_some_and(|t| full || t.elapsed() > Duration::from_millis(100)) {
+            self.held = false;
+            self.cork(false);
+        }
+    }
+
+    fn cork(&mut self, on: bool) {
+        self.heard = (self.now(), Instant::now());
+        self.running = false;
+        // an answer that is on its way tells of before
+        self.asked = None;
+        let stream = self.stream;
+        self.command(41, |s| s.n(stream).yes(on));
+        self.push();
+    }
+
     /// How many pairs were heard, as far as it can be known
     fn now(&self) -> f64 {
         let since = if self.running { self.heard.1.elapsed().as_secs_f64() * self.rate } else { 0.0 };
@@ -389,7 +415,7 @@ impl Pulse {
             let waiting = left.max(0) as f64 / FRAME as f64 + device as f64 / 1e6 * self.rate;
             // some devices guess, and then correct themselves: time stands still then, but never goes back
             // and none plays faster than time goes: what is ahead of that is not known to the device yet
-            let most = self.heard.0 + (self.heard.1.elapsed().as_secs_f64() + 0.01) * self.rate;
+            let most = self.heard.0 + self.heard.1.elapsed().as_secs_f64() * 1.1 * self.rate;
             let (was, is) = (self.now(), (sent as f64 - waiting).clamp(0.0, most));
             let back = was - is > self.rate / 20.0;
             self.running = running && !self.paused && !back;
@@ -406,6 +432,7 @@ fn loudness(v: f32) -> u32 {
 impl Out for Pulse {
     fn room(&mut self) -> usize {
         self.talk();
+        self.release();
         // not more in our own hands than a moment's worth
         if self.go.len() - self.gone > 1 << 18 { 0 } else { (self.want / FRAME).min(4096) }
     }
@@ -416,33 +443,35 @@ impl Out for Pulse {
         self.go.extend(sound.iter().flat_map(|s| s.to_ne_bytes()));
         self.want = self.want.saturating_sub(len);
         self.sent += sound.len() as u64 / 2;
+        self.since.get_or_insert_with(Instant::now);
         self.push();
     }
 
     fn waiting(&mut self) -> f64 {
         self.talk();
+        self.release();
         self.sent as f64 - self.now()
     }
 
     fn pause(&mut self, on: bool) -> bool {
         self.talk();
-        self.heard = (self.now(), Instant::now());
         self.paused = on;
-        self.running = false;
-        // an answer that is on its way tells of before
-        self.asked = None;
-        let stream = self.stream;
-        self.command(41, |s| s.n(stream).yes(on));
-        self.push();
+        if self.held {
+            self.release();
+        } else {
+            self.cork(on);
+        }
         true
     }
 
     fn flush(&mut self) {
+        if !self.held {
+            self.cork(true);
+        }
+        (self.held, self.since) = (true, None);
         let stream = self.stream;
         self.command(42, |s| s.n(stream));
         self.heard = (self.sent as f64, Instant::now());
-        self.running = false;
-        self.asked = None;
         self.push();
     }
 
