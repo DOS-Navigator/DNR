@@ -48,9 +48,13 @@
 //   save PATH
 //   picture PATH                 from here on until another one is opened, about, view, change,
 //                                back, again and write are the requests, see there too
+//   music PATH and others        plays songs, see ../office/src/music.rs. "music-cover PATH" is
+//                                like picture. One engine does this all the time and others show
+//                                documents, so the music goes on.
 //   sheets, widths, cells, cell, look, copy, sum, edge
 //                                of a workbook, see ../office/src/lib.rs
 //
+#include <errno.h>
 #include <locale.h>
 #include <math.h>
 #include <signal.h>
@@ -69,7 +73,6 @@
 #ifdef __FreeBSD__
 #include <cpuid.h>
 #include <elf.h>
-#include <errno.h>
 #include <pthread.h>
 #endif
 #ifdef _WIN32
@@ -77,6 +80,9 @@
 
 #include <fcntl.h>
 #include <io.h>
+#else
+#include <poll.h>
+#include <unistd.h>
 #endif
 #ifdef __APPLE__
 #include <pthread.h>
@@ -98,6 +104,7 @@
 
 // ../office/src/lib.rs
 extern "C" int dnr_office_ask(const char* line, size_t size, const uint8_t** out, size_t* out_size);
+extern "C" int dnr_office_tick();
 
 namespace {
 
@@ -1386,7 +1393,8 @@ bool answer(const string& line) {
   static const char* kOffice[] = {"sheets", "widths", "cells", "cell", "look", "copy", "sum", "edge"};
   string first = line.substr(0, line.find('\t'));
   if (first == "office") return do_office(line);
-  if (first == "picture") return do_picture(line);
+  if (first == "picture" || first == "music-cover") return do_picture(line);
+  if (first.compare(0, 5, "music") == 0) return ask_office(line, &out);
   if (picture && first != "open" && first != "new") return ask_office(line, &out);
   for (const char* v : kOffice)
     if (first == v) return sheets ? ask_office(line, &out) : fail("this is not a workbook");
@@ -1419,6 +1427,41 @@ bool answer(const string& line) {
   return fail("this request is not known");
 }
 
+// Waits for the next line, and keeps the music going. False when dn is gone.
+bool next_line(string* line) {
+  static char buffer[4096];
+  static size_t at, size;
+  line->clear();
+  for (;;) {
+    while (at < size) {
+      char c = buffer[at++];
+      if (c == '\n') return true;
+      *line += c;
+    }
+    for (int wait; (wait = dnr_office_tick()) >= 0;) {
+#ifdef _WIN32
+      HANDLE in = reinterpret_cast<HANDLE>(_get_osfhandle(0));
+      DWORD there = 0;
+      bool good = true;
+      for (ULONGLONG until = GetTickCount64() + wait;; Sleep(5)) {
+        good = PeekNamedPipe(in, nullptr, 0, nullptr, &there, nullptr);
+        if (!good || there || GetTickCount64() >= until) break;
+      }
+      if (!good || there) break;
+#else
+      pollfd p = {0, POLLIN, 0};
+      if (poll(&p, 1, wait) > 0) break;
+#endif
+    }
+    int n;
+    do n = static_cast<int>(read(0, buffer, sizeof buffer));
+    while (n < 0 && errno == EINTR);
+    if (n <= 0) return false;
+    at = 0;
+    size = n;
+  }
+}
+
 int engine_main() {
   // Free Pascal turns a crash into a message; here it just ends the process
   signal(SIGFPE, SIG_DFL);
@@ -1441,11 +1484,7 @@ int engine_main() {
 #endif
   FPDF_InitLibraryWithConfig(&config);
   string line;
-  for (;;) {
-    int c;
-    line.clear();
-    while ((c = getchar()) != EOF && c != '\n') line += static_cast<char>(c);
-    if (c == EOF) break;
+  while (next_line(&line)) {
     if (line.empty()) continue;
     out.clear();
     bool ok = answer(line);

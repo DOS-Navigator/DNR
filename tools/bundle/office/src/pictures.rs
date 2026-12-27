@@ -278,14 +278,18 @@ impl Picture {
             return Err("it is too large".into());
         }
         let data = std::fs::read(path).map_err(|e| e.to_string())?;
-        let ext = Path::new(path).extension().unwrap_or_default().to_string_lossy().to_lowercase();
+        Picture::of(data, &Path::new(path).extension().unwrap_or_default().to_string_lossy().to_lowercase())
+    }
+
+    /// From the bytes of a file, and the end of its name when that is known
+    pub fn of(data: Vec<u8>, ext: &str) -> Sure<Picture> {
         if ext == "svg" || ext == "svgz" {
             return Picture::of_drawing(drawing(&data)?);
         }
         let mut r = ImageReader::new(Cursor::new(&data[..])).with_guessed_format().map_err(|e| e.to_string())?;
         if r.format().is_none() {
             // some kinds have no mark at the beginning
-            r.set_format(ImageFormat::from_extension(&ext).ok_or("dn does not know this kind of picture")?);
+            r.set_format(ImageFormat::from_extension(ext).ok_or("dn does not know this kind of picture")?);
         }
         let format = r.format().ok_or("dn does not know this kind of picture")?;
         let moving = moving(format, &data);

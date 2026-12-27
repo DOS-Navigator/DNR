@@ -697,6 +697,12 @@ const
     ('Ctrl+Z  Ctrl+Y', 'Undo, redo'), ('F2', 'Save'),
     ('Shift+F2', 'Save under another name'), ('F8', 'White, black or plain background'),
     ('Enter', 'Stop or play a moving one'));
+  Songs: array[0..9] of array[0..1] of AnsiString = (
+    ('Space', 'Play or pause'), ('Enter', 'Play the chosen song'),
+    ('Ctrl+Left  Right', 'Previous or next song'), ('Left  Right', 'Back or ahead 10 seconds'),
+    ('+  -', 'Louder or quieter'), ('F8', 'In order, repeat, mixed'),
+    ('Esc', 'Back; the music goes on'), ('F3', 'On a song: play its folder'),
+    ('Ctrl+F11', 'The player, from the panels'), ('Shift+F11  Alt+F11', 'Play or pause, next song'));
 var
   R: TRect;
   G, I, X, Y, CW, Cols, ColN, H_, YTop, MaxY, Need: Integer;
@@ -775,6 +781,16 @@ var
     Inc(Y, D(14));
   end;
 
+  procedure Songs_;
+  var
+    N: Integer;
+  begin
+    Fit_(Length(Songs));
+    Title('In music');
+    for N := 0 to High(Songs) do Row(KeyName(Songs[N][0]), Songs[N][1]);
+    Inc(Y, D(14));
+  end;
+
 begin
   R := Sheet(D(1120), D(760), 0.5);
   C.Icon(icKey, R.X + D(24), R.Y + D(20), D(24), T.Text);
@@ -796,6 +812,7 @@ begin
   if Screen = scPdf then Paper_;
   if Screen = scSheet then Book_;
   if Screen = scPics then Pics_;
+  if Screen = scMusic then Songs_;
   Title('Moving around');
   for I := 0 to High(Basic) do Row(Basic[I][0], Basic[I][1]);
   Inc(Y, D(14));
@@ -814,6 +831,7 @@ begin
   if Screen <> scPdf then Paper_;
   if Screen <> scSheet then Book_;
   if Screen <> scPics then Pics_;
+  if Screen <> scMusic then Songs_;
   if Y > MaxY then MaxY := Y;
   { never scroll past the end }
   if (HelpTop > 0) and (MaxY < R.Y + R.H - D(60)) then Dec(HelpTop);

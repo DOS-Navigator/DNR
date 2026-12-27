@@ -7,6 +7,7 @@ a script, so this suite works on any OS, over ssh and in CI without a display.
 
   python tests/test_gui_cli.py [path/to/dn] [-v] [-k NAME]
 """
+import array
 import atexit
 import codecs
 import email
@@ -17,6 +18,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -31,6 +33,7 @@ import mailserver
 import offices
 import pdfs
 import pictures
+import songs
 from pictures import BLACK, BLUE, GREEN, RED, WHITE
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -135,7 +138,9 @@ class Tools(Case):
         return p.stdout.decode("utf-8")
 
     def title(self, path):
-        return json.loads(self.exif("-j", "-Title", self.l / path))[0].get("Title", "")
+        # nothing comes back in the moment in which the file is replaced
+        said = self.exif("-j", "-Title", self.l / path)
+        return json.loads(said)[0].get("Title", "") if said.strip() else None
 
 
 class Tags(Tools):
@@ -267,6 +272,17 @@ class Unpacking(Tools):
     def test_works_when_the_cache_cannot_be_used(self):
         (self.tmp / "file").write_text("not a folder")
         self.search(self.tmp / "file")
+
+    @unittest.skipUnless(WIN, "only Windows keeps others out of an open file")
+    def test_waits_for_a_virus_scanner(self):
+        """It may still read what was just unpacked, and the program cannot be started meanwhile."""
+        import _winapi
+        self.search()
+        h = _winapi.CreateFile(str(self.cached("fd") / "fd.exe"), _winapi.GENERIC_READ, 0, 0, _winapi.OPEN_EXISTING, 0, 0)
+        t = threading.Timer(1, _winapi.CloseHandle, [h])
+        t.start()
+        self.addCleanup(t.join)
+        self.search()
 
     @unittest.skipIf(WIN, "Unix permissions")
     def test_others_cannot_write_there(self):
@@ -2340,6 +2356,375 @@ class TuiPictures(InTerminal, Pictures):
         s.send("\x1b")
         s.until(lambda: s.shows("F10"))
         self.assertTrue(s.close())
+
+class Songs(Case):
+    """Songs made by songs.py. What dn plays goes to a file and not to the loudspeakers, as many times faster as it says."""
+    SPEED = 1
+
+    def setUp(self):
+        super().setUp()
+        if "symphonia" not in subprocess.run([str(DN), "--licenses"], capture_output=True, timeout=60).stdout.decode("utf-8", "replace").lower():
+            self.assertFalse(os.environ.get("DNR_REQUIRE_TOOLS"), "this dn does not play music")
+            self.skipTest("this dn was built without its music player")
+        self.out = self.tmp / "heard"
+        os.environ["DNR_SOUND"] = "test:%d:%s" % (self.SPEED, self.out)
+        self.addCleanup(os.environ.pop, "DNR_SOUND", None)
+
+    def put(self, name, data=None):
+        (self.l / name).write_bytes(data or songs.wav(songs.tones(3)))
+        return self.l / name
+
+    def album(self, seconds=20, words=True):
+        """Three songs with names in the order of their files, and something else between them"""
+        for i, name in enumerate(("One", "Two", "Three")):
+            self.put("%d.flac" % (i + 1), songs.flac(songs.tones(seconds, 8000), 8000, title=name, artist="The Tests", album="Tones", date="2026"))
+        if words:
+            (self.l / "2 words.txt").write_text("not a song")
+
+    def heard(self):
+        a = array.array("f")
+        a.frombytes(self.out.read_bytes())
+        return a
+
+    def log(self):
+        return Path(str(self.out) + ".log").read_text().splitlines()
+
+    @staticmethod
+    def state(e, *a):
+        return dict(x.partition(" ")[::2] for x in e.ask(*(a or ("music-state",))).decode("utf-8").splitlines())
+
+    def end(self, e):
+        for _ in range(600):
+            s = self.state(e)
+            if s["ended"] == "1":
+                return s
+            time.sleep(0.05)
+        raise AssertionError("it does not end: %r" % s)
+
+
+class SongEngine(Songs):
+    SPEED = 20
+
+    def test_without_loss(self):
+        """What is heard is what is in the file, to the last bit."""
+        for rate, name, data in ((44100, "a.wav", songs.wav), (48000, "b.wav", lambda t, r: songs.wav(t, r, 24)), (22050, "c.wav", lambda t, r: songs.wav(t, r, 32)),
+                                 (44100, "d.aiff", songs.aiff), (96000, "e.flac", songs.flac)):
+            t = songs.tones(0.7, rate)
+            self.out.unlink(missing_ok=True)
+            with Engine() as e:
+                s = self.state(e, "music", self.put(name, data(t, rate)))
+                self.assertEqual((name, s["rate"], float(s["long"])), (name, str(rate), 0.7))
+                self.end(e)
+            got = self.heard()
+            self.assertEqual((name, len(got)), (name, 2 * len(t[0])))
+            self.assertLess(max(abs(a - b / 32768) for a, b in zip(got, songs.mixed(t))), 1e-6, name)
+
+    def test_compressed(self):
+        for name, rate in (("tones.mp3", 44100), ("tones.ogg", 44100), ("tones.opus", 48000), ("tones.m4a", 44100)):
+            self.out.unlink(missing_ok=True)
+            with Engine() as e:
+                a = self.state(e, "music-look", songs.SOUNDS / name)
+                self.assertEqual((a["title"], a["artist"], a["album"], a["rate"], a["channels"]), ("Tones", "dn", "Tests", str(rate), "2"), name)
+                self.state(e, "music", songs.SOUNDS / name)
+                self.end(e)
+            got = self.heard()
+            self.assertEqual((name, len(got)), (name, 2 * rate), "what the encoder put before and after it is heard")
+            self.assertEqual((name, round(songs.turns(got, 0, rate)), round(songs.turns(got, 1, rate))), (name, 440, 880))
+            self.assertAlmostEqual((sum(v * v for v in got) / len(got)) ** 0.5, 0.354, delta=0.03, msg=name)
+
+    def test_no_gap(self):
+        one, two = songs.tones(6, 44100), songs.tones(0.9, 44100, 550, 330)
+        with Engine() as e:
+            self.state(e, "music", self.put("a.flac", songs.flac(one)))
+            self.assertEqual(self.state(e, "music-next", self.put("b.wav", songs.wav(two)))["next"], "1")
+            s = self.end(e)
+        self.assertEqual((s["song"], s["long"]), ("2", "0.90"))
+        got, want = self.heard(), songs.mixed(one) + songs.mixed(two)
+        self.assertEqual(len(got), len(want))
+        self.assertLess(max(abs(a - b / 32768) for a, b in zip(got, want)), 1e-6)
+        self.assertEqual(sum(x.startswith("open") for x in self.log()), 1)
+
+    def test_another_rate(self):
+        with Engine() as e:
+            self.state(e, "music", self.put("a.wav", songs.wav(songs.tones(6))))
+            self.state(e, "music-next", self.put("b.wav", songs.wav(songs.tones(0.5, 32000), 32000)))
+            self.assertEqual(self.end(e)["rate"], "32000")
+        self.assertEqual(len(self.heard()), 12 * 44100 + 32000)
+
+    def test_look(self):
+        with Engine() as e:
+            f = self.put("a.flac", songs.flac(songs.tones(0.2), cover=pictures.png(pictures.flag()), title="\u0422\u0443\u043c\u0430\u043d", artist="\u00c5sa", date="1999"))
+            a = self.state(e, "music-look", f)
+            self.assertEqual((a["title"], a["artist"], a["year"], a["long"], a["bits"], a["cover"]), ("\u0422\u0443\u043c\u0430\u043d", "\u00c5sa", "1999", "0.20", "16", "1"))
+            self.assertEqual(self.state(e, "music-cover", f)["size"], "60 40")
+            f = self.put("b.wav", songs.wav(songs.tones(0.2), title="In a wave"))
+            a = self.state(e, "music-look", f)
+            self.assertEqual((a["title"], a["cover"]), ("In a wave", "0"))
+            self.assertFalse(e.send("music-cover", f)[0])
+            (self.l / "Folder.png").write_bytes(pictures.png(pictures.flag(30, 20)))
+            self.assertEqual((self.state(e, "music-look", f)["cover"], self.state(e, "music-cover", f)["size"]), ("1", "30 20"))
+
+    def test_none(self):
+        with Engine() as e:
+            for a in (("music", self.l / "nowhere.mp3"), ("music", self.put("a.mp3", b"This is no song at all. " * 90)), ("music", self.l), ("music-seek", 3)):
+                self.assertFalse(e.send(*a)[0], a)
+            self.assertEqual(self.state(e)["playing"], "0")
+
+    def test_damaged(self):
+        """No file, whatever is in it, makes the engine end."""
+        import random
+        chance = random.Random(7)
+        whole = [songs.wav(songs.tones(0.1)), songs.aiff(songs.tones(0.1)), songs.flac(songs.tones(0.1), cover=pictures.png(pictures.flag()), title="x")]
+        whole += [(songs.SOUNDS / ("tones." + x)).read_bytes() for x in ("mp3", "ogg", "opus", "m4a")]
+        names = ("wav", "aiff", "flac", "mp3", "ogg", "opus", "m4a")
+        with Engine() as e:
+            for i in range(24):
+                for name, data in zip(names, whole):
+                    f = self.put("a." + name, songs.damaged(data, i, chance))
+                    try:
+                        for a in (("music-look", f), ("music-cover", f), ("music", f), ("music-seek", 0.05), ("music-state",)):
+                            e.send(*a)
+                    except AssertionError as x:
+                        (Path(tempfile.gettempdir()) / f.name).write_bytes(f.read_bytes())
+                        raise AssertionError("%s number %d: %s" % (name, i, x))
+
+
+class SongMoves(Songs):
+    """At the speed of music"""
+
+    def test_pause_and_moves(self):
+        with Engine() as e:
+            self.state(e, "music", self.put("a.wav", songs.wav(songs.tones(9, 8000), 8000)), 2)
+            time.sleep(0.4)
+            a = float(self.state(e, "music-pause", 1)["at"])
+            self.assertTrue(2.2 < a < 4, a)
+            time.sleep(0.3)
+            s = self.state(e)
+            self.assertEqual((float(s["at"]), s["playing"]), (a, "0"))
+            self.assertEqual(float(self.state(e, "music-seek", 7)["at"]), 7)
+            self.assertEqual(self.state(e, "music-volume", 30)["volume"], "30")
+            self.state(e, "music-pause", 0)
+            time.sleep(0.5)
+            s = self.state(e)
+            self.assertTrue(7.2 < float(s["at"]) < 9 and s["playing"] == "1", s)
+            self.assertTrue(any(int(x) > 20 for x in s["bands"].split()), "the bars show nothing")
+            self.assertEqual(self.state(e, "music-stop")["playing"], "0")
+        self.assertIn("volume 0.30", " ".join(self.log()))
+
+
+class Loudspeakers(Songs):
+    """The way to real loudspeakers, as far as a computer without them has it: a PulseAudio server that swallows the sound.
+    Its device takes a little at a time, as a real one does; without the last word it would take two seconds at once."""
+
+    def test_pulse(self):
+        if not sys.platform.startswith("linux") or not shutil.which("pulseaudio"):
+            self.skipTest("needs Linux and pulseaudio")
+        os.environ.pop("DNR_SOUND")
+        at = self.tmp / "pulse"
+        at.mkdir(mode=0o700)
+        env = dict(os.environ, XDG_RUNTIME_DIR=str(at), PULSE_RUNTIME_PATH=str(at), PULSE_STATE_PATH=str(at), PULSE_COOKIE=str(at / "cookie"), HOME=str(at))
+        server = subprocess.Popen(["pulseaudio", "-n", "--daemonize=no", "--use-pid-file=no", "--exit-idle-time=-1", "--log-target=file:%s/log" % at,
+                                   "-L", "module-native-protocol-unix socket=%s/native" % at, "-L", "module-null-sink norewinds=1"], env=env)
+        self.addCleanup(server.wait, 20)
+        self.addCleanup(server.terminate)
+        for _ in range(200):
+            if (at / "native").exists():
+                break
+            time.sleep(0.05)
+        for k, v in (("PULSE_SERVER", "unix:%s/native" % at), ("PULSE_COOKIE", str(at / "cookie"))):
+            os.environ[k] = v
+            self.addCleanup(os.environ.pop, k, None)
+        with Engine() as e:
+            begin = time.time()
+            self.state(e, "music", self.put("a.wav", songs.wav(songs.tones(3))))
+            self.state(e, "music-next", self.put("b.wav", songs.wav(songs.tones(3, 48000), 48000)))
+            time.sleep(1.5)
+            s, late = self.state(e), time.time() - begin
+            begin += late
+            self.assertTrue(late - 0.6 < float(s["at"]) <= late + 0.1, (s, late))
+            time.sleep(1)
+            t = self.state(e)
+            self.assertAlmostEqual(float(t["at"]) - float(s["at"]), time.time() - begin, delta=0.3)
+            a = self.state(e, "music-pause", 1)["at"]
+            time.sleep(0.5)
+            self.assertEqual(self.state(e)["at"], a)
+            self.state(e, "music-seek", 2.5)
+            self.state(e, "music-pause", 0)
+            s = self.end(e)
+            self.assertEqual((s["song"], s["rate"], s["problem"]), ("2", "48000", ""))
+
+
+    def test_a_device_that_is_never_empty(self):
+        """After the last sound it goes on with silence, and still says that it has something left to play."""
+        if not sys.platform.startswith("linux"):
+            self.skipTest("needs Linux")
+        os.environ.pop("DNR_SOUND")
+        os.environ["PULSE_SERVER"] = "unix:%s/native" % self.tmp
+        self.addCleanup(os.environ.pop, "PULSE_SERVER")
+        door = socket.socket(socket.AF_UNIX)
+        self.addCleanup(door.close)
+        door.bind(str(self.tmp / "native"))
+        door.listen()
+        server = threading.Thread(target=sound_server, args=(door,), daemon=True)
+        server.start()
+        self.addCleanup(server.join, 10)
+        with Engine() as e:
+            begin = time.time()
+            self.state(e, "music", self.put("a.wav", songs.wav(songs.tones(2, 48000), 48000)))
+            s = self.end(e)
+            self.assertEqual((s["at"], s["problem"]), ("2.00", ""))
+            self.assertTrue(1.9 < time.time() - begin < 4, time.time() - begin)
+
+
+def sound_server(door):
+    """As much of PulseAudio as dn needs, with a device that always holds a quarter of a second. For pairs of 4 bytes at 48000 Hz."""
+    c = door.accept()[0]
+    try:
+        with c, c.makefile("rwb") as s:
+            sound_talk(s)
+    except OSError:
+        pass        # dn has gone
+
+
+def sound_talk(s):
+    num = lambda *v: b"".join(b"L" + struct.pack(">I", x) for x in v)
+    def say(*v, more=b""):
+        s.write(struct.pack(">5I", len(num(*v) + more), 0xFFFFFFFF, 0, 0, 0) + num(*v) + more)
+        s.flush()
+    wrote, asked, played, since = 0, 0, 0.0, None
+    while len(head := s.read(20)) == 20:
+        size, channel = struct.unpack(">2I", head[:8])
+        body = s.read(size)
+        now = time.time()
+        if since is not None:
+            played, since = min(played + (now - since) * 48000 * 8, wrote), now
+        if channel != 0xFFFFFFFF:
+            wrote += size
+            continue
+        what, tag = struct.unpack(">xIxI", body[:10])
+        if what == 3:
+            asked = 48000 * 8 * 2
+            say(2, tag, 7, 8, asked)
+        elif what == 14:
+            read = int(played) // 8 * 8
+            want = read + 48000 * 8 * 2 - asked
+            if want:
+                asked += want
+                say(61, 0xFFFFFFFF, 7, want)
+            say(2, tag, more=b"U" + struct.pack(">Q", 250000) + b"U" + bytes(8) + (b"1" if since and read < wrote else b"0") + (b"T" + bytes(8)) * 2
+                + b"r" + struct.pack(">q", wrote) + b"r" + struct.pack(">q", read))
+        else:
+            if what == 41:
+                since = None if body[-1:] == b"1" else now
+            say(2, tag, *([14] if what == 8 else []))
+
+
+class GuiSongs(Songs):
+    def test_play_a_folder(self):
+        self.album()
+        s = self.gui("text:2.flac", "f3", "wait", "pause:300", "dump", "ctrl+right", "pause:100", "dump", "ctrl+right", "dump", "ctrl+left", "ctrl+left", "pause:100", "dump",
+                     "space", "dump", "esc", "dump")
+        self.assertEqual((s["screen"], s["songs"][0]), (["music"] * 5 + ["panels"] * 2, "3"))
+        self.assertEqual((s["title"][:5], s["by"][0]), (["Two", "Three", "Three", "One", "One"], "The Tests, Tones"))
+        self.assertIn("This is the last song", s["message"][2])
+        self.assertEqual((s["playing"][:5], s["long"][0]), (["1", "1", "1", "1", "0"], "20"))
+        self.assertEqual(len(s["song"]), 5, "one that was paused is put away with the player")
+        self.assertEqual(s["cursor0"][-1], "1.flac", "the panel is at another file")
+
+    def test_goes_on(self):
+        """The music does not need its player."""
+        self.album(3)
+        s = self.gui("text:1.flac", "f3", "wait", "ctrl+right", "esc", "dump", "alt+f11", "pause:200", "dump", "shift+f11", "dump", "shift+f11", "dump", "ctrl+f11", "dump", "esc",
+                     "pause:4000", "wait")
+        self.assertEqual((s["screen"][:5], s["title"][:2]), (["panels"] * 4 + ["music"], ["Two", "Three"]))
+        self.assertEqual(s["playing"][1:4], ["1", "0", "1"])
+        self.assertEqual(len(s["song"]), 5, "it is not put away after the last song")
+
+    def test_by_itself(self):
+        self.album(1)
+        s = self.gui("text:2.flac", "f3", "wait", "dump", "pause:1500", "wait", "dump", "pause:1500", "wait", "dump", "space", "pause:200", "dump")
+        self.assertEqual((s["title"][:3], s["ended"][:3]), (["Two", "Three", "Three"], ["0", "0", "1"]))
+        self.assertEqual((s["playing"][3], s["ended"][3]), ("1", "0"))
+        self.assertEqual(sum(x.startswith("open") for x in self.log()), 1, "the second one did not begin where the first ended")
+
+    def test_time_and_loudness(self):
+        self.album()
+        s = self.gui("text:1.flac", "f3", "wait", "space", "right", "dump", "left", "left", "dump", "text:-", "text:-", "dump", "f8", "f8", "dump", "end", "dump", "enter", "wait", "dump",
+                     "esc", "esc")
+        self.assertEqual((s["time"][:2], s["volume"][2], s["order"][3]), (["10", "0"], "90", "Repeat this song"))
+        self.assertEqual((s["choice"][4], s["title"][4], s["title"][5]), ("3", "One", "Three"))
+
+    def test_marked_and_lists(self):
+        self.album()
+        s = self.gui("text:1.flac", "ins", "end", "ins", "ctrl+f11", "wait")
+        self.assertEqual((s["songs"], s["title"]), (["2"], ["One"]))
+        (self.l / "list.m3u8").write_text("#EXTM3U\n3.flac\n\nhttp://127.0.0.1/no.mp3\n./1.flac\nnowhere.mp3\n", encoding="utf-8")
+        s = self.gui("text:list", "f3", "wait")
+        self.assertEqual((s["songs"], s["title"]), (["2"], ["Three"]))
+
+    def test_broken(self):
+        self.album()
+        self.put("2.flac", b"nothing of the kind")
+        s = self.gui("text:1.flac", "f3", "wait", "ctrl+right", "pause:300", "wait", "dump")
+        self.assertEqual((s["title"][0], s["playing"][0]), ("Three", "1"), "it does not go past a broken one")
+        for n in "13":
+            self.put(n + ".flac", b"nothing of the kind")
+        s = self.gui("text:1.flac", "f3", "wait", "pause:300", "wait")
+        self.assertEqual(s["playing"], ["0"])
+        self.assertTrue(s["trouble"][0])
+
+    def test_none_here(self):
+        self.assertIn("no music", " ".join(self.gui("ctrl+f11")["message"]).lower())
+
+
+class TuiSongs(InTerminal, Songs):
+    def test_play(self):
+        self.album(words=False)
+        s = self.open_(F3, "Music - 3 of 3", "The Tests, Tones", "In order", name="3")
+        s.send(" ")
+        s.until(lambda: "= Three" in str(s.screen))
+        s.send("\x1b[1;5D")
+        s.until("Music - 2 of 3")
+        s.send("\x1b[H\r")
+        s.until("Music - 1 of 3")
+        s.send("\x1b[C")
+        s.until(lambda: re.search(r"0:1\d .* 0:20", str(s.screen)))
+        s.send("--")
+        s.until("90%")
+        s.send(F8)
+        s.until("Repeat all")
+        s.send("\x1b")
+        s.until(lambda: s.shows("F10", "\u25ba One 0:1"))
+        s.send("\x1b[23;5~")
+        s.until("Music - 1 of 3")
+        s.send(" ")
+        s.send("\x1b")
+        s.until(lambda: s.shows("F10") and not s.shows("One 0:"))
+        self.assertTrue(s.close())
+        kept = list(Path(CACHE, "config").rglob("music.ini"))
+        self.assertEqual([p.read_text() for p in kept], ["volume=90\norder=1\n"])
+        kept[0].unlink()
+
+    def test_mouse(self):
+        self.album(words=False)
+        s = self.open_(F3, "Music - 3 of 3", name="3")
+        s.until(lambda: re.search(r"0:0\d .* 0:20 +\u2502", str(s.screen)))
+        begin = time.time()
+        s.send("\x1b[<0;27;25M\x1b[<0;27;25m")
+        s.until(lambda: re.search(r"0:1\d .* 0:20", str(s.screen)))
+        self.assertLess(time.time() - begin, 8, "it came there by itself")
+        s.send("\x1b[<0;60;3M\x1b[<0;60;3m\x1b[<0;60;3M\x1b[<0;60;3m")
+        s.until("Music - 2 of 3")
+        s.send("\x1b")
+        s.until(lambda: s.shows("Two 0:0"))
+        s.send("\x1b[<0;97;30M\x1b[<0;97;30m")
+        s.until("Music - 2 of 3")
+        s.send("\x1b")
+
+    def test_none_here(self):
+        (self.l / "3.txt").write_text("words")
+        s = self.open_("\x1b[23;5~", "There is no music in this folder", name="3")
+        s.send("\x1b")
 
 if __name__ == "__main__":
     DN = find_binary()

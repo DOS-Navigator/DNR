@@ -31,6 +31,7 @@ Every action has a key, and the function keys are the ones DOS Navigator always 
 | Alt+F1, Alt+F2 | Choose drive or place | Alt+F7 | Find files |
 | Ctrl+L | Type a path | Ctrl+T | Run a command here |
 | Ctrl+E | Open a web page | F11 | Mail |
+| Ctrl+F11 | Music | Shift+F11, Alt+F11 | Play or pause, next song |
 | Ctrl+P | Find a command | F1 | Every key |
 | F2, F3, F4 | Rename, view, edit | Alt+X | Quit |
 
@@ -150,6 +151,23 @@ To cut out a part, move the frame with the arrows, and change its size with **Sh
 With the mouse, the wheel goes to the next picture, or with **Ctrl** makes it larger. Dragging moves a large picture, or draws the frame.
 
 The [README](../README.md#pictures) has the formats and limits.
+
+## Music
+
+**F3** on a song plays it and then the rest of its folder, or only the marked songs. **Ctrl+F11** opens the player from the panels. When you close it, the music goes on, and the bottom bar shows the song. **Shift+F11** pauses it there and **Alt+F11** goes to the next one.
+
+![The music player](images/gui-music.png)
+
+| Key | Action | Key | Action |
+| :--- | :--- | :--- | :--- |
+| Space | Play or pause | Ctrl+Left, Ctrl+Right | Previous, next song |
+| Up, Down, Enter | Choose a song and play it | Left, Right | Ten seconds back, ahead |
+| +, - | Louder, quieter | F8 | In order, repeat all, repeat this song, mixed |
+| Esc | Close; the music goes on | | |
+
+With the mouse, drag the time or the loudness, and turn the wheel to go through the list. Closing the player while it is paused puts the music away.
+
+The [README](../README.md#music) has the formats and limits.
 
 ## Themes and size
 

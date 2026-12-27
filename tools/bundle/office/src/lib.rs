@@ -1,5 +1,5 @@
-//! Word, Excel and PowerPoint files, and pictures, for the document engine of dn. office_oxide reads the files
-//! of Office, image and resvg read pictures.
+//! Word, Excel and PowerPoint files, pictures and music for the document engine of dn. office_oxide reads the
+//! files of Office, image and resvg read pictures, Symphonia reads songs.
 //!
 //! Word documents and presentations are laid out as pages and handed to PDFium as a PDF in memory,
 //! so they are read like any PDF. A workbook is a grid of cells that dn draws itself. This is linked
@@ -32,16 +32,23 @@
 //!   change turn DEGREES, flip h, flip v, crop X Y W H, size W H, light BRIGHTNESS CONTRAST COLOUR, grey
 //!   back, again               undo and redo; these and change answer like about
 //!   write PATH KIND QUALITY FRAME   the kind is an extension, like png
+//!
+//!   music and what begins with music-   see music.rs. dnr_office_tick keeps the music going.
 
 mod blocks;
 mod font;
 mod layout;
+mod music;
 mod numbers;
+mod out;
 mod pages;
 mod pdf;
 mod pictures;
+#[cfg(target_os = "linux")]
+mod pulse;
 mod screen;
 mod sheets;
+mod song;
 
 use std::cell::UnsafeCell;
 
@@ -59,6 +66,7 @@ struct Only<T>(UnsafeCell<T>);
 unsafe impl<T> Sync for Only<T> {}
 
 static OPEN: Only<Open> = Only(UnsafeCell::new(Open::None));
+static PLAYER: Only<music::Player> = Only(UnsafeCell::new(music::Player::new()));
 static ANSWER: Only<Vec<u8>> = Only(UnsafeCell::new(Vec::new()));
 
 fn open(path: &str, picture: &str, notes: &str) -> Result<(Open, String), String> {
@@ -93,9 +101,12 @@ fn answer(now: &mut Open, line: &str) -> Result<Vec<u8>, String> {
         *now = o;
         return Ok(reply.into());
     }
-    if a[0] == "picture" {
+    if a[0].starts_with("music") && a[0] != "music-cover" {
+        return unsafe { &mut *PLAYER.0.get() }.ask(&a).map(String::into_bytes);
+    }
+    if a[0] == "picture" || a[0] == "music-cover" {
         *now = Open::None;
-        let p = pictures::Picture::open(s(1))?;
+        let p = if a[0] == "picture" { pictures::Picture::open(s(1))? } else { pictures::Picture::of(music::cover(s(1))?, "")? };
         let reply = p.about();
         *now = Open::Picture(Box::new(p));
         return Ok(reply.into());
@@ -149,6 +160,15 @@ pub unsafe extern "C" fn dnr_office_ask(line: *const u8, len: usize, out: *mut *
         *size = keep.len();
     }
     ok
+}
+
+/// Reads the music on, and says in how many milliseconds to come again, or -1
+///
+/// # Safety
+/// Nobody else calls this or dnr_office_ask at the same time.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dnr_office_tick() -> i32 {
+    unsafe { &mut *PLAYER.0.get() }.tick()
 }
 
 /// Where a font of dn is: 0 sans, 1 semibold, 2 mono, 3 for more languages

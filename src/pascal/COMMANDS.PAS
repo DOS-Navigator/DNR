@@ -586,8 +586,9 @@ CONST
   cmMail            = 11114;  { Himalaya }
   cmMailFiles       = 11115;
   cmPdfJoin         = 11116;  { PDFium }
+  cmMusic           = 11117;  { Symphonia }
   { 11120..11124 belong to the dialogs in TAGMETA.PAS }
-  { Keys of MAILVIEW.PAS, PDFVIEW.PAS, SHEETVW.PAS and PICVIEW.PAS that can be clicked in the bottom line }
+  { Keys of MAILVIEW.PAS, PDFVIEW.PAS, SHEETVW.PAS, PICVIEW.PAS and MUSVIEW.PAS that can be clicked in the bottom line }
   cmMailKeys        = 11130;
   cmMailF2          = 11132;
   cmMailF4          = 11134;
@@ -614,7 +615,10 @@ CONST
   cmPicPrev         = 11158;
   cmPicBigger       = 11159;
   cmPicSmaller      = 11160;
-  cmMailLast        = 11160;
+  cmMusPlay         = 11161;
+  cmMusNext         = 11162;
+  cmMusPrev         = 11163;
+  cmMailLast        = 11163;
 
   {  Additional Commands   }
   cmRunAmin         = 11202;

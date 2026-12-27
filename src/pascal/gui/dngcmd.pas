@@ -19,7 +19,7 @@ type
     cmMark, cmMarkAll, cmMarkNone, cmMarkInvert, cmMarkMask, cmUnmarkMask, cmCompare, cmDirSize,
     cmSwitch, cmUp, cmBack, cmForward, cmRoot, cmHome, cmPlacesL, cmPlacesR, cmGoto, cmBookmark,
     cmSwap, cmMirror,
-    cmPalette, cmFind, cmByTag, cmTags, cmMeta, cmWeb, cmMail, cmMailTo, cmShell, cmOutput, cmRefresh,
+    cmPalette, cmFind, cmByTag, cmTags, cmMeta, cmWeb, cmMail, cmMailTo, cmMusic, cmMusPlay, cmMusNext, cmShell, cmOutput, cmRefresh,
     cmBrief, cmHidden, cmFilter, cmSortName, cmSortExt, cmSortSize, cmSortTime,
     cmTheme, cmBigger, cmSmaller, cmNormalSize);
 
@@ -33,7 +33,7 @@ type
 
   TMenu = record
     Title: AnsiString;           { first letter is the mnemonic }
-    Items: array[0..15] of TCmd; { cmNone after the first gap = separator / end }
+    Items: array[0..16] of TCmd; { cmNone after the first gap = separator / end }
     Count: Integer;
   end;
 
@@ -92,6 +92,9 @@ const
     (Title: 'Open web page'; Bar: 'Web page'; Key: kkF12; Mods: kmCtrl; Key2: Ord('E'); Mods2: kmCtrl; Words: 'elinks browser internet html address url site www'),
     (Title: 'Read and write mail'; Bar: 'Mail'; Key: kkF11; Mods: 0; Key2: 0; Mods2: 0; Words: 'himalaya email e-mail imap inbox message letter post'),
     (Title: 'Send files by mail'; Bar: 'Send'; Key: 0; Mods: 0; Key2: 0; Mods2: 0; Words: 'himalaya email e-mail attach message'),
+    (Title: 'Music'; Bar: 'Music'; Key: kkF11; Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'player song audio sound play mp3 flac playlist album listen'),
+    (Title: 'Play or pause music'; Bar: 'Play'; Key: kkF11; Mods: kmShift; Key2: 0; Mods2: 0; Words: 'song audio sound stop'),
+    (Title: 'Next song'; Bar: 'Next song'; Key: kkF11; Mods: kmAlt; Key2: 0; Mods2: 0; Words: 'music audio skip'),
     (Title: 'Run a command here'; Bar: 'Run'; Key: Ord('T'); Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'shell terminal command line prompt'),
     (Title: 'Show last command output'; Bar: 'Output'; Key: Ord('O'); Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'shell terminal result'),
     (Title: 'Refresh'; Bar: 'Refresh'; Key: Ord('R'); Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'reload reread'),
@@ -111,15 +114,15 @@ const
 
   Menus: array[0..4] of TMenu = (
     (Title: 'File'; Items: (cmOpen, cmView, cmEdit, cmNone, cmCopy, cmMove, cmRename, cmDuplicate, cmPdfJoin,
-                            cmDelete, cmTrashNow, cmNone, cmMkDir, cmNewFile, cmQuit, cmNone); Count: 15),
+                            cmDelete, cmTrashNow, cmNone, cmMkDir, cmNewFile, cmQuit, cmNone, cmNone); Count: 15),
     (Title: 'Mark'; Items: (cmMark, cmMarkAll, cmMarkNone, cmMarkInvert, cmNone, cmMarkMask, cmUnmarkMask,
-                            cmCompare, cmNone, cmClipCopy, cmClipCut, cmClipPaste, cmCopyPath, cmNone, cmNone, cmNone); Count: 13),
+                            cmCompare, cmNone, cmClipCopy, cmClipCut, cmClipPaste, cmCopyPath, cmNone, cmNone, cmNone, cmNone); Count: 13),
     (Title: 'Go'; Items: (cmPlacesL, cmPlacesR, cmGoto, cmBookmark, cmNone, cmUp, cmBack, cmForward,
-                          cmRoot, cmHome, cmNone, cmSwitch, cmSwap, cmMirror, cmNone, cmNone); Count: 14),
+                          cmRoot, cmHome, cmNone, cmSwitch, cmSwap, cmMirror, cmNone, cmNone, cmNone); Count: 14),
     (Title: 'View'; Items: (cmPreview, cmBrief, cmHidden, cmFilter, cmNone, cmSortName, cmSortExt, cmSortSize,
-                            cmSortTime, cmNone, cmTheme, cmBigger, cmSmaller, cmNormalSize, cmNone, cmNone); Count: 14),
-    (Title: 'Tools'; Items: (cmPalette, cmFind, cmNone, cmMail, cmMailTo, cmWeb, cmTags, cmByTag, cmMeta, cmNone, cmDirSize,
-                             cmShell, cmOutput, cmRefresh, cmNone, cmHelp); Count: 16)
+                            cmSortTime, cmNone, cmTheme, cmBigger, cmSmaller, cmNormalSize, cmNone, cmNone, cmNone); Count: 14),
+    (Title: 'Tools'; Items: (cmPalette, cmFind, cmNone, cmMail, cmMailTo, cmWeb, cmMusic, cmTags, cmByTag, cmMeta, cmNone, cmDirSize,
+                             cmShell, cmOutput, cmRefresh, cmNone, cmHelp); Count: 17)
   );
 
 function FindCmd(Key: Word; Mods: Byte): TCmd;

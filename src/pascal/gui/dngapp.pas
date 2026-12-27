@@ -14,6 +14,7 @@
 //  dngpages.inc  PDF documents, and Word and PowerPoint files
 //  dngsheets.inc Excel workbooks
 //  dngpics.inc   pictures
+//  dngmusic.inc  the music player
 //  dngmbox.inc   mail
 //
 /////////////////////////////////////////////////////////////////////////}
@@ -36,7 +37,7 @@ function RunGui(const A: TStrings_): Integer;
 
 implementation
 
-uses SysUtils, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob, dngtool, dngpdf, dngsheet, dngpic, dngmail;
+uses Math, SysUtils, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob, dngtool, dngpdf, dngsheet, dngpic, dngmus, dngmail;
 
 type
   TSort = (soName, soExt, soSize, soTime);
@@ -59,7 +60,7 @@ type
     procedure Focus(const Name: AnsiString);
   end;
 
-  TScreen = (scPanels, scView, scEdit, scOutput, scWeb, scMail, scWrite, scPdf, scSheet, scPics);
+  TScreen = (scPanels, scView, scEdit, scOutput, scWeb, scMail, scWrite, scPdf, scSheet, scPics, scMusic);
   TOverlay = (ovNone, ovMenu, ovPalette, ovPrompt, ovConfirm, ovPlaces, ovHelp, ovJob, ovAsk,
               ovFind, ovErrors, ovTags, ovByTag, ovMeta, ovBoxes, ovAccount, ovHeads);
 
@@ -263,6 +264,13 @@ type
     PxDragX, PxDragY: Integer;
     PxArea: TRect;
     PxBars: array[0..2] of TRect;
+    Mu: TMusic;                          { what is played, also when its screen is closed }
+    MsCover, MsNew: TPicture;            { the picture of the song, and the one that is being read }
+    MsCoverOf, MsSeen, MsTold: AnsiString; { the song it is of; what the small player shows; the problem that was said }
+    MsCur, MsTop, MsRows, MsAt, MsDrag, MsLoud: Integer;
+    MsOrder: TMusOrder;
+    MsBar, MsVol: TRect;
+    MsFall: array[0..MusBands - 1] of Integer; { the bars, which fall slowly }
     PvSay: AnsiString;                 { about the picture in the preview }
 
     { geometry helpers }
@@ -496,6 +504,23 @@ type
     procedure PxDragTo(X, Y: Integer);
     procedure PxSlide(I, X: Integer);
     procedure PxWheel(N: Integer; Zoom_: Boolean);
+
+    procedure OpenSongs(const L: TStrings_; First: Integer);
+    procedure OpenMusic(const F: AnsiString);
+    procedure ShowMusic;
+    procedure CloseMusic;
+    procedure EndMusic;
+    procedure MusicTick;
+    procedure MsNow(const R: TRect);
+    procedure MsButton(X, Y: Integer; Ic: TIcon; K: Word);
+    procedure MsList(const R: TRect);
+    procedure DrawMusic;
+    function  DrawMini(const R: TRect): Integer;
+    procedure MsStep(Dir: Integer);
+    function  MsKey(K: Word; M: Byte): Boolean;
+    procedure MsLouder(By: Integer);
+    procedure MsSlide(Which, X: Integer);
+    procedure MsWheel(N: Integer);
 
     procedure OpenMail;
     procedure MailOpen(I: Integer);
@@ -1066,6 +1091,7 @@ end;
 {$I dngpages.inc}
 {$I dngsheets.inc}
 {$I dngpics.inc}
+{$I dngmusic.inc}
 {$I dngmbox.inc}
 {$I dngover.inc}
 
@@ -1401,6 +1427,7 @@ var
   Base, X: Integer;
 begin
   R := RectOf(D(12), Y, C.W - D(24), D(30));
+  if (Mu <> nil) and (Screen = scPanels) then R.W := DrawMini(R) - R.X;
   Base := R.Y + D(20);
   if (Msg <> '') and (MsgBad or (NowMs - MsgAt < 5000) or Headless) then
   begin
@@ -1536,6 +1563,7 @@ begin
     scPdf: DrawPdf;
     scSheet: DrawSheet;
     scPics: DrawPicture;
+    scMusic: DrawMusic;
   end;
   if Ov <> ovNone then DrawOverlay;
 end;
@@ -1636,7 +1664,8 @@ begin
     cmPalette: begin Ov := ovPalette; InputSet(Inp, ''); FillPalette end;
     cmQuit: AskQuit;
     cmOpen: OpenCur;
-    cmView: if IsPaper(F) and PdfHere then OpenPdf(F, False) else if IsPicture(F) and PdfHere then OpenPicture(F, False) else ShowDoc(F, False);
+    cmView: if IsPaper(F) and PdfHere then OpenPdf(F, False) else if IsPicture(F) and PdfHere then OpenPicture(F, False)
+      else if (IsSong(F) or IsPlaylist(F)) and PdfHere then OpenMusic(F) else ShowDoc(F, False);
     cmEdit: if IsPaper(F) and PdfHere then OpenPdf(F, True) else if IsPicture(F) and PdfHere then OpenPicture(F, True) else ShowDoc(F, True);
     cmPdfJoin: PdfJoin(Sel);
     cmPreview: begin Preview := not Preview; PvPath := '' end;
@@ -1735,6 +1764,9 @@ begin
     cmMeta: OpenMeta(Sel);
     cmWeb: if (E <> nil) and E^.IsDir then OpenWeb('') else OpenWeb(F);
     cmMail: OpenMail;
+    cmMusic: if Mu <> nil then ShowMusic else OpenMusic('');
+    cmMusPlay: if Mu <> nil then Mu.Toggle else OpenMusic('');
+    cmMusNext: if Mu <> nil then MsStep(1) else Say('No music is playing');
     cmMailTo: MailFiles(Sel);
     cmShell: Ask(prShell, 'Run a command', P[Act].Path, 'Run', '');
     cmOutput: Screen := scOutput;
@@ -1869,6 +1901,7 @@ begin
     scPdf: Result := PdKey(K, M);
     scSheet: Result := GdKey(K, M);
     scPics: Result := PxKey(K, M);
+    scMusic: Result := MsKey(K, M);
     scWrite: begin Result := WriteKey(K, M); if (Screen = scWrite) and (DrAt = DrText) and (K = kkEnter) then VLeft := 0 end;
   else Result := PanelKey(K, M);
   end;
@@ -1904,6 +1937,14 @@ begin
         '0': Pict.Fit := True;
         '1': Pict.Actual;
       end;
+    Exit;
+  end;
+  if Screen = scMusic then
+  begin
+    case Str of
+      '+', '=': MsLouder(5);
+      '-': MsLouder(-5);
+    end;
     Exit;
   end;
   if Screen = scEdit then Doc.Insert_(Str, True)
@@ -1978,9 +2019,10 @@ begin
             else if E.Clicks = 2 then OpenCur;
           end;
         hkLink: if Screen = scPdf then begin PdLkPage := H.A; PdLkAt := H.B; PdFollow end else if Screen = scMail then begin MlSide := 1; MlSel := H.A; MailFollow end else begin WbSel := H.A; WebFollow end;
-        hkSide: if Screen = scPics then PxSlide(H.A, E.X) else if Screen = scSheet then begin Bk.ToSheet(H.A); GdMoved := True end else if (H.A = 0) or Ml.HasMsg then MlSide := H.A;
+        hkSide: if Screen in [scMusic, scPanels] then MsSlide(H.A, E.X) else if Screen = scPics then PxSlide(H.A, E.X) else if Screen = scSheet then begin Bk.ToSheet(H.A); GdMoved := True end else if (H.A = 0) or Ml.HasMsg then MlSide := H.A;
         hkMail:
-          begin
+          if Screen = scMusic then begin MsCur := H.A; if E.Clicks = 2 then Mu.Play(MsCur) end
+          else begin
             MlSide := 0;
             MailTo(H.A);
             if E.Mods and kmCtrl <> 0 then Ml.Rows[H.A].Marked := not Ml.Rows[H.A].Marked else MailKey(kkEnter, 0);
@@ -2005,6 +2047,7 @@ begin
   Dirty := True;
   N := -E.Delta;
   if (Screen = scPics) and (Ov = ovNone) then begin PxWheel(N, E.Mods and kmCtrl <> 0); Exit end;
+  if (Screen = scMusic) and (Ov = ovNone) and (E.Mods and kmCtrl = 0) then begin MsWheel(N); Exit end;
   if E.Mods and kmCtrl <> 0 then
   begin
     if (Screen = scPdf) and (Ov = ovNone) and PdReady and not PdOver then begin if N < 0 then PdBigger(1.15) else PdBigger(1 / 1.15) end
@@ -2078,13 +2121,14 @@ begin
         AltTap := (E.Mods = kmAlt) and (Mods = 0);
         Mods := E.Mods;
       end;
-    evDown: begin AltTap := False; MouseUsed := True; MX := E.X; MY := E.Y; GdDrag := InRect(GdArea, E.X, E.Y); Click(E) end;
+    evDown: begin AltTap := False; MouseUsed := True; MX := E.X; MY := E.Y; MsDrag := -1; GdDrag := InRect(GdArea, E.X, E.Y); Click(E) end;
     evMove:
       begin
         if (E.X = MX) and (E.Y = MY) then Exit;
         MouseUsed := True; MX := E.X; MY := E.Y; Dirty := True;
         if (E.Button = 1) and (Screen in [scEdit, scWrite]) and (Ov = ovNone) then ClickText(E.X, E.Y, True);
         if (Screen = scSheet) and (Ov = ovNone) and (E.Button = 1) and GdDrag then GdPress(E.X, E.Y, True);
+        if (Screen = scMusic) and (Ov = ovNone) and (E.Button = 1) and (MsDrag in [0, 1]) then MsSlide(MsDrag, E.X);
         if (Screen = scPics) and (Ov = ovNone) and (E.Button = 1) and Pict.Ready then PxDragTo(E.X, E.Y);
         if (Screen = scPdf) and (Ov = ovNone) and PdReady and not PdOver then if E.Button = 1 then PdDragTo(E.X, E.Y) else PdDrag := False;
       end;
@@ -2128,6 +2172,7 @@ var
   I, J, Cd: Integer;
   F: Double;
 begin
+  MsLoud := 100;
   { a file next to the program makes the whole installation portable }
   CfgFile := JoinPath(ParentOf(ExePath), 'dn-gui.ini');
   if not Exists(CfgFile) then CfgFile := JoinPath(ConfigDir, 'gui.ini');
@@ -2156,6 +2201,8 @@ begin
     else if K = 'darkpaper' then PdDark := V = '1'
     else if K = 'sheetpaper' then GdPaper := V = '1'
     else if K = 'pictureground' then PxGround := Ord(V = 'white') + 2 * Ord(V = 'black')
+    else if K = 'volume' then MsLoud := EnsureRange(StrToIntDef(V, 100), 0, 100)
+    else if K = 'musicorder' then MsOrder := TMusOrder(EnsureRange(StrToIntDef(V, 0), 0, Ord(High(TMusOrder))))
     else if K = 'command' then Push(ShHist, V)
     else if (Length(K) = 5) and (Copy(K, 1, 4) = 'view') and (K[5] in ['0', '1']) and (Length(V) = 3) and
             (V[1] in ['0'..'3']) then
@@ -2188,6 +2235,9 @@ begin
   if PdDark then Put('darkpaper', '1');
   if GdPaper then Put('sheetpaper', '1');
   if PxGround = 1 then Put('pictureground', 'white') else if PxGround = 2 then Put('pictureground', 'black');
+  if Mu <> nil then begin MsLoud := Mu.Volume; MsOrder := Mu.Order end;
+  if MsLoud <> 100 then Put('volume', IntToStr(MsLoud));
+  if MsOrder <> moOnce then Put('musicorder', IntToStr(Ord(MsOrder)));
   for I := 0 to High(Marks) do Put('bookmark', Marks[I]);
   for I := 0 to High(ShHist) do if I > High(ShHist) - 50 then Put('command', ShHist[I]);
   if MakeDirs(ParentOf(CfgFile)) then SaveBytes(CfgFile, O);
@@ -2217,7 +2267,7 @@ begin
   Result := ((Job <> nil) and (Job.State <> jsAsk)) or FindOn or (Sh <> nil) or
             (Lanes[tlTmsu].Q <> nil) or (Lanes[tlExif].Q <> nil) or (PvAsk <> 0) or (WbProc <> nil) or
             ((Pd <> nil) and (not Pd.Idle or PdReady and ((PdMiss <> pwNone) or (PdLeftOver > 0) or PdSelAsk))) or
-            (PvPdfAt <> 0) or ((PvPdf <> nil) and (PvBook = nil)) or ((Pict <> nil) and Pict.Busy) or
+            (PvPdfAt <> 0) or ((PvPdf <> nil) and (PvBook = nil)) or ((Mu <> nil) and not Mu.Settled) or (MsNew <> nil) or ((Pict <> nil) and Pict.Busy) or
             ((Ml <> nil) and (Ml.Busy or (MlStart and (Ov = ovNone) and (Screen = scMail))));
 end;
 
@@ -2230,6 +2280,7 @@ begin
   if Pd <> nil then PdTick;
   if (PvPdfAt <> 0) or (PvPdf <> nil) then PvPdfTick;
   if Pict <> nil then PxTick;
+  if Mu <> nil then MusicTick;
   if Ml <> nil then MailTick;
   LaneTick;
 end;
@@ -2246,6 +2297,8 @@ begin
     Fade := (Msg <> '') and not MsgBad;
     if Busy then Wait := 4 else if Fade then Wait := 1000 else if Screen = scMail then Wait := 5000 else Wait := -1;
     if (Pict <> nil) and (Pict.Wait >= 0) and ((Wait < 0) or (Wait > Pict.Wait)) then Wait := Pict.Wait;
+    if (Mu <> nil) and (Mu.Wait >= 0) and ((Wait < 0) or (Wait > Mu.Wait)) then Wait := Mu.Wait;
+    if (MsNew <> nil) and ((Wait < 0) or (Wait > 20)) then Wait := 20;
     if Win.Next(E, Wait) then
       repeat Event(E) until Quit or not Win.Next(E, 0)
     else if Fade and (NowMs - MsgAt >= 5000) then begin Msg := ''; Dirty := True end;
@@ -2255,7 +2308,7 @@ end;
 
 function TApp.Dump: AnsiString;
 const
-  SN: array[TScreen] of AnsiString = ('panels', 'view', 'edit', 'output', 'web', 'mail', 'write', 'pdf', 'sheet', 'picture');
+  SN: array[TScreen] of AnsiString = ('panels', 'view', 'edit', 'output', 'web', 'mail', 'write', 'pdf', 'sheet', 'picture', 'music');
   ON_: array[TOverlay] of AnsiString = ('none', 'menu', 'palette', 'prompt', 'confirm', 'places', 'help',
                                         'job', 'ask', 'find', 'errors', 'tags', 'bytag', 'meta', 'boxes', 'account', 'heads');
 var
@@ -2301,7 +2354,7 @@ begin
     if Preview and (PvMetaOf = PvPath) and (PvMeta[I].Value <> '') then
       Result := Result + #10'peek=' + PvMeta[I].Title + '=' + PvMeta[I].Value;
   if (Ov = ovPalette) and (Pal <> nil) then Result := Result + #10'pick=' + Cmds[Pal[List].Cmd].Title;
-  if Ov = ovFind then Result := Result + #10'found=' + IntToStr(Length(Found));
+  if Ov = ovFind then Result := Result + #10'found=' + IntToStr(Length(Found)) + #10'why=' + FindWhy;
   if Ov = ovErrors then for I := 0 to High(Errs) do Result := Result + #10'problem=' + Errs[I];
   if (Screen in [scView, scEdit]) and (Doc <> nil) then
     Result := Result + #10'file=' + Doc.Path + #10'line=' + IntToStr(Doc.CY + 1) + #10'modified=' +
@@ -2335,6 +2388,13 @@ begin
     Result := Result + #10'file=' + Pd.Path + #10'sheet=' + Bk.S[Bk.Cur].Name + #10'sheets=' + IntToStr(Length(Bk.S)) + #10'cell=' + Bk.Where +
       #10'top=' + IntToStr(Bk.Top + 1) + #10'left=' + ColName(Bk.Left) + #10'celltext=' + Bk.Info.Text + #10'formula=' + Bk.Info.Formula +
       #10'note=' + Bk.Info.Note + #10'link=' + Bk.Info.Link + #10'sums=' + Bk.Sums('cells', 'sum');
+  end;
+  if Mu <> nil then
+  begin
+    Result := Result + #10'song=' + Mu.Songs[Mu.At_].Path + #10'songs=' + IntToStr(Length(Mu.Songs)) + #10'playing=' + IntToStr(Ord(Mu.Playing)) +
+      #10'ended=' + IntToStr(Ord(Mu.Ended)) + #10'time=' + IntToStr(Trunc(Mu.Pos)) + #10'long=' + IntToStr(Trunc(Mu.Long)) + #10'volume=' + IntToStr(Mu.Volume) +
+      #10'order=' + MusOrders[Mu.Order] + #10'title=' + Mu.Shown(Mu.At_) + #10'by=' + Mu.By(Mu.At_) + #10'facts=' + Mu.Facts(Mu.At_) + #10'trouble=' + Mu.Problem +
+      #10'cover=' + IntToStr(Ord(MsCover <> nil)) + #10'choice=' + IntToStr(MsCur + 1);
   end;
   if (Screen = scPics) and (Pict <> nil) then
   begin
