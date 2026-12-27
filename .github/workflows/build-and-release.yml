@@ -17,11 +17,11 @@ permissions:
   attestations: write
 
 env:
-  # Every binary carries fd, TMSU, ExifTool, ELinks and Himalaya, so a test that misses one fails
+  # Every binary carries fd, TMSU, ExifTool, ELinks, Himalaya and PDFium, so a test that misses one fails
   DNR_REQUIRE_TOOLS: "1"
 
 jobs:
-  # fd, TMSU, ExifTool, ELinks and Himalaya for every system, built or fetched on Linux from pinned sources
+  # fd, TMSU, ExifTool, ELinks, Himalaya and PDFium for every system, built or fetched on Linux from pinned sources
   tools:
     name: Tools for ${{ matrix.target }}
     runs-on: ubuntu-24.04
@@ -49,7 +49,9 @@ jobs:
         id: cache
         uses: actions/cache@v4
         with:
-          path: build/tools/${{ matrix.target }}/*.pak
+          path: |
+            build/tools/${{ matrix.target }}/*.pak
+            build/tools/${{ matrix.target }}/*.a
           key: tools-${{ matrix.target }}-${{ hashFiles('tools/bundle/**', 'tools/macos/build.py') }}
 
       - name: Build and pack
@@ -69,7 +71,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: tools-${{ matrix.target }}
-          path: build/tools/${{ matrix.target }}/*.pak
+          path: |
+            build/tools/${{ matrix.target }}/*.pak
+            build/tools/${{ matrix.target }}/*.a
           if-no-files-found: error
           retention-days: 7
 
@@ -497,7 +501,7 @@ jobs:
 
           Hardware- and vendor-agnostic standalone single-file executables compiled purely with Free Pascal (zero NASM, zero ncurses, zero external DLL/SO runtime dependencies, and all English + Russian \`.DLG\`/\`.LNG\`/\`.HLP\` resources embedded monolithically inside each binary).
 
-          No installers, no \`.zip\`, no \`.tar.gz\` — download the single standalone executable for your platform and run it directly. The same file is the terminal interface (\`dn\`) and the graphical interface (\`dn --gui\`); \`dn --help\` lists the few options. It carries [fd](https://github.com/sharkdp/fd), [TMSU](https://github.com/Foadsf/TMSU), [ExifTool](https://exiftool.org), [ELinks](https://github.com/rkd77/elinks) and [Himalaya](https://github.com/pimalaya/himalaya) for searching, tags, metadata, web pages and mail, so nothing else has to be installed; \`dn --licenses\` shows their terms and sources. Set \`DNLNG=RUS\` for the embedded Russian UI and CP866 glyph table.
+          No installers, no \`.zip\`, no \`.tar.gz\` — download the single standalone executable for your platform and run it directly. The same file is the terminal interface (\`dn\`) and the graphical interface (\`dn --gui\`); \`dn --help\` lists the few options. It carries [fd](https://github.com/sharkdp/fd), [TMSU](https://github.com/Foadsf/TMSU), [ExifTool](https://exiftool.org), [ELinks](https://github.com/rkd77/elinks), [Himalaya](https://github.com/pimalaya/himalaya) and [PDFium](https://pdfium.googlesource.com/pdfium) for searching, tags, metadata, web pages, mail and PDF documents, so nothing else has to be installed; \`dn --licenses\` shows their terms and sources. Set \`DNLNG=RUS\` for the embedded Russian UI and CP866 glyph table.
 
           ### Direct Downloads
 

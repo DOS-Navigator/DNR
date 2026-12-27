@@ -43,6 +43,8 @@ const
   hcMailList             = 48080;
   hcMailRead             = 48081;
   hcMailWrite            = 48082;
+  hcPdfRead              = 48083;
+  hcPdfPages             = 48084;
   hcDBSearch             = 16574;
   hcDBView               = 48048;
   hcDeleteFiles          = 25;

@@ -2,7 +2,7 @@
 # reuse-override: compiles TMSU from source for ten platforms, it does not wrap its commands
 """Builds the programs that dn carries inside itself, for any platform, on Linux x86_64.
 
-    python3 tools/bundle/build.py TARGET...     # writes build/tools/TARGET/{fd,tmsu,exiftool,elinks,himalaya}.pak
+    python3 tools/bundle/build.py TARGET...     # writes build/tools/TARGET/{fd,tmsu,exiftool,elinks,himalaya}.pak and libdnrpdf.a
     python3 tools/bundle/build.py --list
 
 fd        The project's own release files, or built from source where there is none.
@@ -14,6 +14,7 @@ ELinks    Built from source, without scripting. Its licence rules out OpenSSL, s
           elinks/ has the code to use Mbed TLS instead. It needs no other library.
 
 Himalaya  Built from source, with the parts that dn uses.
+PDFium    A library that is linked into dn, see pdf.py.
 
 Zig is the C compiler and linker for every target, so no SDK or sysroot is needed.
 Everything downloaded is pinned by SHA-256 or commit. ZIG and GO can name programs
@@ -34,6 +35,8 @@ import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+import pdf
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -184,11 +187,15 @@ def unpack(name, into):
     return into
 
 
-def checkout(repo, commit, into):
+def checkout(repo, commit, into, only=None):
+    """The source at that commit. only: the folders that are wanted of a big repository"""
     if not (into / ".git").exists():
         into.mkdir(parents=True, exist_ok=True)
         run(["git", "init", "-q", into])
-        run(["git", "-C", into, "fetch", "-q", "--depth", "1", repo, commit])
+        run(["git", "-C", into, "remote", "add", "origin", repo])
+        run(["git", "-C", into, "fetch", "-q", "--depth", "1", *(["--filter=blob:none"] if only else []), "origin", commit])
+        if only:
+            run(["git", "-C", into, "sparse-checkout", "set", "--no-cone", *only])
         run(["git", "-C", into, "checkout", "-q", "--detach", "FETCH_HEAD"])
     if run(["git", "-C", into, "rev-parse", "HEAD"]).strip() != commit:
         sys.exit(f"{into} is not at {commit}")
@@ -219,11 +226,20 @@ def fresh(p):
     return p
 
 
+def words(f):
+    """A text of any age: those that are not UTF-8 are Latin-1"""
+    b = Path(f).read_bytes().replace(b"\r\n", b"\n")
+    try:
+        return b.decode("utf-8")
+    except UnicodeDecodeError:
+        return b.decode("latin-1")
+
+
 def licences(out, *parts):
     """LICENSES.txt, which dn --licenses prints: (what it is, where its source is, the files with its terms)"""
     text = ""
     for what, source, files in parts:
-        text += f"{what}\nSource: {source}\n\n" + "\n".join(Path(f).read_text("utf-8").strip() + "\n" for f in files) + "\n"
+        text += f"{what}\nSource: {source}\n\n" + "\n".join(words(f).strip() + "\n" for f in files) + "\n"
     (out / "LICENSES.txt").write_text(text, "utf-8")
 
 
@@ -781,6 +797,9 @@ def build(name):
     dst = ROOT / "build/tools" / name
     dst.mkdir(parents=True, exist_ok=True)
     only = os.environ.get("DNR_ONLY", "").split()  # to try out one of them
+    if not only or "pdf" in only:
+        cxx = script(WORK / "cc" / (name + "++"), f'exec "{z}" c++ -target {t.zig} "$@"')
+        print(pdf.build(name, t.zig, z, cc, cxx, WORK, dst, checkout, licences, run), flush=True)
     for tool, make in (("fd", lambda o: build_fd(name, t, o, z)), ("tmsu", lambda o: build_tmsu(name, t, o, cc)),
                        ("exiftool", lambda o: build_exiftool(name, t, o, z)),
                        ("elinks", lambda o: build_elinks(name, t, o, z)),
