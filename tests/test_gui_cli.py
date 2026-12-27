@@ -1102,7 +1102,8 @@ class Engine:
     """Talks to the part of dn that reads and changes PDF documents, see tools/bundle/pdfium/dnrpdf.cc."""
 
     def __init__(self, path=None):
-        self.p = subprocess.Popen([str(DN), "--pdf-engine"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.words_out = tempfile.TemporaryFile()
+        self.p = subprocess.Popen([str(DN), "--pdf-engine"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.words_out)
         if path:
             self.ask("open", path)
 
@@ -1113,13 +1114,19 @@ class Engine:
         self.p.stdin.close()
         self.p.wait(30)
         self.p.stdout.close()
+        self.words_out.close()
 
     def send(self, *a):
         """(did it work, what it said)"""
         a = [str(x).replace("%", "%25").replace("\t", "%09").replace("\n", "%0A") for x in a]
         self.p.stdin.write("\t".join(a).encode("utf-8") + b"\n")
         self.p.stdin.flush()
-        kind, size = self.p.stdout.readline().split()
+        head = self.p.stdout.readline().split()
+        if len(head) != 2:
+            code = self.p.wait(30)
+            self.words_out.seek(0)
+            raise AssertionError("the engine ended with %s at %s: %s" % (code, a[0], self.words_out.read()[-600:].decode("utf-8", "replace")))
+        kind, size = head
         return kind == b"ok", self.p.stdout.read(int(size))
 
     def ask(self, *a):
