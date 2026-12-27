@@ -72,6 +72,8 @@ echo [3/4] Embedding resources into monolithic Pascal include...
 "%HOST_DIR%\mkres.exe" build src/pascal/embedded_resources.inc
 if errorlevel 1 exit /b 1
 
+rem -WR writes the relocation table: without it Windows cannot move the program in memory (DYNAMICBASE has
+rem no effect) and refuses to start it in an app container (error 623).
 echo [4/4] Compiling monolithic binary (%OUT_BIN%)...
 windres -I src/pascal -i src/pascal/dn_win.rc -O res -o build/dn_win.res
 if errorlevel 1 exit /b 1
@@ -94,7 +96,7 @@ if exist "build\tools\%TARGET_OS%-%TARGET_CPU%\libdnrpdf.a" (
 )
 rem Units compiled with and without the tools differ
 del /q "%UNIT_DIR%\dngpak.*" "%UNIT_DIR%\dngpdf.*" 2>nul
-fpc -T%TARGET_OS% -P%TARGET_CPU% %FPC_COMMON% -Fibuild -dEMBED_RESOURCES -dDN_WIN_RES %TOOLS_FLAG% %EXTRA_FPCFLAGS% -FU"%UNIT_DIR%" -o"%OUT_BIN%" src\pascal\DN.PAS
+fpc -T%TARGET_OS% -P%TARGET_CPU% %FPC_COMMON% -Fibuild -dEMBED_RESOURCES -dDN_WIN_RES %TOOLS_FLAG% -WR %EXTRA_FPCFLAGS% -FU"%UNIT_DIR%" -o"%OUT_BIN%" src\pascal\DN.PAS
 if errorlevel 1 exit /b 1
 
 copy /y "%OUT_BIN%" build\dn.exe >nul
