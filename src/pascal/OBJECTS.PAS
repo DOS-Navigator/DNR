@@ -76,7 +76,13 @@ const
 
 { Maximum TCollection size }
 
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+  { Count is an Integer of 16 bits. One segment of memory was the limit before that, which here
+    would be 8190 items: more lines of a text or files of a folder were lost without a word. }
+  MaxCollectionSize = 32760;
+{$ELSE}
   MaxCollectionSize = 65520 div SizeOf(Pointer);
+{$ENDIF}
 
 { TCollection error codes }
 
@@ -2466,7 +2472,7 @@ begin
   end;
   if Count = Limit then
   begin
-    SetLimit(Count + Delta);
+    if LongInt(Count) + Delta > MaxCollectionSize then SetLimit(MaxCollectionSize) else SetLimit(Count + Delta);
     if Count = Limit then
     begin
       Error(coOverflow, Limit);

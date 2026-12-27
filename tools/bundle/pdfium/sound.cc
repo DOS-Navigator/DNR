@@ -276,7 +276,8 @@ int dnr_sound_pause(int on) {
   paused = on;
   if (on) {
     Pause(queue);
-  } else if (given != seen) {
+  } else if (running || given != seen) {
+    // also when it is empty after a flush: what is written next starts nothing that runs already
     if (Start(queue, nullptr)) lost = true;
     running = true;
   }
