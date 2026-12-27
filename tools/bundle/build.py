@@ -218,42 +218,6 @@ def licences(out, *parts):
     (out / "LICENSES.txt").write_text(text, "utf-8")
 
 
-# ---- What macOS brings
-
-# Zig has no stubs for these libraries, which Rust names in its macOS programs. A symbol that is missing here is
-# reported when the program is linked.
-TBD = """--- !tapi-tbd
-tbd-version: 4
-targets: [ x86_64-macos, arm64-macos ]
-install-name: '%s'
-exports:
-  - targets: [ x86_64-macos, arm64-macos ]
-    symbols: [ %s ]
-...
-"""
-FRAMEWORKS = {
-    "CoreFoundation": """CFArrayCreate CFDataCreate CFDateCreate CFErrorCopyDescription CFErrorGetCode CFRelease
-        CFStringCreateWithBytes CFStringGetBytes CFStringGetCStringPtr CFStringGetLength CFTimeZoneCopySystem
-        CFTimeZoneGetName CFTimeZoneResetSystem kCFAbsoluteTimeIntervalSince1970 kCFAllocatorDefault
-        kCFTypeArrayCallBacks""",
-    "Security": """SecCertificateCopySubjectSummary SecCertificateCreateWithData SecCopyErrorMessageString
-        SecPolicyCreateSSL SecTrustCreateWithCertificates SecTrustEvaluateWithError SecTrustSetAnchorCertificates
-        SecTrustSetAnchorCertificatesOnly SecTrustSetOCSPResponse SecTrustSetVerifyDate""",
-}
-
-
-def mac_stubs():
-    folder = WORK / "stubs"
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "libresolv.tbd").write_text(
-        TBD % ("/usr/lib/libresolv.9.dylib", "_res_9_nclose, _res_9_ninit, _res_9_nsearch"))
-    for name, symbols in FRAMEWORKS.items():
-        (folder / f"{name}.framework").mkdir(exist_ok=True)
-        (folder / f"{name}.framework/{name}.tbd").write_text(
-            TBD % (f"/System/Library/Frameworks/{name}.framework/Versions/A/{name}", ", ".join("_" + s for s in symbols.split())))
-    return folder
-
-
 # ---- Rust
 
 RUST_CC = """# What Rust says to a C compiler, in the words of Zig
@@ -309,8 +273,6 @@ def cargo(name, t, src, what, zigexe, *options, flags="", result=None):
             c = WORK / "cc/no-unwind.c"
             c.write_text(NO_UNWIND)
             env[var + "_RUSTFLAGS"] += f" -C link-arg={c}"
-    elif "apple" in rust:
-        env[var + "_RUSTFLAGS"] = f"-C link-arg=-F{mac_stubs()}"
     if flags:  # those that Rust still calls unstable
         env.update({var + "_RUSTFLAGS": (env.get(var + "_RUSTFLAGS", "") + " " + flags).strip(), "RUSTC_BOOTSTRAP": "1"})
     run(["cargo", "build", "--release", "--locked", "--no-default-features", *options, "--target", rust], cwd=src, env=env,

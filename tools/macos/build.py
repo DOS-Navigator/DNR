@@ -7,8 +7,9 @@
 
 1. The Free Pascal cross-compiler and the Darwin run-time units are compiled
    from the distribution's own fpc-source package.
-2. Zig assembles and links; it carries the open-source libSystem stubs, which is
-   the only library dn links (gui/dngcocoa.inc loads AppKit at run time).
+2. Zig assembles and links; it carries the open-source libSystem stubs, and
+   frameworks.py has those for CoreFoundation and Security. dn links nothing
+   else (gui/dngcocoa.inc loads AppKit at run time).
 3. macho.py merges both binaries into a universal one, rcodesign signs them
    ad hoc (Apple Silicon refuses unsigned code) and --check inspects the result.
 
@@ -30,6 +31,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import frameworks  # noqa: E402
 import macho  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -177,7 +179,7 @@ def check(path):
     """What Linux can tell about a Mac binary. Returns the problems found."""
     print(f"{path.name}: {path.stat().st_size:,} bytes")
     print(macho.describe(path))
-    problems = macho.audit(path)
+    problems = macho.audit(path, ("/usr/lib/libSystem.B.dylib", *frameworks.PATHS))
     for s in macho.slices(path.read_bytes()):
         if not s.signed:
             problems.append(f"{s.arch}: not signed")
