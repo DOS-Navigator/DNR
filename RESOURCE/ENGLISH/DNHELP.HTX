@@ -789,6 +789,7 @@ To exchange data between them, the same Clipboard used.
 
  See also {"Editor commands":EditorCommands}
           {"Editor window":EditorWindow}
+          {"Programs in the editor":Programs}
 
 .topic EditorWindow = 10000
 .title Editor window
@@ -924,8 +925,11 @@ Another feature of the editor is multilevel undo.
                                   ³
    Search for a string            ³ Ctrl+Q F
    Search and replace             ³ Ctrl+Q A
-   Repeat the last search         ³ Ctrl+L
+   Repeat the last search         ³ Shift+F7
+   Go to a line                   ³ Ctrl+L or Alt+G
    Cancel operation               ³ Esc
+
+See also {Programs in the editor:Programs}
 
 .topic DiskOperations
 .title Working with disks
@@ -3222,6 +3226,26 @@ change. Enter keeps it, Esc does not.
 
  The file changes only when it is saved. What a camera wrote about
 the picture stays in it.
+
+.topic Programs=48090
+.title Programs in the editor
+
+ The editor knows about forty languages, from C, Pascal, Python, Java,
+Go and Rust to HTML, JSON, Markdown, SQL and makefiles. The name of
+the file says which one it is, or its first line, as in scripts.
+
+  Alt-F1       What is defined in the file: functions, classes,
+               headings. Type a part of a name, Enter goes there
+  Ctrl-L       Go to a line
+  Alt-Up       Choose the piece of the program around the cursor,
+               and again the next larger one
+  Alt-Down     Back to the smaller piece
+  Ctrl-/       Make a comment of the chosen lines, or of the one with
+               the cursor. Again, and it is no comment any more
+
+ Options|Syntax highlight switches the colours off and on. A file
+DN.HGL is used for the languages that dn does not know, see
+{Editor Highlight:EditorHilite}.
 
 .topic Music=48089
 .title Music

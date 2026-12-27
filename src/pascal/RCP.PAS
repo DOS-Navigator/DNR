@@ -308,7 +308,7 @@ VAR
   NumCommands: Integer;
 
 const
-  MaxCommands = 100;
+  MaxCommands = 120;      { as in MICROED.PAS }
 
 var
   EditCommands : Array [1..MaxCommands] of TEditCommand;

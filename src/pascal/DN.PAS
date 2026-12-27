@@ -111,7 +111,7 @@ uses
      DNFormat,
      Format,
 {$IFNDEF CPUI8086}
-     MusView,
+     MusView, CodeView,
 {$ENDIF}
 
 {$ifdef CdPlayer}
@@ -732,6 +732,7 @@ begin
   TinySlice;
 {$IFNDEF CPUI8086}
   MusicIdle;
+  CodeIdle;
 {$ENDIF}
 
   if StartupData.Slice and osuSleep <> 0 then

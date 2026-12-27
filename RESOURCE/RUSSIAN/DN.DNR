@@ -1763,7 +1763,8 @@ Menu dlgEditorMenu
       MenuItem '~З~аменить...', 'Ctrl-F7', kbCtrlF7, cmReplace, hcedSearch,
       MenuItem 'П~р~одолжить поиск', 'Shift-F7', kbShiftF7, cmContSearch, hcedSearch,
       MenuItem 'Pе~в~еpсный поиск', 'Alt-F7', kbAltF7, cmReverseSearch, hcedSearch,
-      MenuItem 'Перейти к ~с~троке...', 'Alt-C', kbAltC, cmGotoLineNumber, hcedSearch,
+      MenuItem 'Перейти к ~с~троке...', 'Ctrl-L', kbNoKey, cmGotoLineNumber, hcedSearch,
+      MenuItem '~О~пределения...', 'Alt-F1', kbNoKey, cmCodeList, hcedSearch,
     END
  SubMenu '~А~бзац', hcedParagraph,
       MenuItem '~В~ыравнивание', 'Alt-J', kbAltJ, cmFJustify, hcedParagraph,
@@ -1785,6 +1786,10 @@ Menu dlgEditorMenu
       MenuLine
       MenuItem 'С~о~ртировать', 'Alt-T', kbAltT, cmSortBlock, hcedParagraph,
       MenuItem 'В~ы~числить сумму', 'Alt-Ins', kbAltIns, cmCalcBlock, hcedParagraph,
+      MenuLine
+      MenuItem '~Б~ольший фрагмент', 'Alt-Up', kbNoKey, cmPickMore, hcedParagraph,
+      MenuItem 'М~е~ньший фрагмент', 'Alt-Down', kbNoKey, cmPickLess, hcedParagraph,
+      MenuItem 'Ко~м~ментарий вкл/выкл', 'Ctrl-/', kbNoKey, cmComment, hcedParagraph,
     END
  SubMenu '~P~азное', 0,
       MenuItem 'Вставить ~д~ату  ', 'Ctrl Q D', kbNoKey, cmInsertDate, hcedParagraph,
@@ -2604,7 +2609,11 @@ EDITOR COMMANDS
     COMMAND       cmReplace,      0,             0,     ^Q^A,     #0#0
     COMMAND       cmMoveBlockStart, 0,           0,     ^Q^B,     #0#0
     COMMAND       cmMoveBlockEnd, 0,             0,     ^Q^K,     #0#0
-    COMMAND       cmContSearch,   0,             0,     ^L#0,     #0#0
+    COMMAND       cmGotoLineNumber, kbAltG,      0,     ^L#0,     #0#0
+    COMMAND       cmCodeList,     kbAltF1,       0,     #0#0,     #0#0
+    COMMAND       cmPickMore,     $9800,         0,     #0#0,     #0#0
+    COMMAND       cmPickLess,     $A000,         0,     #0#0,     #0#0
+    COMMAND       cmComment,      kbCtrlSlash,   0,     #0#0,     #0#0
     COMMAND       cmBlockRead,    0,             0,     ^K^R,     #0#0
     COMMAND       cmBlockWrite,   0,             0,     ^K^W,     #0#0
     COMMAND       cmSwitchIns,    kbIns,         0,     ^V,       #0#0

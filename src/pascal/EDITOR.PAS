@@ -65,7 +65,7 @@ const
 
 implementation
 uses Advance, DOS, Dialogs, DNApp, RStrings, SBlocks, Memory, Gauge,
-     Startup, WinClp, DnMessages, Commands, Macro, xTime;
+     Startup, WinClp, DnMessages, Commands, Macro, xTime{$IFNDEF CPUI8086}, CodeView{$ENDIF};
 
 type
      PSortCollection = ^TSortCollection;
@@ -236,6 +236,12 @@ var  LastX, LastY: Integer;
                   Insert(Copy(P^.Str^, 2, 255), S, Delta.X+1);
                   ModifyLine(Delta.Y, S, Off);
                  end;
+      udLines: for I := 0 to P^.Lines^.Count - 1 do
+                begin
+                 PS := P^.Lines^.At(I);
+                 if PS = nil then S := '' else S := PS^;
+                 ModifyLine(P^.Where.Y + I, S, Off);
+                end;
       udDupeLine: begin
                     FileLines^.AtFree(P^.Where.Y + 1);
                     SetLimits;
@@ -521,6 +527,100 @@ var  LastX, LastY: Integer;
      if (InSide >= RightSide) or (InSide < 0) then InSide := LeftSide;
     end;
   end;
+
+{$IFNDEF CPUI8086}
+  { What is defined in the text, and going there }
+  procedure Definitions;
+   var L: LongInt;
+  begin
+   ChangeLine;
+   CodeSync(Code, FileLines, -1, '', Pos.Y, Size.Y);
+   L := CodeChoose(Code, FileLines, Delta.Y);
+   if L < 0 then Exit;
+   Marking := Off; UnMark := On;
+   if (L < Pos.Y) or (L >= Pos.Y + Size.Y) then Pos.Y := L - Size.Y div 3;
+   if Pos.Y < 0 then Pos.Y := 0;
+   ScrollTo(0, L);
+   ChangeLine;
+  end;
+
+  { The next larger piece of the program around the block or the cursor, and back }
+  procedure Pick(More: Boolean);
+   var X0, Y0, X1, Y1: LongInt;
+       Ok: Boolean;
+  begin
+   ChangeLine;
+   CodeSync(Code, FileLines, -1, '', Pos.Y, Size.Y);
+   X0 := Delta.X; Y0 := Delta.Y;
+   if X0 > Length(GetLine(Y0)) then X0 := Length(GetLine(Y0));
+   X1 := X0; Y1 := Y0;
+   if BlockVisible and ValidBlock and not VertBlock then
+    begin
+     X0 := Mark.A.X; Y0 := Mark.A.Y; X1 := Mark.B.X; Y1 := Mark.B.Y;
+    end;
+   if More then Ok := CodeMore(Code, X0, Y0, X1, Y1)
+           else Ok := CodeLess(Code, X0, Y0, X1, Y1);
+   if not Ok then Exit;
+   Marking := Off; UnMark := Off; VertBlock := Off;
+   Mark.A.X := X0; Mark.A.Y := Y0; Mark.B.X := X1; Mark.B.Y := Y1;
+   Sel := Mark;
+   BlockVisible := ValidBlock;
+   CalcMenu;
+  end;
+
+  { Makes comments of the lines of the block or of the one with the cursor, and back }
+  procedure MakeComment;
+   var A, B, I: Integer;
+       Old, New_: PCollection;
+       W: TPoint;
+       M: TRect;
+       P: PString;
+       InBlock: Boolean;
+  begin
+   ChangeLine;
+   CodeSync(Code, FileLines, -1, '', Pos.Y, Size.Y);
+   A := Delta.Y; B := A;
+   InBlock := BlockVisible and ValidBlock;
+   if InBlock then
+    begin
+     A := Mark.A.Y; B := Mark.B.Y;
+     if (B > A) and (Mark.B.X = 0) then Dec(B);
+    end;
+   Old := New(PLineCollection, Init(B - A + 1, 10));
+   New_ := New(PLineCollection, Init(B - A + 1, 10));
+   for I := A to B do Old^.Insert(NewStr(GetLine(I)));
+   if CodeComment(Code, Old, New_) then
+    begin
+     M := Mark;
+     W.X := Delta.X; W.Y := A;
+     if Delta.Y <> A then W.X := 0;
+     StoreUndoInfo(udLines, W, Old);
+     Old := nil;
+     Modified := On;
+     for I := A to B do
+      begin
+       P := New_^.At(I - A);
+       if P = nil then ModifyLine(I, '', On) else ModifyLine(I, P^, On);
+      end;
+     if Delta.Y <> A then
+      begin
+       EnableMarking := Off; Marking := Off;
+       ScrollTo(W.X, W.Y);
+       EnableMarking := On;
+      end;
+     Mark := M; Sel := M; BlockVisible := InBlock;
+     { the whole lines stay chosen }
+     if InBlock and not VertBlock then
+      begin
+       Mark.A.X := 0;
+       if Mark.B.X > 0 then Mark.B.X := Length(GetLine(Mark.B.Y));
+      end;
+     WorkString := GetLine(Delta.Y);
+    end;
+   if Old <> nil then Dispose(Old, Done);
+   Dispose(New_, Done);
+  end;
+{$ENDIF}
 
   procedure GotoLine;
    const S: String = '';
@@ -811,6 +911,12 @@ begin
      cmSelectMacro: SelectMacro;
      cmSetMargins: SetFormat;
      cmGotoLineNumber: GotoLine;
+{$IFNDEF CPUI8086}
+     cmCodeList: begin Definitions; HandleCommand := On end;
+     cmPickMore: begin Pick(On); HandleCommand := On end;
+     cmPickLess: begin Pick(Off); HandleCommand := On end;
+     cmComment: begin MakeComment; HandleCommand := On end;
+{$ENDIF}
      cmSortBlock: begin if ValidBlock then SortBlock; HandleCommand := On; end;
      cmCalcBlock: begin if ValidBlock then CalcBlock; HandleCommand := On; end;
      cmInsertDate, cmInsertTime: InsertDateTime(Event.Command = cmInsertTime);
