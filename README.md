@@ -26,6 +26,7 @@ One file is two programs: `dn` is the classic terminal interface and `dn --gui` 
 - **PDF documents** in both interfaces: read them, and join, move, turn, delete and copy out pages, with PDFium built in, see [below](#pdf-documents).
 - **Word, Excel and PowerPoint files** in both interfaces, new and old formats, without Office, see [below](#word-excel-and-powerpoint).
 - **Pictures** in both interfaces: look at them, cut, resize, turn and correct them, also in a terminal, see [below](#pictures).
+- **Music** in both interfaces: it plays the songs of a folder, one after the other without a gap, and goes on while you work, see [below](#music).
 - **Cross-Platform & Architecture-Agnostic (`src/pascal/DNPLAT.PAS`)**:
   - **Windows** (`x86_64` / `i386` / `aarch64`): native Win32/Win64 Console API (`WriteConsoleOutputW` with Unicode CP437/CP866 glyph rendering, `ReadConsoleInputA` keyboard + mouse + wheel + resize, 64-bit `GetDiskFreeSpaceExA`, Win32 clipboard).
   - **Unix / Linux / macOS / FreeBSD** (`x86_64` / `aarch64` / any FPC target): raw `termios` VT100/xterm/kitty keyboard & SGR 1006 mouse + wheel + resize (`SIGWINCH` / `TIOCGWINSZ`), UTF-8 ANSI SGR alternate-screen differential renderer with zero `ncurses` dependency. On Linux, FPC produces a **statically linked ELF binary** (`ldd`: `not a dynamic executable`).
@@ -257,6 +258,27 @@ Word and PowerPoint files become pages and have the keys of [PDF documents](#pdf
 - `dn` writes PNG, JPEG, WebP without loss, GIF, TIFF, BMP, ICO, TGA, PNM and QOI, with 8 bits for each colour. Before anything would be lost, such as the other pages of a TIFF, it asks. A moving picture can be saved only as GIF.
 - An SVG is drawn sharp at any size, and saved as pixels when it is changed. It cannot load other files.
 - AVIF, HEIC, JPEG XL and the raw files of cameras are not read.
+
+### Music
+
+![The music player](docs/images/gui-music.png)
+
+**F3** on a song plays it and then the others of its folder, or only the marked ones. **Ctrl+F11** opens the player from any panel. The music goes on when you close it, and the terminal and the window show what is playing at the bottom. The formats are MP3, AAC, FLAC, ALAC, Ogg Vorbis, Opus, WAV, AIFF and CAF, also inside MP4 and Matroska files, and playlists in M3U and PLS. [Symphonia](https://github.com/pdeljanov/Symphonia) decodes them. It is linked into `dn` itself, so no codecs have to be installed.
+
+| | Key |
+| :--- | :--- |
+| Play or pause | Space |
+| Play the chosen song | Enter |
+| Previous, next song | Ctrl+Left, Ctrl+Right |
+| Ten seconds back, ahead | Left, Right |
+| Louder, quieter | +, - |
+| In order, repeat all, repeat this song, mixed | F8 |
+| Close, and the music goes on | Esc |
+
+- Songs follow each other without a gap, as on the album.
+- The sound goes to waveOut on Windows, Audio Queue on macOS, PulseAudio or PipeWire on Linux, and `/dev/dsp` on FreeBSD. A Linux without one of these sound servers stays silent, and `dn` says so.
+- Sound with more than two channels is mixed down to two. AAC of the kind HE-AAC, which some radio stations use, is not played.
+- Playing never changes a file. Titles and names are shown as they are written in it.
 - The fonts inside \dn\ have Latin, Greek and Cyrillic letters. Others, like Arabic and Chinese, appear as \?\ on the pages. The terminal shows the letters of its code page, as with mail.
 
 ---
@@ -270,7 +292,7 @@ python3 tests/test_gui_cli.py dist/dn-linux-x86_64       # behaviour, needs no d
 python3 tests/test_gui_window.py dist/dn-linux-x86_64    # a real window
 ```
 
-They also drive the terminal interface in a pseudo-terminal, which on Windows needs `pywinpty`. Tests of searching, tags, metadata, web pages, mail, PDF documents and Office files are skipped when `dn` was built without those programs. The mail tests use servers on your own computer, need `openssl` for a certificate, and run against a real IMAP server where Dovecot is installed.
+They also drive the terminal interface in a pseudo-terminal, which on Windows needs `pywinpty`. Tests of searching, tags, metadata, web pages, mail, PDF documents, Office files, pictures and music are skipped when `dn` was built without those programs. The mail tests use servers on your own computer, need `openssl` for a certificate, and run against a real IMAP server where Dovecot is installed. The music tests write what is heard to a file and compare it, and play to a PulseAudio server without loudspeakers where `pulseaudio` is installed.
 
 The TUI is verified headlessly in real pseudo-terminals using [`tools/surfaces/dn_surface.py`](tools/surfaces/dn_surface.py) (powered by `surfacekit.py`):
 
