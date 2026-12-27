@@ -8,10 +8,19 @@
 
 DNR compiles directly from pure portable Free Pascal into **standalone monolithic single-binary executables** for modern operating systems and CPU architectures — with **zero proprietary tools, zero external runtime libraries (no ncurses, no libc requirement on Linux), zero NASM, and zero external `.DLG`/`.LNG`/`.HLP` files required at runtime**.
 
+One file is two programs: `dn` is the classic terminal interface and `dn --gui` opens a window. File search, tags and metadata are built in, so nothing has to be installed beside it.
+
+![The graphical interface, Night Watch theme](docs/images/gui-night-watch.png)
+
 ---
 
 ## Highlights
 
+- **Graphical interface (`dn --gui`)**, described in [docs/GUI.md](docs/GUI.md):
+  - Two panels, viewer, editor, preview, file search, trash and command output, all usable from the keyboard alone. **F1** lists every key and **Ctrl+P** finds any command by name.
+  - Four themes, sharp at any display scaling. Fonts are embedded and drawing is done in software, so it looks the same everywhere and needs no GPU, toolkit or installed font.
+  - Windows, X11 (and Wayland through XWayland) and macOS.
+- **Search, tags and metadata** in both interfaces, with fd, TMSU and ExifTool built in, see [below](#search-tags-and-metadata).
 - **Cross-Platform & Architecture-Agnostic (`src/pascal/DNPLAT.PAS`)**:
   - **Windows** (`x86_64` / `i386` / `aarch64`): native Win32/Win64 Console API (`WriteConsoleOutputW` with Unicode CP437/CP866 glyph rendering, `ReadConsoleInputA` keyboard + mouse + wheel + resize, 64-bit `GetDiskFreeSpaceExA`, Win32 clipboard).
   - **Unix / Linux / macOS / FreeBSD** (`x86_64` / `aarch64` / any FPC target): raw `termios` VT100/xterm/kitty keyboard & SGR 1006 mouse + wheel + resize (`SIGWINCH` / `TIOCGWINSZ`), UTF-8 ANSI SGR alternate-screen differential renderer with zero `ncurses` dependency. On Linux, FPC produces a **statically linked ELF binary** (`ldd`: `not a dynamic executable`).
@@ -48,6 +57,16 @@ make
 
 Output: `dist/dn-<os>-<cpu>` (and `build/dn`).
 
+### macOS binaries without a Mac
+
+```sh
+# On Linux x86_64 (Ubuntu/Debian):
+sudo apt-get install fp-compiler fp-units-rtl fp-units-base fpc-source
+python3 tools/macos/build.py   # dist/dn-macos-aarch64, -x86_64 and -universal
+```
+
+This is how the released macOS files are made, following [floss-macos-gui-mwe](https://github.com/Foadsf/floss-macos-gui-mwe). Zig links them, `rcodesign` signs them ad hoc, and the script checks the result; both programs are downloaded with pinned checksums. The **Check the macOS binaries on real Macs** workflow runs them on Apple hardware. It is started by hand and no release waits for it.
+
 ### Windows (CMD / PowerShell)
 
 ```cmd
@@ -77,7 +96,7 @@ GitHub Actions (`.github/workflows/build-and-release.yml`) builds and verifies p
 | Linux i386 | `dn-linux-i386` | `dn-linux-i386.tar.gz` | Statically linked ELF |
 | Linux ARMv7 (`armhf`) | `dn-linux-armv7` | `dn-linux-armv7.tar.gz` | Statically linked ELF |
 | Linux POWER64 (`ppc64le`) | `dn-linux-ppc64le` | `dn-linux-ppc64le.tar.gz` | Statically linked ELF |
-| macOS Universal (ARM64 + x86_64) | `dn-macos-universal` | `dn-macos-universal.tar.gz` | Fat Mach-O (`libSystem` only) |
+| macOS Universal (ARM64 + x86_64) | `dn-macos-universal` | `dn-macos-universal.tar.gz` | Fat Mach-O (system libraries only) |
 | macOS Apple Silicon | `dn-macos-aarch64` | `dn-macos-aarch64.tar.gz` | Native Mach-O arm64 |
 | macOS Intel | `dn-macos-x86_64` | `dn-macos-x86_64.tar.gz` | Native Mach-O x86_64 |
 | FreeBSD x86_64 | `dn-freebsd-x86_64` | `dn-freebsd-x86_64.tar.gz` | Native FreeBSD ELF |
@@ -97,9 +116,51 @@ Usage: dn [options]
 
 Set `DNLNG=RUS` to switch to the embedded Russian UI and CP866 glyph table.
 
+### Starting it
+
+```text
+dn                          Terminal interface, where you left off
+dn LEFT RIGHT               Open these folders, absolute or relative
+dn FILE...                  Open files in the terminal editor
+dn --gui [LEFT [RIGHT]]     Graphical interface
+dn --gui --theme chart      night, chart, classic or contrast
+dn --version
+dn --licenses               Licences of everything that is built in
+```
+
+The command line only starts the program. Working with files is what the two interfaces are for.
+
+### Search, tags and metadata
+
+![Tags beside file names and the metadata of a photo](docs/images/gui-tags-metadata.png)
+
+[fd](https://github.com/sharkdp/fd), [TMSU](https://tmsu.org) and [ExifTool](https://exiftool.org) are inside the `dn` binary, on every platform. There is nothing to install.
+
+| | Terminal | Window |
+| :--- | :--- | :--- |
+| Find files | Alt-F7 | Alt+F7 |
+| Tags of the chosen files | F12 | F12 or Alt+F5 |
+| Find by tag | Alt-F12 | Alt+F12 or Alt+F6 |
+| Metadata | Shift-F12 | Shift+F12 or Alt+F3 |
+
+- **Searching** takes part of a name or patterns, and conditions: `*.jpg;*.png size:+2M newer:7d`, `report older:2026-01-31`, `src type:folder`, `*.txt;-old*` (without the old ones), `re:^img_\d+` (a regular expression).
+- **Tags** are stored by TMSU in a `.tmsu` folder, not inside your files. A database covers the folder it was started in and everything below. An existing one is used as it is. Tags follow files that `dn` renames or moves inside that folder. They do not follow files moved with another program, or more than 200 at once with `dn`.
+- **Metadata** is stored inside the files. Every change first keeps the previous version as `NAME_original`, and the Undo command goes back to it. Delete those copies when you no longer need them. They still contain what you removed.
+- Removing all metadata leaves orientation and colour information. In a PDF, removed metadata can be recovered, so do not rely on it there.
+
+A program can only be started from a file, so `dn` unpacks these three once into a private cache folder: `%LOCALAPPDATA%\DNR` on Windows, `~/Library/Caches/dnr` on macOS and `~/.cache/dnr` elsewhere (`XDG_CACHE_HOME` is respected). You can delete it at any time. To use another copy, set `DNR_FD`, `DNR_TMSU` or `DNR_EXIFTOOL` to its full path. How they are built is in [tools/bundle](tools/bundle/build.py).
 ---
 
-## Automated TUI Verification
+## Automated Verification
+
+The GUI and the command line have their own tests (Python standard library only):
+
+```sh
+python3 tests/test_gui_cli.py dist/dn-linux-x86_64       # behaviour, needs no display
+python3 tests/test_gui_window.py dist/dn-linux-x86_64    # a real window
+```
+
+They also drive the terminal interface in a pseudo-terminal, which on Windows needs `pywinpty`. Tests of searching, tags and metadata are skipped when `dn` was built without those programs.
 
 The TUI is verified headlessly in real pseudo-terminals using [`tools/surfaces/dn_surface.py`](tools/surfaces/dn_surface.py) (powered by `surfacekit.py`):
 
@@ -112,3 +173,5 @@ DN_EXE=dist/dn-linux-x86_64 python3 tools/surfaces/dn_surface.py --json selftest
 ## License
 
 DOS Navigator 1.51 Open Source License (Copyright © 1991–1999 RIT Research Labs). All original copyright notices and license headers are preserved in the source files.
+
+The embedded GUI fonts are modified versions of Inter, Source Code Pro and Noto Sans under the SIL Open Font License 1.1, see [RESOURCE/FONTS](RESOURCE/FONTS/README.md).

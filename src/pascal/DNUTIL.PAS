@@ -945,11 +945,19 @@ begin
   Insert(Clock);
 
   if RunFirst then
+{$IF DEFINED(MSWINDOWS) OR DEFINED(UNIX)}
+  for I := 1 to StartFiles do
+   begin
+    FileName := StartFile[I];
+    EditFile(On, FileName);
+   end;
+{$ELSE}
   for I := 1 to ParamCount do
    begin
     FileName := ParamStr(I);
     if FileName[1] <> '/' then EditFile(On, FileName);
    end;
+{$ENDIF}
 
  if RunMenu then begin
    Event.What := evCommand;

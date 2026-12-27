@@ -79,18 +79,22 @@ implementation
 uses Advance, Dos, Objects, Dialogs, FilesCol, Views, DnApp,
      Commands, Drivers, FlPanel, FlPanelX, Drives, FileCopy, Gauge, Gauges,
      Archiver, Startup, SWE, Validate, DnMessages, Menus, DnHelp, FileFind,
-     Tree, FBB, DnUtil;
+     Tree, FBB, DnUtil {$IFNDEF CPUI8086}, TagMeta {$ENDIF};
 
 {$IFNDEF CPUI8086}
 function RenameFilePortable(const OldName, NewName: String): Word;
 var
   RF: File;
+  RF_Error: Word;
 begin
+  TagsWillMove(OldName);
   Assign(RF, OldName);
   {$I-}
   Rename(RF, NewName);
-  RenameFilePortable := IOResult;
-  {$I+}
+  RF_Error := IOResult;
+  { I/O checks stay off, as everywhere: the code below reads IOResult itself }
+  if RF_Error = 0 then TagsMoved(NewName);
+  RenameFilePortable := RF_Error;
 end;
 {$ENDIF}
 
@@ -933,8 +937,13 @@ end;
 procedure CM_RenameSingle;
   var PIF: PInputFName;
       R: TRect;
+{$IFDEF CPUI8086}
       S, S2: String[12];
       N1,N2: Array [0..12] of Char;
+{$ELSE}
+      { the input line hands back 256 bytes }
+      S, S2: String;
+{$ENDIF}
       DosE: Word;
       SSS: String;
       PF: PFileRec;
@@ -985,14 +994,23 @@ begin
   if IsParentDirRec(PF) or
      not (P^.Drive^.DriveType in [dtDisk, dtTemp, dtFind, dtList]) then Exit;
   Nm := FileRecName(PF); UpStr(Nm);
+{$IFDEF CPUI8086}
   R.Assign(0,0,12,1);
+{$ELSE}
+  R.Assign(0,0,Max(12, Min(Length(FileRecName(PF)) + 12, P^.Size.X - P^.LastCurPos.X)),1);
+{$ENDIF}
   R.Move(P^.LastCurPos.X, P^.LastCurPos.Y);
   R.Move(P^.Origin.X, 0);
   S := FileRecName(PF); S2 := S;
   New(PIF, Init(R, 255)); PIF^.DrawShift := 0; P^.Owner^.Insert(PIF);
   PIF^.SetData(S); PIF^.State := PIF^.State xor sfCursorIns;
+{$IFDEF CPUI8086}
   PIF^.SetValidator(New(PFilterValidator, Init([#32..#255]-
                                               ['+','|','>','<',']','[','*','?'])));
+{$ELSE}
+  PIF^.SetValidator(New(PFilterValidator, Init([#32..#255]-
+                                              ['|','>','<','*','?','/','\',':','"'])));
+{$ENDIF}
   R.A.X := P^.Owner^.ExecView(PIF); PIF^.GetData(S);
   DelLeft(S); DelRight(S);
 {$IFDEF UNIX}
@@ -1004,11 +1022,11 @@ begin
     begin
       GetDir(0, SSS);
       ChDir(PF^.Owner^);
+{$IFDEF CPUI8086}
       FillChar(N1, SizeOf(N1), 0);
       FillChar(N2, SizeOf(N2), 0);
       Move(S[1], N2, Length(S));
       Move(S2[1], N1, Length(S2));
-{$IFDEF CPUI8086}
       asm
        push ds
        push bp

@@ -262,8 +262,9 @@ function TFilesCollection.Compare;
      PanelFlags: Word;
 
 begin
- { A selection to copy or move (FLTOOLS.GetSelection) belongs to no panel. }
- if Owner <> nil then PanelFlags := PFilePanel(Owner)^.PanelFlags else PanelFlags := 0;
+ { a list of selected files has no panel; reading through nil only worked in DOS }
+ if Owner <> nil then PanelFlags := PFilePanel(Owner)^.PanelFlags
+                 else PanelFlags := 0;
  Move(Key1^,T1,SizeOf(T1));
  C := 0;
  with P2^ do

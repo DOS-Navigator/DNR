@@ -1,0 +1,1095 @@
+#!/usr/bin/env python3
+"""Behaviour tests for DNR: starting it, the window and the terminal interface.
+
+They drive the shipped binary itself. The GUI runs with --headless, which uses
+the same application code and renderer as a real window but takes its input from
+a script, so this suite works on any OS, over ssh and in CI without a display.
+
+  python tests/test_gui_cli.py [path/to/dn] [-v] [-k NAME]
+"""
+import atexit
+import codecs
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import zlib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+WIN = os.name == "nt"
+DN = None
+# a tag database named here would win over the scratch ones made below
+os.environ.pop("TMSU_DB", None)
+# dn unpacks the programs it carries here instead of in the user's own cache
+CACHE = tempfile.mkdtemp(prefix="dnr-cache-")
+os.environ["LOCALAPPDATA" if WIN else "XDG_CACHE_HOME"] = CACHE
+atexit.register(shutil.rmtree, CACHE, ignore_errors=True)
+
+
+def find_binary():
+    if len(sys.argv) > 1 and not sys.argv[1].startswith("-"):
+        return Path(sys.argv.pop(1)).resolve()
+    for p in (os.environ.get("DN_EXE"), ROOT / "build" / ("dn.exe" if WIN else "dn")):
+        if p and Path(p).exists():
+            return Path(p).resolve()
+    sys.exit("dn binary not found: build it first or pass its path")
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="dnr-test-")).resolve()
+        self.l, self.r = self.tmp / "left", self.tmp / "right"
+        self.l.mkdir()
+        self.r.mkdir()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def gui(self, *steps, rc=0, size="1280x800", opts=()):
+        """Runs a script and returns the final state as a dict of lists."""
+        p = subprocess.run([str(DN), "--gui", "--headless", size, *opts, str(self.l), str(self.r),
+                            "--script", *steps, "dump"], capture_output=True, cwd=self.tmp, timeout=90)
+        out = p.stdout.decode("utf-8", "replace")
+        self.assertEqual(p.returncode, rc, out + p.stderr.decode("utf-8", "replace"))
+        d = {}
+        for line in out.splitlines():
+            k, _, v = line.partition("=")
+            d.setdefault(k, []).append(v)
+        self.assertIn("screen", d, "the program quit early: " + out)
+        return d
+
+    def names(self, p):
+        return sorted(x.name for x in p.iterdir())
+
+
+def carried(tool):
+    """The command that starts a program carried by dn, unpacked by dn itself; None when it has none."""
+    base = Path(CACHE) / ("DNR/tools" if WIN else "dnr/tools")
+    if not base.exists():
+        subprocess.run([str(DN), "--unpack-tools"], check=True, timeout=120)
+    for d in base.glob(tool + "-*"):
+        if (d / ".ok").exists():
+            run = (d / ".run").read_text(encoding="utf-8").splitlines()
+            return [str(d / a[1:]) if a.startswith("@") else a for a in run]
+    if os.environ.get("DNR_REQUIRE_TOOLS"):
+        raise AssertionError("this dn does not carry " + tool)
+    return None
+
+
+HARD = "\u00e9 & 100% $(x) 'q'.png"
+
+
+def png():
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">2I5B", 2, 2, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(b"\0" * 14)) + chunk(b"IEND", b""))
+
+
+class Tools(Case):
+    """What dn did is read back with the carried programs directly, not through dn."""
+    TOOL = ""
+
+    def setUp(self):
+        if not carried(self.TOOL):
+            self.skipTest("this dn was built without " + self.TOOL)
+        super().setUp()
+        for n in ("-dash.png", HARD, "plain.png"):
+            (self.l / n).write_bytes(png())
+
+    def tmsu(self, *a, cwd=None):
+        p = subprocess.run([*carried("tmsu"), *map(str, a)], capture_output=True, cwd=cwd or self.l, timeout=60)
+        self.assertEqual(p.returncode, 0, (a, p.stderr))
+        return p.stdout.decode("utf-8")
+
+    def tags(self, path):
+        path = self.l / path
+        out = self.tmsu("tags", "--name=never", "-1", path, cwd=path.parent)
+        return [re.sub(r"\\(.)", r"\1", x) for x in out.splitlines()]
+
+    def exif(self, *a):
+        # an argument file is the only way that keeps every name intact on Windows
+        text = "".join(str(x) + "\n" for x in a).encode("utf-8")
+        p = subprocess.run([*carried("exiftool"), "-charset", "filename=UTF8", "-@", "-"], input=text,
+                           capture_output=True, cwd=self.l, timeout=60)
+        return p.stdout.decode("utf-8")
+
+    def title(self, path):
+        return json.loads(self.exif("-j", "-Title", self.l / path))[0].get("Title", "")
+
+
+class Tags(Tools):
+    TOOL = "tmsu"
+
+    def give(self, *tags):
+        """Tags all three files in the window."""
+        steps = [s for x in tags for s in ("text:" + x, "enter", "wait")]
+        start = () if (self.l / ".tmsu").exists() else ("expect:overlay=confirm", "enter", "wait")
+        return self.gui("ctrl+a", "alt+f5", *start, "expect:overlay=tags", "wait", *steps)
+
+    def test_hard_names_and_values(self):
+        self.give("boat", "year=2026", "two words", "it's \"q\"", "a=b=c")
+        for n in ("-dash.png", HARD, "plain.png"):
+            got = self.tags(n)
+            self.assertEqual(len(got), 5, got)
+            for x in ("boat", "year=2026", "two words", "it's \"q\""):
+                self.assertIn(x, got)
+
+    def test_enter_removes_a_tag_again(self):
+        self.give("alpha", "beta")
+        self.give("alpha")
+        self.assertEqual(self.tags(HARD), ["beta"])
+
+    def test_query(self):
+        self.tmsu("init")
+        self.tmsu("tag", "--tags", "boat year=2026 two\\ words", HARD)
+        self.tmsu("tag", "--tags", "boat year=1999", "plain.png")
+        (self.l / "sub").mkdir()
+        for q in ("boat and year > 2000", "two\\ words", "year = 2026"):
+            self.assertEqual(self.gui("alt+f6", "wait", "text:" + q, "enter", "wait")["found"], [str(self.l / HARD)], q)
+        self.assertNotIn("found", self.gui("alt+f6", "wait", "text:boat and not boat", "enter", "wait"))
+        self.assertEqual(self.gui("home", "down", "enter", "alt+f6", "wait", "text:year = 1999", "enter", "wait")["found"],
+                         [str(self.l / "plain.png")], "from a folder below")
+
+    def test_refusals(self):
+        self.give("and", "a/b")
+        self.assertEqual(self.tags("plain.png"), [])
+
+    def test_tags_follow_moves(self):
+        (self.l / "d").mkdir()
+        (self.l / "d" / "in.txt").write_text("x")
+        self.tmsu("init")
+        self.tmsu("tag", "plain.png", "one")
+        self.tmsu("tag", "d/in.txt", "two")
+        (self.l / HARD).unlink()        # so that plain.png is the last one
+        self.gui("end", "f2", "ctrl+a", "text:renamed.png", "enter", "wait")
+        self.assertEqual(self.tags("renamed.png"), ["one"])
+        self.gui("home", "down", "f2", "ctrl+a", "text:e", "enter", "wait")
+        self.assertEqual(self.tags("e/in.txt"), ["two"])
+        self.gui("end", "f6", "ctrl+a", "text:" + str(self.l / "e"), "enter", "wait")
+        self.assertEqual(self.tags("e/renamed.png"), ["one"])
+
+    def test_never_runs_a_tool_from_the_folder(self):
+        for n in ("tmsu", "fd"):
+            fake = self.l / (n + (".exe" if WIN else ""))
+            fake.write_bytes(b"MZ" if WIN else b"#!/bin/sh\ntouch hacked\n")
+            fake.chmod(0o755)
+        self.give("boat")
+        self.gui("alt+f7", "text:plain", "enter", "wait", "expect:found=1")
+        self.assertFalse((self.l / "hacked").exists())
+
+
+class Meta(Tools):
+    TOOL = "exiftool"
+
+    def test_set_hard_values_in_hard_names(self):
+        # the first row is Title
+        self.gui("ctrl+a", "alt+f3", "wait", "enter", 'text:T\u00e9st "x" 5% = $y', "enter", "wait")
+        for n in ("-dash.png", HARD, "plain.png"):
+            self.assertEqual(self.title(n), 'T\u00e9st "x" 5% = $y')
+            self.assertEqual((self.l / (n + "_original")).read_bytes(), png())
+
+    def test_strip(self):
+        self.exif("-overwrite_original", "-XMP-dc:Creator=Someone", "plain.png")
+        self.assertIn(b"Someone", (self.l / "plain.png").read_bytes())
+        self.gui("ctrl+a", "alt+f3", "wait", "f8", "expect:overlay=confirm", "enter", "wait")
+        self.assertNotIn(b"Someone", (self.l / "plain.png").read_bytes())
+        self.assertIn(b"Someone", (self.l / "plain.png_original").read_bytes())
+
+
+class Unpacking(Tools):
+    TOOL = "fd"
+
+    def cached(self, tool):
+        return next((self.tmp / "cache").rglob(tool + "-*"))
+
+    def search(self, cache=None):
+        env = dict(os.environ, **{"LOCALAPPDATA" if WIN else "XDG_CACHE_HOME": str(cache or self.tmp / "cache")})
+        p = subprocess.run([str(DN), "--gui", "--headless", "900x600", str(self.l), str(self.r), "--script", "alt+f7",
+                            "text:plain size:-1M", "enter", "wait", "dump"], capture_output=True, env=env, timeout=90)
+        self.assertIn(b"found=1", p.stdout, p.stderr)
+
+    def test_a_damaged_copy_is_replaced(self):
+        self.search()
+        exe = self.cached("fd") / ("fd.exe" if WIN else "fd")
+        good = exe.read_bytes()
+        exe.write_bytes(good[:1000])
+        self.search()
+        self.assertEqual((self.cached("fd") / exe.name).read_bytes(), good)
+
+    def test_works_when_the_cache_cannot_be_used(self):
+        (self.tmp / "file").write_text("not a folder")
+        self.search(self.tmp / "file")
+
+    @unittest.skipIf(WIN, "Unix permissions")
+    def test_others_cannot_write_there(self):
+        self.search()
+        for p in (self.cached("fd").parent, self.cached("fd") / "fd"):
+            self.assertEqual(p.stat().st_mode & 0o077, 0, p)
+
+
+class Start(Case):
+    """The command line only starts things."""
+
+    def run_(self, *a, rc=0, exe=None):
+        p = subprocess.run([str(exe or DN), *map(str, a)], capture_output=True, cwd=self.l, timeout=60)
+        self.assertEqual(p.returncode, rc, (a, p.stdout[-600:], p.stderr[-600:]))
+        return (p.stdout + p.stderr).decode("utf-8")
+
+    def test_help_and_version(self):
+        out = self.run_("--help")
+        for s in ("--tui", "--gui", "LEFT", "--theme", "--licenses", "--version"):
+            self.assertIn(s, out)
+        self.assertEqual(self.run_("-h"), out)
+        self.assertRegex(self.run_("--version"), r"DOS Navigator Revived .*\d")
+        self.assertEqual(self.run_("-v"), self.run_("--version"))
+
+    def test_licences_travel_with_the_binary(self):
+        out = self.run_("--licenses")
+        for s in ("Inter Project", "Adobe", "Noto Project", "SIL OPEN FONT LICENSE Version 1.1", "DISCLAIMER"):
+            self.assertIn(s, out)
+        if carried("fd"):
+            for s in ("sharkdp/fd", "Foadsf/TMSU", "exiftool.org", "GNU GENERAL PUBLIC LICENSE", "Artistic"):
+                self.assertIn(s, out)
+
+    def test_selftest_keys_and_contrast(self):
+        self.run_("--selftest")
+
+    def test_mistakes(self):
+        for a, word in ((("--bogus",), "option"), (("nowhere",), "exist"), (("--gui", "nowhere"), "exist"),
+                        ((".", ".", "."), "two folders"), (("--gui", ".", ".", "."), "two folders"),
+                        (("--theme", "night"), "--gui"), (("--gui", "--theme", "pink"), "theme"),
+                        (("--gui", "--headless", "abc"), "size"), (("",), "empty")):
+            self.assertIn(word, self.run_(*a, rc=2), a)
+
+    def test_window_opens_relative_and_absolute_folders(self):
+        (self.l / "sub \u00fc").mkdir()
+        out = self.run_("--gui", "--headless", "900x600", "sub \u00fc", self.r, "--script", "dump")
+        self.assertIn("path0=" + str(self.l / "sub \u00fc"), out)
+        self.assertIn("path1=" + str(self.r), out)
+        out = self.run_("--gui", "--headless", "900x600", ".", "..", "--script", "dump")
+        self.assertIn("path0=" + str(self.l) + "\n", out.replace("\r", ""))
+        self.assertIn("path1=" + str(self.tmp) + "\n", out.replace("\r", ""))
+
+    def test_a_link_named_gui_opens_the_window(self):
+        exe = self.tmp / ("dn-gui.exe" if WIN else "dn-gui")
+        shutil.copy2(DN, exe)
+        self.assertIn("path1=" + str(self.r), self.run_("--headless", "900x600", ".", self.r, "--script", "dump", exe=exe))
+
+
+class Gui(Case):
+    def test_navigation_history_and_parent_focus(self):
+        (self.l / "sub" / "deep").mkdir(parents=True)
+        s = self.gui("down", "right", "down", "right", "left")
+        self.assertEqual(s["path0"], [str(self.l / "sub")])
+        self.assertEqual(s["cursor0"], ["deep"])
+        s = self.gui("down", "enter", "down", "enter", "alt+left", "alt+left", "alt+right")
+        self.assertEqual(s["path0"], [str(self.l / "sub")])
+
+    def test_type_to_find(self):
+        for n in ("alpha.txt", "beta.txt", "alphabet.txt"):
+            (self.l / n).write_text("")
+        self.assertEqual(self.gui("text:be")["cursor0"], ["beta.txt"])
+        self.assertEqual(self.gui("text:alpha", "down")["cursor0"], ["alphabet.txt"])
+        self.assertEqual(self.gui("text:bet", "down")["cursor0"], ["alphabet.txt"])
+
+    def test_natural_sort_and_reverse(self):
+        for n in ("f10", "f2", "f1"):
+            (self.l / n).write_text("")
+        self.assertEqual(self.gui("end")["cursor0"], ["f10"])
+        self.assertEqual(self.gui("ctrl+f3", "end")["cursor0"], ["f1"])
+
+    def test_copy_marked(self):
+        for n in "abc":
+            (self.l / n).write_text(n)
+        s = self.gui("down", "space", "space", "f5", "enter", "wait")
+        self.assertEqual(self.names(self.r), ["a", "b"])
+        self.assertEqual(s["message"][0][:14], "Copied 2 items")
+        self.assertEqual(s["marked0"], ["0"])
+
+    def test_conflict_default_is_skip(self):
+        (self.l / "a").write_text("new")
+        (self.r / "a").write_text("old")
+        s = self.gui("down", "f5", "enter", "expect:overlay=ask", "enter", "wait")
+        self.assertEqual(s["overlay"], ["none"])
+        self.assertEqual((self.r / "a").read_text(), "old")
+
+    def test_conflict_replace_all(self):
+        for n in "abc":
+            (self.l / n).write_text("new")
+            (self.r / n).write_text("old")
+        self.gui("ctrl+a", "f5", "enter", "a", "r", "wait")
+        self.assertEqual([(self.r / n).read_text() for n in "abc"], ["new"] * 3)
+
+    def test_conflict_cancel_stops(self):
+        for n in "ab":
+            (self.l / n).write_text("new")
+        (self.r / "a").write_text("old")
+        self.gui("ctrl+a", "f5", "enter", "esc", "wait")
+        self.assertEqual(self.names(self.r), ["a"])
+        self.assertEqual((self.r / "a").read_text(), "old")
+
+    def test_copy_to_new_name_and_move(self):
+        (self.l / "a").write_text("x")
+        self.gui("down", "f5", "text:" + str(self.r / "renamed"), "enter", "wait")
+        self.assertEqual(self.names(self.r), ["renamed"])
+        self.gui("down", "f6", "enter", "wait")
+        self.assertEqual(self.names(self.l), [])
+        self.assertEqual(self.names(self.r), ["a", "renamed"])
+
+    def test_copy_tree_keeps_content_and_time(self):
+        d = self.l / "d" / "e"
+        d.mkdir(parents=True)
+        data = os.urandom(3 * 1024 * 1024 + 17)
+        (d / "big.bin").write_bytes(data)
+        (d / "empty").write_bytes(b"")
+        os.utime(d / "big.bin", (1_600_000_000, 1_600_000_000))
+        self.gui("down", "f5", "enter", "wait")
+        c = self.r / "d" / "e" / "big.bin"
+        self.assertEqual(c.read_bytes(), data)
+        self.assertEqual(int(c.stat().st_mtime), 1_600_000_000)
+        self.assertEqual(self.names(self.r / "d" / "e"), ["big.bin", "empty"])
+
+    def test_conflict_keep_both(self):
+        (self.l / "a").write_text("new")
+        (self.r / "a").write_text("old")
+        self.gui("down", "f5", "enter", "k", "wait")
+        self.assertEqual(((self.r / "a").read_text(), (self.r / "a (2)").read_text()), ("old", "new"))
+
+    def test_folder_into_itself_refused(self):
+        (self.l / "d").mkdir()
+        (self.l / "d" / "f").write_text("x")
+        for key in ("f5", "f6"):
+            self.gui("down", key, "ctrl+a", "text:" + str(self.l / "d"), "enter", "wait")
+            self.assertEqual(self.names(self.l / "d"), ["f"], key)
+
+    def test_move_onto_itself_keeps_the_file(self):
+        (self.l / "a").write_text("x")
+        self.gui("down", "f6", "ctrl+a", "text:" + str(self.l), "enter", "wait")
+        self.assertEqual((self.l / "a").read_text(), "x")
+
+    def test_move_skip_keeps_source_and_its_folder(self):
+        for base, t in ((self.l, "src"), (self.r, "dst")):
+            (base / "d").mkdir()
+            (base / "d" / "same").write_text(t)
+        (self.l / "d" / "only").write_text("o")
+        self.gui("down", "f6", "enter", "expect:overlay=ask", "enter", "wait")
+        self.assertEqual((self.l / "d" / "same").read_text(), "src")
+        self.assertEqual((self.r / "d" / "same").read_text(), "dst")
+        self.assertEqual((self.r / "d" / "only").read_text(), "o")
+        self.assertFalse((self.l / "d" / "only").exists())
+
+    def test_delete_link_leaves_its_target(self):
+        t = self.r / "target"
+        t.mkdir()
+        (t / "precious").write_text("x")
+        (self.l / "d").mkdir()
+        link = self.l / "d" / "link"
+        if WIN:
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(t)], check=True, capture_output=True)
+        else:
+            link.symlink_to(t)
+        self.gui("down", "shift+f8", "d", "wait")
+        self.assertFalse((self.l / "d").exists())
+        self.assertEqual((t / "precious").read_text(), "x")
+
+    @unittest.skipUnless(WIN, "Windows path limit")
+    def test_long_paths(self):
+        deep = str(self.l / "\\".join(["x" * 60] * 6))
+        os.makedirs("\\\\?\\" + deep)
+        (self.r / "a").write_text("x")
+        self.gui("tab", "down", "f5", "ctrl+a", "text:" + deep, "enter", "wait")
+        self.assertTrue(os.path.exists("\\\\?\\" + deep + "\\a"))
+        self.gui("down", "shift+f8", "d", "wait")
+        self.assertEqual(self.names(self.l), [])
+
+    @unittest.skipUnless(WIN, "Windows zone mark")
+    def test_download_mark_survives_copy(self):
+        (self.l / "a.exe").write_text("x")
+        Path(str(self.l / "a.exe") + ":Zone.Identifier").write_text("[ZoneTransfer]\nZoneId=3\n")
+        self.gui("down", "f5", "enter", "wait")
+        self.assertIn("ZoneId=3", Path(str(self.r / "a.exe") + ":Zone.Identifier").read_text())
+
+    def test_rename_preselects_stem(self):
+        (self.l / "old.txt").write_text("x")
+        s = self.gui("down", "f2", "text:new", "enter")
+        self.assertEqual(self.names(self.l), ["new.txt"])
+        self.assertEqual(s["cursor0"], ["new.txt"])
+
+    def test_rename_refuses_taken_name(self):
+        (self.l / "a").write_text("A")
+        (self.l / "b").write_text("B")
+        s = self.gui("down", "f2", "ctrl+a", "text:b", "enter")
+        self.assertEqual(s["overlay"], ["prompt"])
+        self.assertTrue(s["error"][0])
+        self.assertEqual((self.l / "b").read_text(), "B")
+
+    def test_rename_letter_case(self):
+        (self.l / "readme").write_text("x")
+        self.gui("down", "f2", "ctrl+a", "text:README", "enter")
+        self.assertEqual(self.names(self.l), ["README"])
+
+    def test_names_with_separators_refused(self):
+        s = self.gui("shift+f4", "text:a/b", "enter")
+        self.assertEqual(s["overlay"], ["prompt"])
+        if WIN:
+            self.assertTrue(self.gui("shift+f4", "text:a:b", "enter")["error"][0])
+        self.assertEqual(self.names(self.l), [])
+
+    def test_new_folder(self):
+        s = self.gui("f7", "text:Neu", "enter")
+        self.assertTrue((self.l / "Neu").is_dir())
+        self.assertEqual(s["cursor0"], ["Neu"])
+
+    def test_permanent_delete_defaults_to_cancel(self):
+        (self.l / "a").write_text("x")
+        self.gui("down", "shift+f8", "enter")
+        self.assertTrue((self.l / "a").exists())
+        self.gui("down", "shift+f8", "d", "wait")
+        self.assertFalse((self.l / "a").exists())
+
+    def test_nothing_acts_on_parent_entry(self):
+        (self.l / "a").write_text("x")
+        for k in ("f5", "f6", "f8", "shift+f8", "f2"):
+            self.assertEqual(self.gui(k)["overlay"], ["none"], k)
+
+    def test_clipboard_paste(self):
+        (self.l / "a").write_text("x")
+        self.gui("down", "ctrl+c", "tab", "ctrl+v", "wait")
+        self.assertEqual(self.names(self.r), ["a"])
+        self.gui("down", "ctrl+x", "tab", "f7", "text:in", "enter", "enter", "ctrl+v", "wait")
+        self.assertEqual(self.names(self.l), [])
+        self.assertEqual(self.names(self.r / "in"), ["a"])
+
+    def test_mark_pattern_and_filter(self):
+        for n in ("a.pas", "b.PAS", "c.txt"):
+            (self.l / n).write_text("")
+        self.assertEqual(self.gui("num+", "text:*.pas", "enter")["marked0"], ["2"])
+        s = self.gui("alt+f8", "text:txt", "enter")
+        self.assertEqual(s["items0"], ["2"])  # parent entry + c.txt
+        self.assertEqual(self.gui("alt+f8", "text:txt", "enter", "esc", "esc")["items0"], ["4"])
+
+    def test_filter_cannot_hide_marked_files_from_the_user(self):
+        for n in ("a.pas", "c.txt"):
+            (self.l / n).write_text("x")
+        self.gui("ctrl+a", "alt+f8", "text:txt", "enter", "home", "down", "shift+f8", "d", "wait")
+        self.assertEqual(self.names(self.l), ["a.pas"])
+
+    def test_compare(self):
+        for b in (self.l, self.r):
+            (b / "same").write_text("x")
+            os.utime(b / "same", (1_700_000_000,) * 2)
+        (self.l / "extra").write_text("y")
+        s = self.gui("shift+f9")
+        self.assertEqual((s["marked0"], s["marked1"]), (["1"], ["0"]))
+
+    def test_hidden(self):
+        (self.l / ".hid").write_text("")
+        if WIN:
+            subprocess.run(["attrib", "+h", str(self.l / ".hid")], check=True)
+        self.assertEqual(self.gui()["items0"], ["1"])
+        self.assertEqual(self.gui("ctrl+h")["items0"], ["2"])
+
+    def test_palette_runs_commands(self):
+        s = self.gui("ctrl+p", "text:theme", "enter")
+        self.assertEqual(s["theme"], ["chart"])
+        s = self.gui("ctrl+p", "text:mkdir")
+        self.assertEqual(s["pick"], ["New folder"])
+
+    def test_every_menu_opens_by_letter(self):
+        for k in ("f", "m", "g", "v", "t"):
+            self.assertEqual(self.gui("alt+" + k)["overlay"], ["menu"])
+
+    def test_alt_tap_opens_menu_but_alt_combo_does_not(self):
+        self.assertEqual(self.gui("mods:alt", "mods:")["overlay"], ["menu"])
+        self.assertEqual(self.gui("mods:alt", "alt+f8", "esc", "mods:")["overlay"], ["none"])
+
+    def test_find_files_goes_to_result(self):
+        (self.l / "x" / "y").mkdir(parents=True)
+        (self.l / "x" / "y" / "needle.txt").write_text("")
+        s = self.gui("alt+f7", "text:needle", "enter", "wait", "expect:found=1", "enter")
+        self.assertEqual(s["path0"], [str(self.l / "x" / "y")])
+        self.assertEqual(s["cursor0"], ["needle.txt"])
+
+    def found(self, query):
+        """The search as typed; every match by name, asked for one by one."""
+        s = self.gui("alt+f7", "text:" + query, "enter", "wait")
+        return int(s["found"][0])
+
+    def test_find_conditions(self):
+        d = self.l / "deep" / ".hidden"
+        d.mkdir(parents=True)
+        (d / "a (1)+[x].JSON").write_text("")
+        (d / "notes.txt").write_bytes(b"x" * 5000)
+        (self.l / "old notes.txt").write_text("")
+        os.utime(self.l / "old notes.txt", (1e9, 1e9))
+        (self.l / ".gitignore").write_text("*")
+        (self.l / ".git").mkdir()
+        for query, n in (("*.json", 1), ("a (1)+[", 1), ("notes", 2), ("*.txt;*.json", 3), ("*.txt;-old*", 1),
+                         ("notes size:+4k", 1), ("notes size:-4k", 1), ("notes newer:1d", 1),
+                         ("notes older:2010-01-01", 1), ("deep type:folder", 1), (r"re:^a.*json$", 1), ("old notes", 1),
+                         ("nothing-like-this", 0)):
+            with self.subTest(query):
+                self.assertEqual(self.found(query), n)
+
+    def test_find_reports_a_bad_condition(self):
+        self.gui("alt+f7", "text:x size:+lots", "enter", "wait", "expect:found=0")
+
+    def test_goto_completion_and_error(self):
+        (self.l / "unique-folder").mkdir()
+        s = self.gui("ctrl+l", "text:" + str(self.l) + os.sep + "uniq", "tab", "enter")
+        self.assertEqual(s["path0"], [str(self.l / "unique-folder")])
+        self.assertTrue(self.gui("ctrl+l", "text:/no/such/place", "enter")["error"][0])
+
+    def test_command_output(self):
+        (self.l / "Ünï.txt").write_text("")
+        cmd = "dir /b" if WIN else "ls"
+        s = self.gui("ctrl+t", "text:" + cmd, "enter", "wait")
+        self.assertEqual(s["screen"], ["output"])
+        self.assertIn("Ünï.txt", s["out"])
+
+    def test_command_can_be_stopped(self):
+        # the grandchild leaves a mark if stopping did not reach it
+        if WIN:
+            cmd = 'cmd /c "ping -n 3 127.0.0.1 >nul & echo x>survived"'
+        else:
+            cmd = "sh -c 'sleep 2; echo x >survived'"
+        s = self.gui("ctrl+t", "text:" + cmd, "enter", "pause:300", "f8", "wait")
+        self.assertEqual(s["running"], ["0"])
+        time.sleep(2.6)
+        self.assertEqual(self.names(self.l), [])
+
+    def test_cd_changes_the_panel(self):
+        (self.l / "sub").mkdir()
+        self.assertEqual(self.gui("ctrl+t", "text:cd sub", "enter")["path0"], [str(self.l / "sub")])
+
+    def test_mouse_click_double_click(self):
+        (self.l / "sub").mkdir()
+        self.assertEqual(self.gui("click:200:152")["cursor0"], ["sub"])
+        self.assertEqual(self.gui("dblclick:200:152")["path0"], [str(self.l / "sub")])
+        self.assertEqual(self.gui("click:900:300")["active"], ["1"])
+
+    def test_vanished_folder(self):
+        (self.l / "sub").mkdir()
+        rm = "rmdir" if not WIN else "rmdir /q"
+        s = self.gui("down", "enter", "tab", "ctrl+t", f'text:{rm} "{self.l / "sub"}"', "enter", "wait")
+        self.assertEqual(s["path0"], [str(self.l)])
+
+    def test_tiny_and_huge_windows(self):
+        (self.l / "a").write_text("x")
+        for size in ("200x200", "640x420", "3840x2160"):
+            self.gui("f1", "pgdn", "esc", "ctrl+p", "esc", "f9", "down", "f3", "esc", "f10", size=size)
+
+
+class Editor(Case):
+    def edit(self, data, *steps, **kw):
+        (self.l / "f.txt").write_bytes(data)
+        s = self.gui("down", "f4", *steps, **kw)
+        return (self.l / "f.txt").read_bytes(), s
+
+    def test_save_keeps_crlf_bom_and_missing_final_newline(self):
+        for data, want in ((b"a\r\nb\r\n", b"Xa\r\nb\r\n"), (b"\xef\xbb\xbfa\nb", b"\xef\xbb\xbfXa\nb"), (b"", b"X")):
+            self.assertEqual(self.edit(data, "text:X", "f2")[0], want)
+
+    def test_undo_returns_to_unmodified(self):
+        _, s = self.edit(b"one\ntwo\n", "text:abc", "enter", "text:d", "ctrl+z", "ctrl+z", "ctrl+z")
+        self.assertEqual(s["modified"], ["0"])
+
+    def test_undo_redo_multiline(self):
+        d, _ = self.edit(b"1\n2\n3\n", "shift+down", "shift+down", "del", "ctrl+z", "ctrl+y", "f2")
+        self.assertEqual(d, b"3\n")
+
+    def test_undo_past_save_counts_as_modified(self):
+        _, s = self.edit(b"x", "text:a", "f2", "ctrl+z")
+        self.assertEqual(s["modified"], ["1"])
+
+    def test_close_asks_and_cancel_keeps_text(self):
+        d, s = self.edit(b"x", "text:a", "esc", "expect:overlay=confirm", "esc")
+        self.assertEqual((d, s["screen"], s["modified"]), (b"x", ["edit"], ["1"]))
+        d, s = self.edit(b"x", "text:a", "esc", "d")
+        self.assertEqual((d, s["screen"]), (b"x", ["panels"]))
+        d, s = self.edit(b"x", "text:a", "esc", "s")
+        self.assertEqual((d, s["screen"]), (b"ax", ["panels"]))
+
+    def test_refuses_what_it_would_damage(self):
+        for data in (b"\x8f\xe0\xa8\xa2\xa5\xe2", b"a\x00b", b"a\r\nb\nc", b"\xff\xfea\x00"):
+            d, s = self.edit(data, "text:X", "f2")
+            self.assertEqual(s["screen"], ["view"], data)
+            self.assertEqual(d, data)
+
+    def test_unicode_editing(self):
+        d, _ = self.edit("ñ日x".encode(), "right", "right", "back", "f2")
+        self.assertEqual(d.decode(), "ñx")
+
+    def test_warns_when_file_changed_meanwhile(self):
+        (self.l / "f.txt").write_text("mine")
+        # the change must come from outside while the editor is open
+        p = subprocess.Popen([str(DN), "--gui", "--headless", "900x600", str(self.l), str(self.r), "--script",
+                              "down", "f4", "text:X", "pause:1200", "f2", "expect:overlay=confirm", "enter",
+                              "expect:modified=1", "f2", "r", "expect:modified=0"], stdout=subprocess.PIPE)
+        time.sleep(0.6)
+        (self.l / "f.txt").write_text("somebody else")
+        out = p.communicate(timeout=30)[0]
+        self.assertEqual(p.returncode, 0, out)
+        self.assertEqual((self.l / "f.txt").read_text(), "Xmine")
+
+    def test_find(self):
+        _, s = self.edit(b"a\nb\nneedle\n", "f7", "text:NEEDLE", "enter")
+        self.assertEqual(s["line"], ["3"])
+
+    @unittest.skipIf(WIN, "Unix links and modes")
+    def test_save_keeps_link_and_mode(self):
+        real = self.r / "real"
+        real.write_text("x")
+        real.chmod(0o750)
+        (self.l / "ln").symlink_to(real)
+        self.gui("down", "f4", "text:a", "f2")
+        self.assertTrue((self.l / "ln").is_symlink())
+        self.assertEqual(real.read_text(), "ax")
+        self.assertEqual(real.stat().st_mode & 0o777, 0o750)
+
+
+class Rendering(Case):
+    def shot(self, *steps, **kw):
+        f = self.tmp / "s.png"
+        self.gui(*steps, "shot:" + str(f), **kw)
+        return f.read_bytes()
+
+    def test_png_and_size(self):
+        b = self.shot(size="900x600")
+        self.assertEqual(b[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual(struct.unpack(">II", b[16:24]), (900, 600))
+
+    def test_themes_and_scale_differ(self):
+        seen = {self.shot(opts=("--theme", t)) for t in ("night", "chart", "classic", "contrast")}
+        seen.add(self.shot(opts=("--scale", "1.5")))
+        self.assertEqual(len(seen), 5)
+
+    def test_rendering_is_deterministic(self):
+        self.assertEqual(self.shot("f1"), self.shot("f1"))
+
+
+class GuiTags(Tools):
+    TOOL = "tmsu"
+
+    def test_start_tag_find_and_go(self):
+        (self.l / "sub").mkdir()
+        (self.l / "sub" / "deep.txt").write_text("x")
+        d = self.gui("end", "alt+f5", "expect:overlay=confirm", "enter", "wait", "expect:overlay=tags",
+                     "text:boat", "enter", "wait", "text:year=2026", "enter", "wait", "esc", "wait")
+        self.assertEqual(d["cursor0"], ["\u00e9 & 100% $(x) 'q'.png"] if d["cursor0"][0] != "plain.png" else ["plain.png"])
+        self.assertEqual(d["tags0"], ["boat, year=2026"])
+        self.tmsu("tag", "sub/deep.txt", "deep")
+        d = self.gui("alt+f6", "wait", "text:deep", "enter", "wait", "expect:found=" + str(self.l / "sub" / "deep.txt"),
+                     "enter", "wait")
+        self.assertEqual((d["path0"], d["cursor0"], d["overlay"]), ([str(self.l / "sub")], ["deep.txt"], ["none"]))
+
+    def test_toggle_partial_tag_and_follow_rename(self):
+        self.tmsu("init")
+        self.tmsu("tag", "plain.png", "boat")
+        d = self.gui("ctrl+a", "wait", "alt+f5", "wait")
+        self.assertIn("boat:1", [x.replace(":here", "") for x in d["tag"]])
+        self.gui("ctrl+a", "wait", "alt+f5", "wait", "enter", "wait", "esc", "wait")
+        for n in ("-dash.png", HARD, "plain.png"):
+            self.assertEqual(self.tags(n), ["boat"], n)
+        self.gui("end", "f2", "ctrl+a", "text:renamed.png", "enter", "wait")
+        self.assertEqual(self.tags("renamed.png"), ["boat"])
+
+    def test_database_folder_is_hidden(self):
+        self.tmsu("init")
+        self.assertEqual(self.gui("home")["items0"], ["4"])
+
+
+class GuiMeta(Tools):
+    TOOL = "exiftool"
+
+    def field(self, d, name):
+        return [x.partition("=")[2] for x in d["field"] if x.startswith(name + "=")][0]
+
+    def test_edit_one_then_undo(self):
+        # the first row is Title
+        d = self.gui("end", "alt+f3", "wait", "enter", "expect:overlay=prompt", "text:N\u00f6rth 5% = $x", "enter", "wait")
+        self.assertEqual((self.field(d, "Title"), d["error"]), ("N\u00f6rth 5% = $x", [""]))
+        d = self.gui("end", "up", "alt+f3", "wait") if d["cursor0"][0].endswith("_original") else d
+        name = d["cursor0"][0]
+        self.assertTrue((self.l / (name + "_original")).exists())
+        self.assertEqual(self.title(name), "N\u00f6rth 5% = $x")
+        for x in self.l.glob("*"):
+            if not x.name.startswith(name):
+                x.unlink()
+        # NAME comes before NAME_original
+        self.gui("end", "up", "alt+f3", "wait", "f9", "wait")
+        self.assertEqual((self.l / name).read_bytes(), png())
+
+    def test_edit_several(self):
+        self.exif("-overwrite_original", "-Title=One", "plain.png")
+        d = self.gui("ctrl+a", "alt+f3", "wait", "enter", "expect:input=", "text:Same", "enter", "wait")
+        self.assertEqual(self.field(d, "Title"), "Same")
+        for n in ("-dash.png", HARD, "plain.png"):
+            self.assertEqual(self.title(n), "Same")
+
+    def test_preview_shows_metadata(self):
+        self.exif("-overwrite_original", "-Title=Seen", "plain.png")
+        (self.l / "-dash.png").unlink()
+        (self.l / HARD).unlink()
+        d = self.gui("end", "ctrl+q", "pause:300", "wait", "pause:200", "wait")
+        self.assertIn("Title=Seen", d.get("peek", []))
+
+
+class Screen:
+    """What a terminal shows after the output it was fed. dn sends only the cells that change, so a word on
+    the screen need not be a word in the output. Colours are ignored."""
+
+    CODE = re.compile(r"\x1b\[([0-?]*)[ -/]*([@-~])|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[^\[\]]|[^\x1b]")
+
+    def __init__(self, rows=30, cols=100):
+        self.rows, self.cols, self.y, self.x, self.rest = rows, cols, 0, 0, ""
+        self.cells = [[" "] * cols for _ in range(rows)]
+
+    def feed(self, text):
+        text, i = self.rest + text, 0
+        while m := self.CODE.match(text, i):
+            i = m.end()
+            if m[2]:
+                if re.fullmatch("[0-9;]*", m[1]):
+                    self.code(m[2], [int(n or 0) for n in m[1].split(";")])
+            elif len(m[0]) == 1:
+                self.put(m[0])
+        self.rest = text[i:]        # a code that has not arrived completely
+
+    def put(self, ch):
+        if ch == "\r":
+            self.x = 0
+        elif ch == "\b":
+            self.x = max(self.x - 1, 0)
+        elif ch == "\n":
+            if self.y == self.rows - 1:
+                self.cells = self.cells[1:] + [[" "] * self.cols]
+            else:
+                self.y += 1
+        elif ch >= " ":
+            if self.x >= self.cols:
+                self.x = 0
+                self.put("\n")
+            self.cells[self.y][self.x] = ch
+            self.x += 1
+
+    def code(self, kind, n):
+        first = n[0] or 1
+        if kind in "Hf":
+            self.y, self.x = first - 1, (n[1] if len(n) > 1 and n[1] else 1) - 1
+        elif kind in "AB":
+            self.y += first if kind == "B" else -first
+        elif kind in "CD":
+            self.x += first if kind == "C" else -first
+        elif kind == "G":
+            self.x = first - 1
+        elif kind == "d":
+            self.y = first - 1
+        elif kind == "X":
+            for i in range(self.x, min(self.x + first, self.cols)):
+                self.cells[self.y][i] = " "
+        elif kind in "JK":
+            at = self.y * self.cols + min(self.x, self.cols - 1)
+            lo, hi = (self.y * self.cols, (self.y + 1) * self.cols) if kind == "K" else (0, self.rows * self.cols)
+            for i in range(at if n[0] == 0 else lo, at + 1 if n[0] == 1 else hi):
+                self.cells[i // self.cols][i % self.cols] = " "
+        self.y, self.x = min(max(self.y, 0), self.rows - 1), min(max(self.x, 0), self.cols)
+
+    def __str__(self):
+        return "\n".join("".join(r).rstrip() for r in self.cells)
+
+
+class Terminal:
+    """The terminal interface in a pseudo-terminal, 100 by 30."""
+
+    def __init__(self, exe, cwd, *args):
+        self.text = ""
+        self.screen, self.before = Screen(), ""
+        self.closed = False
+        if WIN:
+            import threading
+            import winpty
+            self.p = winpty.PtyProcess.spawn([str(exe), *map(str, args)], cwd=str(cwd), dimensions=(30, 100))
+            threading.Thread(target=self._pump, daemon=True).start()
+        else:
+            import fcntl
+            import pty
+            import termios
+            self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
+            self.pid, self.fd = pty.fork()
+            if self.pid == 0:
+                fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("4H", 30, 100, 0, 0))
+                os.chdir(cwd)
+                os.environ["TERM"] = "xterm-256color"
+                os.execv(str(exe), [str(exe), *map(str, args)])
+
+    def _pump(self):
+        try:
+            while True:
+                self.got(self.p.read(4096))
+        except EOFError:
+            pass
+
+    def got(self, s):
+        self.screen.feed(s)
+        self.text += s
+
+    def shows(self, *words):
+        return all(w in str(self.screen) for w in words)
+
+    def drain(self, quiet=0.25, limit=5):
+        end = time.time() + limit
+        last, seen = time.time(), len(self.text)
+        while time.time() < end and time.time() - last < quiet:
+            if WIN:
+                time.sleep(0.02)
+            else:
+                import select
+                if select.select([self.fd], [], [], 0.05)[0]:
+                    try:
+                        self.got(self.decoder.decode(os.read(self.fd, 65536)))
+                    except OSError:
+                        return
+            if len(self.text) != seen:
+                last, seen = time.time(), len(self.text)
+
+    def send(self, s):
+        if WIN:
+            self.p.write(s)
+        else:
+            os.write(self.fd, s.encode("utf-8"))
+        self.drain()
+
+    def until(self, what, limit=25):
+        """Waits for a condition, or for words that were sent or have appeared since the last wait."""
+        end = time.time() + limit
+        while time.time() < end:
+            self.drain(0.05, 1)
+            if what() if callable(what) else what in self.text or (self.shows(what) and what not in self.before):
+                self.text, self.before = "", str(self.screen)
+                return
+        raise AssertionError("waited in vain for %r; the screen:\n%s" % (what, self.screen))
+
+    def close(self):
+        """Leaves through Alt-X. Returns True when the program ended by itself."""
+        if self.closed:
+            return True
+        self.closed = True
+        for _ in range(6):
+            try:
+                self.send("\x1bx")
+                self.send("\r")
+            except (OSError, EOFError):
+                pass
+            if WIN:
+                if not self.p.isalive():
+                    return True
+            elif os.waitpid(self.pid, os.WNOHANG)[0]:
+                os.close(self.fd)
+                return True
+            time.sleep(0.2)
+        if WIN:
+            try:
+                self.p.terminate(True)
+            except OSError:      # it ended in the meantime
+                return True
+        else:
+            os.kill(self.pid, 9)
+            os.waitpid(self.pid, 0)
+            os.close(self.fd)
+        return False
+
+
+F12, SHIFT_F12, ALT_F12, ALT_F6 = "\x1b[24~", "\x1b[24;2~", "\x1b[24;3~", "\x1b[17;3~"
+END, HOME, DOWN, DEL, INS = "\x1b[F", "\x1b[H", "\x1b[B", "\x1b[3~", "\x1b[2~"
+
+
+class Tui(Tools):
+    """One folder with one or two files, so that End is on a known one."""
+
+    def setUp(self):
+        if WIN:
+            try:
+                import winpty  # noqa: F401
+            except ImportError:
+                self.skipTest("needs pywinpty")
+        super().setUp()
+        # it saves its settings beside the program
+        self.exe = self.tmp / "app" / DN.name
+        self.exe.parent.mkdir()
+        shutil.copy2(DN, self.exe)
+        self.t = self.l / "t"
+        self.t.mkdir()
+        (self.t / "plain.png").write_bytes(png())
+
+    def start(self, *args):
+        s = Terminal(self.exe, self.t, *args)
+        self.addCleanup(s.close)
+        s.until(lambda: s.shows("F10", "plain"))
+        s.drain(0.5)
+        s.send(END)
+        return s
+
+    def tags(self, name):
+        try:
+            return super().tags(self.t / name)
+        except AssertionError:      # no database yet
+            return None
+
+
+class TuiTags(Tui):
+    TOOL = "tmsu"
+
+    def test_tag_find_rename(self):
+        s = self.start()
+        s.send(F12)
+        s.until("no tags")
+        s.send("\r")
+        s.until("Tags of")
+        for x in ("boat", "two words", "year=2026"):
+            s.send(x)
+            s.send("\r")
+        s.send("\r")
+        s.until(lambda: self.tags("plain.png") == ["boat", "two words", "year=2026"])
+        s.send(ALT_F6)
+        s.send("a much longer name.png\r")
+        s.until(lambda: (self.t / "a much longer name.png").exists())
+        s.until(lambda: self.tags("a much longer name.png") == ["boat", "two words", "year=2026"])
+        s.send(ALT_F12)
+        s.until("Find by tag")
+        s.send("boat and year > 2000\r")
+        s.until("1 found")
+        s.send("\r")
+        self.assertTrue(s.close())
+
+    def test_several_files(self):
+        (self.t / "zz.png").write_bytes(png())
+        self.tmsu("init", cwd=self.t)
+        self.tmsu("tag", "plain.png", "boat", cwd=self.t)
+        s = self.start()
+        s.send("\x1b[A")
+        s.send(INS)
+        s.send(INS)
+        s.drain(0.6)
+        s.send(F12)
+        s.until("Tags of 2")
+        s.send(" ")
+        s.send("\r")
+        s.until(lambda: self.tags("zz.png") == ["boat"])
+        s.send(F12)
+        s.until("Tags of 2")
+        s.send(" ")
+        s.send("\r")
+        s.until(lambda: self.tags("zz.png") == [] and self.tags("plain.png") == [])
+        self.assertTrue(s.close())
+
+
+class TuiStart(Tui):
+    TOOL = "fd"
+
+    def test_opens_the_folders_and_the_file_it_is_given(self):
+        for n, x in (("one", "alpha"), ("two", "bravo")):
+            (self.tmp / n).mkdir()
+            (self.tmp / n / (x + ".txt")).write_text("charlie delta")
+        s = Terminal(self.exe, self.t, "--tui", self.tmp / "one", os.path.join("..", "..", "two"))
+        self.addCleanup(s.close)
+        s.until(lambda: s.shows("F10", "alpha", "bravo"))
+        self.assertTrue(s.close())
+        # the saved desktop has other folders in the panels now
+        s = Terminal(self.exe, self.t, ".")
+        self.addCleanup(s.close)
+        s.until(lambda: s.shows("F10", "plain"))
+        self.assertTrue(s.close())
+        s = Terminal(self.exe, self.t, self.tmp / "one" / "alpha.txt")
+        self.addCleanup(s.close)
+        s.until("charlie delta")
+        self.assertTrue(s.close())
+
+
+class TuiFind(Tui):
+    TOOL = "fd"
+
+    def search(self, mask):
+        s = self.start()
+        s.send("\x1b[18;3~")
+        s.until("Scope")
+        s.send("\x1bd")            # Current directory
+        s.send("\x1bf")
+        s.send(mask + "\r")
+        return s
+
+    def test_long_names(self):
+        (self.t / "sub").mkdir()
+        (self.t / "sub" / "a much longer name.json").write_text("x")
+        (self.t / "sub" / "short.jso").write_text("x")
+        s = self.search("*.json")
+        s.until(lambda: s.shows("a much longe"))
+        self.assertFalse(s.shows("short"), s.screen)
+        self.assertTrue(s.close())
+
+
+class TuiMeta(Tui):
+    TOOL = "exiftool"
+
+    def title(self):
+        return super().title(self.t / "plain.png")
+
+    def test_edit_clear_undo(self):
+        s = self.start()
+        s.send(SHIFT_F12)
+        s.until("Metadata of")
+        s.send("\r")
+        s.until("Title")
+        s.send("North 50%\r")
+        s.until(lambda: self.title() == "North 50%")
+        s.drain(1)
+        s.send(DEL)
+        s.until(lambda: self.title() == "")
+        s.drain(1)
+        s.send("\x1b")
+        s.drain(0.5)
+        self.assertTrue(s.close())
+
+
+class TrashCan(Case):
+    @unittest.skipIf(WIN or sys.platform == "darwin", "freedesktop.org layout")
+    def test_trash_layout(self):
+        (self.l / "a b").write_text("x")
+        os.environ["XDG_DATA_HOME"] = str(self.tmp / "data")
+        try:
+            self.gui("down", "f8", "enter", "wait")
+            (self.l / "a b").write_text("y")
+            self.gui("down", "f8", "enter", "wait")
+        finally:
+            del os.environ["XDG_DATA_HOME"]
+        t = self.tmp / "data" / "Trash"
+        self.assertEqual(self.names(t / "files"), ["a b", "a b.2"])
+        self.assertIn("Path=" + str(self.l) + "/a%20b", (t / "info" / "a b.trashinfo").read_text())
+        self.assertEqual(self.names(self.l), [])
+
+
+class Portable(Case):
+    def test_single_file_in_empty_folder(self):
+        iso = self.tmp / "iso"
+        iso.mkdir()
+        exe = iso / DN.name
+        shutil.copy2(DN, exe)
+        env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY",)}
+        p = subprocess.run([str(exe), "--gui", "--headless", "800x600", str(self.l), "--script", "f1", "dump"],
+                           cwd=iso, capture_output=True, env=env, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual([x.name for x in iso.iterdir()], [DN.name], "a run must leave no files behind")
+
+
+if __name__ == "__main__":
+    DN = find_binary()
+    print("testing", DN)
+    unittest.main(verbosity=1 + ("-v" in sys.argv))

@@ -61,6 +61,8 @@ procedure PlatClearNativeScreen;
 procedure PlatInitEvents;
 procedure PlatDoneEvents;
 function  PlatPollKey(var KeyCode: Word; var Shift: Byte): Boolean;
+{ Puts back a key, ahead of those still waiting. Return the last one read first. }
+procedure PlatReturnKey(KeyCode: Word; Shift: Byte);
 function  PlatKeyPressed: Boolean;
 function  PlatPollMouse(var Ev: TPlatMouseEv): Boolean;
 function  PlatGetShiftState: Byte;
@@ -95,6 +97,8 @@ function  PlatClipboardSet(const Data: AnsiString): Boolean;
 function  PlatClipboardGet: AnsiString;
 function  PlatIsUnix: Boolean;
 function  PlatExpandPath(const P: String): String;
+{ The Unicode character a screen byte stands for }
+function  PlatByteToWide(B: Byte): WideChar;
 
 implementation
 
@@ -175,6 +179,11 @@ begin
     DosByteToWideChar := CP437_High[B];
 end;
 
+function PlatByteToWide(B: Byte): WideChar;
+begin
+  PlatByteToWide := DosByteToWideChar(B);
+end;
+
 { =========================================================================
   Shared Queue & Shadow Buffer State
   ========================================================================= }
@@ -223,6 +232,15 @@ begin
     KeyTail := (KeyTail + 1) mod EventQueueCap;
     Inc(KeyCount);
   end;
+end;
+
+procedure PlatReturnKey(KeyCode: Word; Shift: Byte);
+begin
+  if (KeyCode = 0) or (KeyCount >= EventQueueCap) then Exit;
+  KeyHead := (KeyHead + EventQueueCap - 1) mod EventQueueCap;
+  KeyQ[KeyHead].KeyCode := KeyCode;
+  KeyQ[KeyHead].Shift := Shift;
+  Inc(KeyCount);
 end;
 
 procedure EnqueueMouse(What: Word; Buttons: Byte; Dbl: Boolean; X, Y: Integer);

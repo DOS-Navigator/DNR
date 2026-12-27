@@ -16,9 +16,61 @@ permissions:
   id-token: write
   attestations: write
 
+env:
+  # Every binary carries fd, TMSU and ExifTool, so a test that misses one fails
+  DNR_REQUIRE_TOOLS: "1"
+
 jobs:
+  # fd, TMSU and ExifTool for every system, built or fetched on Linux from pinned sources
+  tools:
+    name: Tools for ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - linux-x86_64
+          - linux-aarch64
+          - linux-i386
+          - linux-arm
+          - linux-powerpc64
+          - freebsd-x86_64
+          - darwin-aarch64
+          - darwin-x86_64
+          - win64-x86_64
+          - win32-i386
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Look for the same tools from an earlier run
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: build/tools/${{ matrix.target }}/*.pak
+          key: tools-${{ matrix.target }}-${{ hashFiles('tools/bundle/*.py', 'tools/macos/build.py') }}
+
+      - name: Build and pack
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: python3 tools/bundle/build.py ${{ matrix.target }}
+
+      - name: Show the logs of a failed build
+        if: failure()
+        run: tail -n 60 build/bundle/*.log || true
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tools-${{ matrix.target }}
+          path: build/tools/${{ matrix.target }}/*.pak
+          if-no-files-found: error
+          retention-days: 7
+
   build-unix:
     name: Build ${{ matrix.artifact }}
+    needs: tools
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -28,52 +80,25 @@ jobs:
             artifact: dn-linux-x86_64
             target_os: linux
             target_cpu: x86_64
-            kind: linux
           - os: ubuntu-24.04-arm
             artifact: dn-linux-aarch64
             target_os: linux
             target_cpu: aarch64
-            kind: linux
-          - os: macos-15
-            artifact: dn-macos-aarch64
-            target_os: darwin
-            target_cpu: aarch64
-            kind: macos
-          - os: macos-15-intel
-            artifact: dn-macos-x86_64
-            target_os: darwin
-            target_cpu: x86_64
-            kind: macos
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Free Pascal (Linux)
-        if: matrix.kind == 'linux'
+      - name: Get the built-in tools
+        uses: actions/download-artifact@v4
+        with:
+          name: tools-${{ matrix.target_os }}-${{ matrix.target_cpu }}
+          path: build/tools/${{ matrix.target_os }}-${{ matrix.target_cpu }}
+
+      - name: Install Free Pascal
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq fp-compiler fp-units-rtl fp-units-base
-
-      - name: Install Free Pascal (macOS ARM64 via Homebrew)
-        if: matrix.kind == 'macos' && matrix.target_cpu == 'aarch64'
-        run: |
-          brew install fpc
-
-      - name: Install Free Pascal (macOS x86_64 via official FPC 3.2.4 DMG)
-        if: matrix.kind == 'macos' && matrix.target_cpu == 'x86_64'
-        run: |
-          DMG="/tmp/fpc-3.2.4.intelarm64-macosx.dmg"
-          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 --max-time 180 -A "Wget/1.21" -o "$DMG" "https://downloads.sourceforge.net/project/freepascal/Mac%20OS%20X/3.2.4/fpc-3.2.4.intelarm64-macosx.dmg"
-          MNT="/tmp/fpc-dmg"
-          mkdir -p "$MNT"
-          hdiutil attach "$DMG" -mountpoint "$MNT" -nobrowse -quiet
-          PKG="$(find "$MNT" -maxdepth 2 \( -name '*.pkg' -o -name '*.mpkg' \) | head -n 1)"
-          echo "Installing $PKG"
-          sudo installer -pkg "$PKG" -target /
-          hdiutil detach "$MNT" -quiet || true
-          rm -f "$DMG"
-          echo "/usr/local/bin" >> "$GITHUB_PATH"
 
       - name: Verify FLOSS toolchain (FPC only)
         run: |
@@ -95,15 +120,28 @@ jobs:
       - name: Verify monolithic binary in isolated directory
         run: |
           file "dist/${{ matrix.artifact }}"
-          if [ "${{ matrix.kind }}" = "linux" ]; then
-            ldd "dist/${{ matrix.artifact }}" || true
-          else
-            otool -L "dist/${{ matrix.artifact }}"
-          fi
+          ldd "dist/${{ matrix.artifact }}" || true
           ISO="$(mktemp -d)"
           cp "dist/${{ matrix.artifact }}" "$ISO/dn"
           (cd "$ISO" && ./dn --version && ./dn --help)
           rm -rf "$ISO"
+
+      - name: Test the command line and the GUI (no display)
+        run: python3 tests/test_gui_cli.py "dist/${{ matrix.artifact }}"
+
+      - name: Test the GUI in a real window
+        run: |
+          sudo apt-get install -y -qq xvfb libx11-6 libxtst6
+          python3 tests/test_gui_window.py "dist/${{ matrix.artifact }}" window-shots
+
+      - name: Upload window screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: window-${{ matrix.artifact }}
+          path: window-shots
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -114,6 +152,7 @@ jobs:
 
   build-linux-multiarch:
     name: Build ${{ matrix.artifact }}
+    needs: tools
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -133,17 +172,23 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Get the built-in tools
+        uses: actions/download-artifact@v4
+        with:
+          name: tools-linux-${{ matrix.target_cpu }}
+          path: build/tools/linux-${{ matrix.target_cpu }}
+
       - name: Set up QEMU user-mode emulation
         uses: docker/setup-qemu-action@v3
 
       - name: Build and verify static ELF binary inside ${{ matrix.platform }} container
         run: |
           docker run --rm --platform "${{ matrix.platform }}" \
-            -v "$PWD:/work" -w /work \
+            -v "$PWD:/work" -w /work -e DNR_REQUIRE_TOOLS \
             debian:trixie sh -eu -c '
               export DEBIAN_FRONTEND=noninteractive
               apt-get update -qq
-              apt-get install -y -qq fp-compiler fp-units-rtl fp-units-base file
+              apt-get install -y -qq fp-compiler fp-units-rtl fp-units-base file python3
               fpc -iV
               fpc -iTO
               fpc -iTP
@@ -161,6 +206,7 @@ jobs:
               cp "$DST" "$ISO/dn"
               (cd "$ISO" && ./dn --version && ./dn --help)
               rm -rf "$ISO"
+              python3 tests/test_gui_cli.py "$DST"
               ls -lh "$DST"
             '
 
@@ -171,50 +217,66 @@ jobs:
           path: dist/${{ matrix.artifact }}
           retention-days: 30
 
-  build-macos-universal:
-    name: Build dn-macos-universal (arm64 + x86_64)
-    needs: [build-unix]
-    runs-on: macos-15
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Download macOS arm64 and x86_64 binaries
-        uses: actions/download-artifact@v4
-        with:
-          pattern: dn-macos-*
-          path: dist
-          merge-multiple: true
-
-      - name: Create and verify macOS Universal Mach-O binary
-        run: |
-          chmod +x dist/dn-macos-aarch64 dist/dn-macos-x86_64
-          lipo -create -output dist/dn-macos-universal dist/dn-macos-aarch64 dist/dn-macos-x86_64
-          chmod +x dist/dn-macos-universal
-          file dist/dn-macos-universal
-          lipo -info dist/dn-macos-universal
-          otool -L dist/dn-macos-universal
-          ISO="$(mktemp -d)"
-          cp dist/dn-macos-universal "$ISO/dn"
-          (cd "$ISO" && ./dn --version && ./dn --help)
-          rm -rf "$ISO"
-          ls -lh dist/dn-macos-universal
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: dn-macos-universal
-          path: dist/dn-macos-universal
-          retention-days: 30
-
-  build-freebsd:
-    name: Build dn-freebsd-x86_64
+  # Built, signed and inspected on Linux, so no build or release waits for a Mac.
+  # macos-check.yml runs the result on real Macs when asked to.
+  build-macos:
+    name: Build macOS (aarch64, x86_64 & universal)
+    needs: tools
     runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Get the built-in tools
+        uses: actions/download-artifact@v4
+        with:
+          name: tools-darwin-aarch64
+          path: build/tools/darwin-aarch64
+
+      - name: Get the built-in tools
+        uses: actions/download-artifact@v4
+        with:
+          name: tools-darwin-x86_64
+          path: build/tools/darwin-x86_64
+
+      - name: Install Free Pascal and its sources
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fp-compiler fp-units-rtl fp-units-base fpc-source
+
+      - name: Cross-build, merge and sign
+        run: python3 tools/macos/build.py
+
+      - name: Inspect the Mach-O files
+        run: |
+          file dist/dn-macos-*
+          python3 tools/macos/build.py --check dist/dn-macos-aarch64 dist/dn-macos-x86_64 dist/dn-macos-universal
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dn-macos
+          path: |
+            dist/dn-macos-aarch64
+            dist/dn-macos-x86_64
+            dist/dn-macos-universal
+          retention-days: 30
+
+  build-freebsd:
+    name: Build dn-freebsd-x86_64
+    needs: tools
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Get the built-in tools
+        uses: actions/download-artifact@v4
+        with:
+          name: tools-freebsd-x86_64
+          path: build/tools/freebsd-x86_64
 
       - name: Build and verify inside FreeBSD VM
         uses: vmactions/freebsd-vm@v1
@@ -222,8 +284,9 @@ jobs:
           usesh: true
           sync: rsync
           copyback: true
+          envs: DNR_REQUIRE_TOOLS
           prepare: |
-            pkg install -y fpc
+            pkg install -y fpc python3
           run: |
             set -eu
             fpc -iV
@@ -238,6 +301,7 @@ jobs:
             cp dist/dn-freebsd-x86_64 "$ISO/dn"
             (cd "$ISO" && ./dn --version && ./dn --help)
             rm -rf "$ISO"
+            python3 tests/test_gui_cli.py dist/dn-freebsd-x86_64
             ls -lh dist/dn-freebsd-x86_64
 
       - name: Upload artifact
@@ -249,11 +313,24 @@ jobs:
 
   build-windows:
     name: Build Windows (x86_64 & i386)
+    needs: tools
     runs-on: windows-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Get the built-in tools
+        uses: actions/download-artifact@v4
+        with:
+          name: tools-win64-x86_64
+          path: build/tools/win64-x86_64
+
+      - name: Get the built-in tools
+        uses: actions/download-artifact@v4
+        with:
+          name: tools-win32-i386
+          path: build/tools/win32-i386
 
       - name: Install Free Pascal 3.2.2 (Win32 + Win64 cross)
         shell: pwsh
@@ -321,6 +398,23 @@ jobs:
             Remove-Item -Recurse -Force $iso
           }
 
+      - name: Install pywinpty for the terminal tests
+        shell: pwsh
+        run: |
+          python -m pip install --quiet pywinpty
+          if ($LASTEXITCODE -ne 0) { echo "::warning::no pywinpty, so the terminal tests are skipped" }
+          exit 0
+
+      - name: Test the command line and the GUI
+        shell: pwsh
+        run: |
+          foreach ($name in @("dn-windows-x86_64.exe", "dn-windows-i386.exe")) {
+            python tests/test_gui_cli.py "dist/$name"
+            if ($LASTEXITCODE -ne 0) { throw "$name failed tests/test_gui_cli.py" }
+            python tests/test_gui_window.py "dist/$name"
+            if ($LASTEXITCODE -ne 0) { throw "$name failed tests/test_gui_window.py" }
+          }
+
       - name: Upload unsigned Windows artifact for SignPath (when configured)
         if: startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != ''
         id: upload-unsigned-windows
@@ -366,7 +460,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [build-unix, build-linux-multiarch, build-macos-universal, build-windows, build-freebsd]
+    needs: [build-unix, build-linux-multiarch, build-macos, build-windows, build-freebsd]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
 
@@ -395,7 +489,7 @@ jobs:
 
           Hardware- and vendor-agnostic standalone single-file executables compiled purely with Free Pascal (zero NASM, zero ncurses, zero external DLL/SO runtime dependencies, and all English + Russian \`.DLG\`/\`.LNG\`/\`.HLP\` resources embedded monolithically inside each binary).
 
-          No installers, no \`.zip\`, no \`.tar.gz\` — download the single standalone executable for your platform and run it directly. Set \`DNLNG=RUS\` for the embedded Russian UI and CP866 glyph table.
+          No installers, no \`.zip\`, no \`.tar.gz\` — download the single standalone executable for your platform and run it directly. The same file is the terminal interface (\`dn\`) and the graphical interface (\`dn --gui\`); \`dn --help\` lists the few options. It carries [fd](https://github.com/sharkdp/fd), [TMSU](https://github.com/Foadsf/TMSU) and [ExifTool](https://exiftool.org) for searching, tags and metadata, so nothing else has to be installed; \`dn --licenses\` shows their terms and sources. Set \`DNLNG=RUS\` for the embedded Russian UI and CP866 glyph table.
 
           ### Direct Downloads
 
@@ -408,9 +502,9 @@ jobs:
           | **Linux** | \`i386\` (32-bit x86) | [\`dn-linux-i386\`](${BASE}/dn-linux-i386) | Statically linked ELF (zero libc) |
           | **Linux** | \`armv7\` (\`armhf\` 32-bit ARM) | [\`dn-linux-armv7\`](${BASE}/dn-linux-armv7) | Statically linked ELF (zero libc) |
           | **Linux** | \`ppc64le\` (OpenPOWER 64-bit) | [\`dn-linux-ppc64le\`](${BASE}/dn-linux-ppc64le) | Statically linked ELF (zero libc) |
-          | **macOS** | \`universal\` (ARM64 + x86_64) | [\`dn-macos-universal\`](${BASE}/dn-macos-universal) | Fat Mach-O (\`libSystem.B.dylib\` only) |
-          | **macOS** | \`aarch64\` (Apple Silicon) | [\`dn-macos-aarch64\`](${BASE}/dn-macos-aarch64) | Mach-O arm64 (\`libSystem.B.dylib\` only) |
-          | **macOS** | \`x86_64\` (Intel) | [\`dn-macos-x86_64\`](${BASE}/dn-macos-x86_64) | Mach-O x86_64 (\`libSystem.B.dylib\` only) |
+          | **macOS** | \`universal\` (ARM64 + x86_64) | [\`dn-macos-universal\`](${BASE}/dn-macos-universal) | Fat Mach-O (system libraries only) |
+          | **macOS** | \`aarch64\` (Apple Silicon) | [\`dn-macos-aarch64\`](${BASE}/dn-macos-aarch64) | Mach-O arm64 (system libraries only) |
+          | **macOS** | \`x86_64\` (Intel) | [\`dn-macos-x86_64\`](${BASE}/dn-macos-x86_64) | Mach-O x86_64 (system libraries only) |
           | **FreeBSD** | \`x86_64\` (amd64) | [\`dn-freebsd-x86_64\`](${BASE}/dn-freebsd-x86_64) | Native FreeBSD ELF |
 
           ### Verification & Provenance

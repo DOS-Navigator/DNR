@@ -389,3 +389,4 @@ test_*.log
 repomix-output.*
 
 !src/pascal/dn.manifest
+src/pascal/embedded_fonts.inc

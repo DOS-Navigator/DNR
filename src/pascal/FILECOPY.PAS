@@ -91,7 +91,7 @@ uses Strings,
      NavyLink, 
     {$ENDIF}
      Gauge, FileFind,
-     DNUtil, RStrings, Tree, Archiver, Drives, DiskInfo;
+     DNUtil, RStrings, Tree, Archiver, Drives, DiskInfo {$IFNDEF CPUI8086}, TagMeta {$ENDIF};
 {$ELSE}
 uses
      DNApp, Startup, ExtraMemory, Memory, DnMessages, HistList, Commands,
@@ -100,7 +100,7 @@ uses
      NavyLink, 
     {$ENDIF}
      Gauge, FileFind,
-     DNUtil, RStrings, Tree, Archiver, Drives, DiskInfo;
+     DNUtil, RStrings, Tree, Archiver, Drives, DiskInfo {$IFNDEF CPUI8086}, TagMeta {$ENDIF};
 {$ENDIF}
 
 const
@@ -1432,7 +1432,16 @@ const
                   SSS := CnvString(P^.OldName);
                   if SSS[Length(SSS)] = '\' then Dec(SSS[0]);
                   ClrIO;
-                  if CopyOptions and cpoMove <> 0 then RmDir(SSS);
+                  if CopyOptions and cpoMove <> 0 then
+{$IFDEF CPUI8086}
+                    RmDir(SSS);
+{$ELSE}
+                    begin
+                      TagsWillMove(SSS);
+                      RmDir(SSS);
+                      if (InOutRes = 0) and (P^.NewName <> nil) then TagsMoved(P^.NewName^);
+                    end;
+{$ENDIF}
                   if (P^.Owner <> nil) then
                     begin
                       if IOResult = 0 then
@@ -1745,11 +1754,17 @@ lbStartWrite:
    procedure RnFl(n1,n2 : PathStr);
     var RF: File;
    begin
+{$IFNDEF CPUI8086}
+    TagsWillMove(n1);
+{$ENDIF}
     Assign(RF, n1);
     {$I-}
     Rename(RF, n2);
     DOSErrorCode := IOResult;
-    {$I+}
+    { I/O checks stay off, as everywhere: the code below reads IOResult itself }
+{$IFNDEF CPUI8086}
+    if DOSErrorCode = 0 then TagsMoved(n2);
+{$ENDIF}
    end;
 
    procedure CopyFile(const FName, AddDir: PathStr; Own: Pointer; Ln, Dtt: LongInt; Attr: Word);
@@ -2096,7 +2111,7 @@ lbStartWrite:
        end;
      if CopyCancel or Abort then Exit;
      L := 0;
-     P := New(PLine, Init( L,  Own, DirName, '', 0, 0, Directory, eoStart+eoDir));
+     P := New(PLine, Init( L,  Own, DirName, {$IFDEF CPUI8086}''{$ELSE}AddDir{$ENDIF}, 0, 0, Directory, eoStart+eoDir));
      if P <> nil then CopyQueue^.Insert(P);
    end;
 
