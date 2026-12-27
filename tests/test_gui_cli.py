@@ -1873,7 +1873,8 @@ class TuiSpaces(Tui):
                 self.on(s, 1)
                 for key in (F10, "f", "v", "d"):
                     s.send(key)
-                s.until(lambda: s.shows(name, "TOWN", "Bergen", "1/1"))
+                # in a long path, the title has no room for the end of the name
+                s.until(lambda: s.shows(name[:12], "TOWN", "Bergen", "1/1"))
                 self.assertTrue(s.close())
                 f.unlink()
 
