@@ -3230,9 +3230,10 @@ the picture stays in it.
 .topic Programs=48090
 .title Programs in the editor
 
- The editor knows about forty languages, from C, Pascal, Python, Java,
-Go and Rust to HTML, JSON, Markdown, SQL and makefiles. The name of
-the file says which one it is, or its first line, as in scripts.
+ The editor knows about forty languages, from C, Pascal, Python,
+Java, Go and Rust to HTML, JSON, Markdown, SQL and makefiles. The
+name of the file says which one it is, or its first line, as in
+scripts.
 
   Alt-F1       What is defined in the file: functions, classes,
                headings. Type a part of a name, Enter goes there
