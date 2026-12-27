@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -29,6 +30,8 @@ from pathlib import Path
 import mailserver
 import offices
 import pdfs
+import pictures
+from pictures import BLACK, BLUE, GREEN, RED, WHITE
 
 ROOT = Path(__file__).resolve().parents[1]
 WIN = os.name == "nt"
@@ -218,7 +221,7 @@ class Unpacking(Tools):
     TOOL = "fd"
 
     def cached(self, tool):
-        return next((self.tmp / "cache").rglob(tool + "-*"))
+        return next(d for d in (self.tmp / "cache").rglob(tool + "-*") if "." not in d.name)
 
     def search(self, cache=None):
         env = dict(os.environ, **{"LOCALAPPDATA" if WIN else "XDG_CACHE_HOME": str(cache or self.tmp / "cache")})
@@ -234,6 +237,33 @@ class Unpacking(Tools):
         self.search()
         self.assertEqual((self.cached("fd") / exe.name).read_bytes(), good)
 
+    @unittest.skipIf(WIN, "needs signals")
+    def test_several_at_once(self):
+        """One dn is held up while it clears a damaged copy away. It must not delete the good one that another
+        dn puts there meanwhile."""
+        env = dict(os.environ, XDG_CACHE_HOME=str(self.tmp / "cache"))
+        run = lambda: subprocess.Popen([str(DN), "--unpack-tools"], env=env)
+        run().wait(60)
+        exe = self.cached("fd") / "fd"
+        good, files = exe.read_bytes(), len(os.listdir(exe.parent))
+
+        def there():
+            try:
+                return len(os.listdir(exe.parent))
+            except FileNotFoundError:
+                return 0
+        for _ in range(12):
+            exe.write_bytes(good[:1000])
+            slow = run()
+            while slow.poll() is None and there() == files:
+                pass
+            if slow.poll() is None:
+                slow.send_signal(signal.SIGSTOP)
+                run().wait(60)
+                slow.send_signal(signal.SIGCONT)
+            slow.wait(60)
+            self.assertTrue(exe.exists() and exe.read_bytes() == good, "the good copy is gone")
+        self.assertEqual([d.name for d in exe.parent.parent.iterdir() if "." in d.name], [], "something was left behind")
     def test_works_when_the_cache_cannot_be_used(self):
         (self.tmp / "file").write_text("not a folder")
         self.search(self.tmp / "file")
@@ -1466,7 +1496,7 @@ class Terminal:
     """The terminal interface in a pseudo-terminal, 100 by 30."""
 
     def __init__(self, exe, cwd, *args):
-        self.text = ""
+        self.text = self.raw = ""
         self.screen, self.before = Screen(), ""
         self.closed = False
         if WIN:
@@ -1496,6 +1526,7 @@ class Terminal:
     def got(self, s):
         self.screen.feed(s)
         self.text += s
+        self.raw += s
 
     def shows(self, *words):
         return all(w in str(self.screen) for w in words)
@@ -2024,6 +2055,291 @@ class Portable(Case):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual([x.name for x in iso.iterdir()], [DN.name], "a run must leave no files behind")
 
+
+class Pictures(Case):
+    """Pictures of a flag with four fields, made by pictures.py."""
+
+    def setUp(self):
+        super().setUp()
+        if "resvg" not in subprocess.run([str(DN), "--licenses"], capture_output=True, timeout=60).stdout.decode("utf-8", "replace"):
+            self.assertFalse(os.environ.get("DNR_REQUIRE_TOOLS"), "this dn does not read pictures")
+            self.skipTest("this dn was built without its picture reader")
+
+    def put(self, name, data=None):
+        (self.l / name).write_bytes(data or pictures.png(pictures.flag()))
+        return self.l / name
+
+    def photo(self, name="photo.jpg", turned=6):
+        """As from a camera that was held upright"""
+        with Engine() as e:
+            e.ask("picture", self.put("made.png"))
+            e.ask("write", self.l / name, "jpg", 95, 0)
+        (self.l / "made.png").unlink()
+        return self.put(name, pictures.camera((self.l / name).read_bytes(), turned))
+
+    @staticmethod
+    def about(r):
+        return dict(x.partition(" ")[::2] for x in r.decode().splitlines())
+
+    def look(self, e, *at, frame=0):
+        """The colours at some places of the opened picture"""
+        w, h = map(int, self.about(e.ask("about"))["size"].split())
+        head, _, pix = e.ask("view", frame, w, h, 0, 0, w, h, "FFFFFF", "000000", 8, "00FF00").partition(b"\n")
+        self.assertEqual((head, len(pix)), (b"%d %d" % (w, h), w * h * 4))
+        return [tuple(pix[(y * w + x) * 4 + k] for k in (2, 1, 0)) for x, y in at]
+
+    def corners(self, e):
+        w, h = map(int, self.about(e.ask("about"))["size"].split())
+        return self.look(e, (2, 2), (w - 3, 2), (2, h - 3), (w - 3, h - 3))
+
+    def of(self, name):
+        with Engine() as e:
+            a = self.about(e.ask("picture", self.l / name))
+            return a["size"], self.corners(e)
+
+
+FLAG = [RED, GREEN, BLUE, WHITE]
+
+
+class PictureEngine(Pictures):
+    def test_kinds(self):
+        rows = pictures.flag()
+        with Engine() as e:
+            for name, data in (("a.png", pictures.png(rows)), ("a.bmp", pictures.bmp(rows)), ("a.ppm", pictures.ppm(rows)), ("deep.png", pictures.png(rows, 16))):
+                a = self.about(e.ask("picture", self.put(name, data)))
+                self.assertEqual((name, a["size"], a["bits"], a["clear"]), (name, "60 40", "16" if name[0] == "d" else "8", "0"))
+                self.assertEqual(self.corners(e), FLAG, name)
+            for kind in ("png", "bmp", "ppm", "tif", "webp", "gif", "ico", "tga", "qoi", "jpg"):
+                e.ask("picture", self.l / "a.png")
+                e.ask("write", self.l / ("b." + kind), kind, 95, 0)
+                self.assertEqual(self.about(e.ask("picture", self.l / ("b." + kind)))["size"], "60 40", kind)
+                for got, want in zip(self.corners(e), FLAG):
+                    self.assertLess(max(abs(p - q) for p, q in zip(got, want)), 1 if kind != "jpg" else 12, (kind, got, want))
+
+    def test_transparent(self):
+        rows = [[(0, 0, 255, 255 * (x // 8) // 2) for x in range(24)] for _ in range(16)]
+        with Engine() as e:
+            self.assertEqual(self.about(e.ask("picture", self.put("a.png", pictures.png(rows))))["clear"], "1")
+            self.assertEqual(self.look(e, (1, 1), (1, 9), (20, 1)), [WHITE, BLACK, BLUE])
+            self.assertEqual(self.look(e, (12, 9))[0][2], 255, "half of it shows through")
+            pix = e.ask("view", 0, 24, 16, -4, 0, 8, 1, "FFFFFF", "000000", 8, "00FF00").partition(b"\n")[2]
+            self.assertEqual((pix[:4], pix[16:20]), (b"\0\xff\0\xff", b"\xff\xff\xff\xff"), "around the picture and in it")
+
+    def test_changes(self):
+        with Engine() as e:
+            e.ask("picture", self.put("a.png"))
+            for i, (change, size, want) in enumerate(((("turn", 90), "40 60", [BLUE, RED, WHITE, GREEN]), (("turn", 270), "60 40", FLAG),
+                                       (("flip", "h"), "60 40", [GREEN, RED, WHITE, BLUE]), (("flip", "v"), "60 40", [WHITE, BLUE, GREEN, RED]),
+                                       (("crop", 0, 0, 30, 20), "30 20", [WHITE] * 4), (("size", 15, 10), "15 10", [WHITE] * 4))):
+                a = self.about(e.ask("change", *change))
+                self.assertEqual((a["size"], a["dirty"], self.corners(e)), (size, "0" if i == 1 else "1", want), change)
+            for _ in range(5):
+                a = self.about(e.ask("back"))
+            self.assertEqual((a["size"], a["undo"], a["redo"], self.corners(e)), ("40 60", "1", "5", [BLUE, RED, WHITE, GREEN]))
+            self.assertEqual(self.about(e.ask("again"))["size"], "60 40")
+            a = self.about(e.ask("back")), self.about(e.ask("back"))
+            self.assertEqual((a[1]["dirty"], a[1]["undo"]), ("0", "0"))
+            e.ask("change", "grey")
+            self.assertTrue(all(len(set(c)) == 1 for c in self.corners(e)))
+            e.ask("back")
+            e.ask("change", "light", -40, 0, 0)
+            self.assertLess(self.look(e, (50, 5))[0][1], 100)
+            self.assertFalse(e.send("change", "crop", 0, 0, 0, 5)[0])
+            self.assertFalse(e.send("change", "size", 99999, 99999)[0], "more than there is memory for")
+
+    def test_camera(self):
+        """A picture is shown as it was held, and saving it keeps what the camera wrote."""
+        f = self.photo()
+        with Engine() as e:
+            self.assertEqual(self.about(e.ask("picture", f))["size"], "40 60")
+            got = self.corners(e)
+            self.assertTrue(all(max(abs(p - q) for p, q in zip(a, b)) < 12 for a, b in zip(got, [BLUE, RED, WHITE, GREEN])), got)
+            e.ask("change", "flip", "h")
+            e.ask("write", self.l / "b.jpg", "jpg", 92, 0)
+            self.assertEqual(self.about(e.ask("picture", self.l / "b.jpg"))["size"], "40 60")
+        b = (self.l / "b.jpg").read_bytes()
+        self.assertIn(pictures.held(b), (0, 1), "it would be turned twice")
+        self.assertIn(b"Harbour Camera", b)
+        self.assertIn(b"Two boats", b)
+
+    def test_moving(self):
+        with Engine() as e:
+            a = self.about(e.ask("picture", self.put("a.gif", pictures.gif([RED, GREEN, BLUE]))))
+            self.assertEqual((a["size"], a["waits"]), ("8 8", "500,500,500"))
+            self.assertEqual([self.look(e, (4, 4), frame=i)[0] for i in range(3)], [RED, GREEN, BLUE])
+            e.ask("change", "size", 4, 4)
+            e.ask("write", self.l / "b.gif", "gif", 92, 0)
+            a = self.about(e.ask("picture", self.l / "b.gif"))
+            self.assertEqual((a["size"], a["waits"]), ("4 4", "500,500,500"))
+
+    def test_drawing(self):
+        with Engine() as e:
+            a = self.about(e.ask("picture", self.put("a.svg", pictures.SVG)))
+            self.assertEqual((a["size"], a["drawing"]), ("512 256", "1"), "large enough to be seen, and to be saved as pixels")
+            pix = e.ask("view", 0, 400, 200, 0, 0, 400, 200, "FFFFFF", "FFFFFF", 8, "FFFFFF").partition(b"\n")[2]
+            at = lambda x, y: tuple(pix[(y * 400 + x) * 4:][:3])
+            self.assertEqual([at(199, 9), at(200, 9)], [(0, 0, 255), (255, 255, 255)], "not sharp")
+            self.assertTrue(any(at(x, 100) == (0, 0, 0) for x in range(210, 400)), "no letters")
+
+    def test_files_of_others_stay_closed(self):
+        """A drawing may name other files, which could be anybody's."""
+        self.put("secret.png", pictures.png([[RED] * 20] * 20))
+        svg = pictures.SVG.replace(b"<rect", b'<image width="40" height="20" xlink:href="%s"/><g' % (self.l / "secret.png").as_uri().encode()).replace(
+            b'fill="#ff0000"/>', b"/>")
+        with Engine() as e:
+            for i, where in enumerate((svg, svg.replace((self.l / "secret.png").as_uri().encode(), b"secret.png"))):
+                e.ask("picture", self.put(f"a{i}.svg", where))
+                self.assertNotIn(RED, self.look(e, (5, 5), (15, 5), (15, 15)))
+
+    def test_damaged_files(self):
+        with Engine() as e:
+            photo = self.photo("a.jpg").read_bytes()
+            e.ask("picture", self.put("a.png"))
+            for kind in ("webp", "tif", "ico", "qoi", "tga"):
+                e.ask("write", self.l / ("a." + kind), kind, 90, 0)
+            files = {k: (self.l / ("a." + k)).read_bytes() for k in ("png", "webp", "tif", "ico", "qoi", "tga")}
+            files.update(jpg=photo, gif=pictures.gif([RED, BLUE]), bmp=pictures.bmp(pictures.flag()), svg=pictures.SVG)
+            for kind, good in files.items():
+                for i, data in enumerate((b"", b"no picture", good[:len(good) // 2], good[:-9], good[:20] + b"\xff" * 12 + good[32:],
+                                          bytes(b ^ (0x5A if j % 41 == 7 else 0) for j, b in enumerate(good)))):
+                    f = self.l / f"bad{i}.{kind}"
+                    f.write_bytes(data)
+                    if e.send("picture", f)[0]:
+                        e.send("view", 0, 50, 50, 0, 0, 50, 50, "FFFFFF", "000000", 8, "000000")
+                e.ask("picture", self.l / "a.png")
+
+
+class GuiPictures(Pictures):
+    def test_one_after_the_other(self):
+        for n in ("a.png", "b.txt", "c.png", "d.png"):
+            self.put(n)
+        s = self.gui("text:c", "f3", "wait", "expect:screen=picture", "expect:at=2/3", "left", "wait", "expect:at=1/3", "left", "expect:message=This is the first picture",
+                     "end", "wait", "expect:at=3/3", "esc", "expect:screen=panels")
+        self.assertEqual(s["cursor0"][-1], "d.png", "the panel is at another file")
+
+    def test_view(self):
+        self.put("a.png", pictures.png(pictures.flag(600, 400)))
+        s = self.gui("text:a", "f3", "wait", "size:500x400", "wait", "dump", "ctrl+1", "dump", "right", "dump", "text:0", "dump", "ctrl+=", "dump", size="900x700")
+        self.assertEqual((s["fit"], s["zoom"][1], s["zoom"][3]), (["1", "0", "0", "1", "0", "0"], "100", s["zoom"][0]))
+        self.assertGreater(int(s["middle"][2].split(",")[0]), 300, "the arrows do not move it")
+        self.assertGreater(int(s["zoom"][4]), int(s["zoom"][0]))
+
+    def test_cut_and_save(self):
+        self.put("a.png")
+        s = self.gui("text:a", "f4", "wait", "expect:choice=Cut out a part 0 [here]", "enter", "expect:work=1", "ctrl+left", "ctrl+left", "shift+ctrl+up", "dump", "enter",
+                     "dump", "ctrl+right", "dump", "ctrl+z", "f2", "dump", "esc", "expect:screen=panels")
+        self.assertEqual((s["box"][0], s["modified"][1]), ("4,4,48,31", "1"))
+        self.assertEqual([x.split(",")[0] for x in s["about"]], ["60 x 40", "48 x 31", "31 x 48", "48 x 31"])
+        self.assertEqual((s["message"][3], s["modified"][3]), ("Saved a.png", "0"))
+        self.assertEqual((self.of("a.png"), self.names(self.l)), (("48 31", FLAG), ["a.png"]))
+
+    def test_mouse(self):
+        self.put("a.png", pictures.png(pictures.flag(600, 400)))
+        s = self.gui("text:a", "f4", "wait", "enter", "click:400:300", "drag:500:360", "dump", "esc", "dblclick:640:400", "wait")
+        x, y, w, h = map(int, s["box"][0].split(","))
+        self.assertTrue(80 <= w <= 101 and 50 <= h <= 61 and x > 20 and y > 20, s["box"])
+
+    def test_light(self):
+        self.put("a.png")
+        s = self.gui("text:a", "f4", "wait", "down", "down", "enter", "left", "left", "dump", "esc", "dump", "f4", "down", "down", "enter", "down", "right", "enter", "dump")
+        self.assertEqual((s["light"][0], s["modified"][:3]), ("-10,0,0", ["1", "0", "1"]))
+
+    def test_leaving_with_changes(self):
+        was = [self.put(n).read_bytes() for n in ("a.png", "b.png")]
+        s = self.gui("text:a", "f3", "wait", "ctrl+right", "right", "expect:asks=Save changes to a.png?", "esc", "expect:at=1/2", "right", "right", "enter", "wait",
+                     "expect:at=2/2", "ctrl+left", "esc", "enter", "expect:screen=panels")
+        self.assertEqual(s["cursor0"][-1], "b.png")
+        self.assertEqual((self.l / "a.png").read_bytes(), was[0], "it was not to be saved")
+        self.assertEqual(self.of("b.png")[0], "40 60")
+
+    def test_other_names(self):
+        self.put("a.svg", pictures.SVG)
+        self.put("there.png")
+        s = self.gui("text:a.svg", "f3", "wait", "ctrl+right", "f2", "expect:typed=" + str(self.l / "a.png"), "ctrl+a", "text:b.xyz", "enter", "dump", "ctrl+a", "text:there.png",
+                     "enter", "expect:asks=there.png already exists", "esc", "shift+f2", "ctrl+a", "text:b.jpg", "enter", "wait", "dump", "esc")
+        self.assertIn("cannot write this kind", s["error"][0])
+        self.assertEqual((s["message"][1], self.names(self.l)), ("Saved b.jpg", ["a.svg", "b.jpg", "there.png"]))
+        self.assertEqual(((self.l / "a.svg").read_bytes(), self.of("b.jpg")[0]), (pictures.SVG, "256 512"))
+
+    def test_what_would_be_lost(self):
+        f = self.put("a.png", pictures.png(pictures.flag(), 16))
+        was = f.read_bytes()
+        s = self.gui("text:a", "f3", "wait", "ctrl+right", "f2", "dump", "esc", "f2", "right", "enter", "wait")
+        self.assertIn("16 bits", " ".join(s["detail"]))
+        self.assertNotEqual(f.read_bytes(), was)
+        self.assertEqual(self.of("a.png")[0], "40 60")
+
+    def test_moving(self):
+        self.put("a.gif", pictures.gif([RED, GREEN, BLUE], 5))
+        s = self.gui("text:a", "f3", "wait", "dump", "pause:60", "wait", "dump", "enter", "pause:80", "wait", "dump", "pause:80", "wait")
+        self.assertIn("3 frames", s["about"][0])
+        self.assertNotEqual(s["frame"][0], s["frame"][1])
+        self.assertEqual(s["frame"][2], s["frame"][3], "it did not stop")
+
+    def test_not_a_picture(self):
+        self.put("a.png", b"nothing of the kind")
+        self.put("b.png")
+        s = self.gui("text:a", "f3", "wait", "dump", "f4", "f2", "right", "wait", "esc")
+        self.assertTrue(s["problem"][0])
+        self.assertEqual(s["cursor0"][-1], "b.png")
+
+    def test_preview(self):
+        self.put("a.png")
+        self.assertEqual(self.gui("text:a", "f9", "wait")["picturepreview"], ["60 x 40, PNG"])
+
+
+class TuiPictures(InTerminal, Pictures):
+    def test_change_and_save(self):
+        self.put("report.png", pictures.png(pictures.flag(120, 80)))
+        s = self.open_(F3, "120 x 80, PNG", "Background")
+        s.send(F4)
+        s.until("Change the picture")
+        s.send("\r")
+        s.until("96 x 64")
+        s.send("\x1b[1;2A\r")
+        s.until("Cut it to 96 x")
+        s.send(CTRL_RIGHT)
+        s.until("Turned it right")
+        s.send(F2)
+        s.until("Saved report.png")
+        s.send("\x1b")
+        s.until(lambda: s.shows("F10"))
+        self.assertTrue(s.close())
+        size, colours = self.of("report.png")
+        self.assertEqual((size.split()[1], colours), ("96", [BLUE, RED, WHITE, GREEN]))
+
+    def test_colours(self):
+        """The cells have the colours of the picture."""
+        self.put("report.png", pictures.png([[(200, 100, 50)] * 90] * 90))
+        os.environ["COLORTERM"] = "truecolor"
+        self.addCleanup(os.environ.pop, "COLORTERM", None)
+        s = self.open_(F3, "90 x 90, PNG")
+        s.until(lambda: "\u2580" in str(s.screen))
+        self.assertIn("38;2;200;100;50", s.raw)
+
+    def test_next_and_leaving(self):
+        self.put("map.png", pictures.png(pictures.flag(30, 30)))
+        was = self.put("report.png").read_bytes()
+        s = self.open_(F3, "60 x 40", "2 of 2")
+        s.send(HOME)
+        s.until(lambda: s.shows("30 x 30", "1 of 2"))
+        s.send(END)
+        s.until(lambda: s.shows("60 x 40", "2 of 2"))
+        s.send(CTRL_RIGHT)
+        s.until("Turned it right")
+        s.send("\x1b")
+        s.until("Save changes to report.png?")
+        s.send("n")
+        s.until(lambda: s.shows("F10"))
+        self.assertTrue(s.close())
+        self.assertEqual((self.l / "report.png").read_bytes(), was)
+
+    def test_not_a_picture(self):
+        self.put("report.png", b"nothing of the kind")
+        s = self.open_(F3, "This picture cannot be shown")
+        s.send("\x1b")
+        s.until(lambda: s.shows("F10"))
+        self.assertTrue(s.close())
 
 if __name__ == "__main__":
     DN = find_binary()

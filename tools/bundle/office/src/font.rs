@@ -20,6 +20,13 @@ pub unsafe fn own(which: usize, data: *const u8, len: usize) {
     }
 }
 
+pub fn given(which: usize) -> Option<&'static [u8]> {
+    let (p, n) = OWN.get(which)?;
+    let p = p.load(Ordering::Relaxed);
+    // SAFETY: see own
+    (!p.is_null()).then(|| unsafe { std::slice::from_raw_parts(p, n.load(Ordering::Relaxed)) })
+}
+
 fn u16_at(d: &[u8], at: usize) -> usize {
     d.get(at..at + 2).map_or(0, |b| u16::from_be_bytes([b[0], b[1]]) as usize)
 }

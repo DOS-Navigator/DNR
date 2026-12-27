@@ -629,8 +629,8 @@ begin
     PvPath := F; PvTime := E^.Time;
     FreeAndNil(PvDoc);
     PvList := nil;
-    FreeAndNil(PvBook); FreeAndNil(PvPdf); PvPic := Default(TPdfPic); PvPages := 0; PvPdfAt := 0;
-    if not E^.IsDir and IsPaper(F) and PdfHere then PvPdfAt := NowMs;
+    FreeAndNil(PvBook); FreeAndNil(PvPdf); PvPic := Default(TPdfPic); PvPages := 0; PvPdfAt := 0; PvSay := '';
+    if not E^.IsDir and (IsPaper(F) or IsPicture(F)) and PdfHere then PvPdfAt := NowMs;
     if E^.IsDir then ListDir(F, PvList)
     else begin
       PvDoc := TDoc.Create;
@@ -656,6 +656,7 @@ begin
   end
   else L := HumanSize(E^.Size);
   if PvPages > 0 then L := L + ', ' + Plural(PvPages, 'page', 'pages');
+  if PvSay <> '' then L := L + ', ' + PvSay;
   if PvBook <> nil then L := L + ', ' + Plural(Length(PvBook.S), 'sheet', 'sheets');
   if E^.Time <> 0 then L := L + ', changed ' + FormatDateTime('d mmm yyyy hh:nn', E^.Time);
   Txt(faSans, fsS + 0.5, R.X + D(42), R.Y + D(47), FitText(faSans, (fsS + 0.5) * S, L, R.W - D(56), fitEnd), T.Dim, True);

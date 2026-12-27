@@ -3189,3 +3189,37 @@ is in the cell: all of its text, its formula, note and link.
   Enter        Follow the link of the cell
   Esc          Close
 
+.topic Picture=48088
+.title Pictures
+
+ F3 on a picture shows it: png, jpg, gif, webp, tif, bmp, ico, svg,
+tga, pnm, qoi, dds, hdr. F4 opens the list of changes at once. The
+colours are as many as the terminal has.
+
+  Left, Right  Previous or next picture of the panel, also PgUp,
+               PgDn and Space. A picture larger than the window
+               is moved with the arrows
+  Home, End    First or last picture
+  +, -         Larger or smaller, 0 fits the window, 1 is the true
+               size, one pixel for each
+  F8           White or black background
+  Enter        Stops or plays a moving picture, or changes between
+               fitting the window and the true size
+  F4           Changes: cut out a part, size, brightness, contrast
+               and colour, shades of grey, turn, mirror
+  Ctrl-Left    Turn left, Ctrl-Right turns right
+  Ctrl-Z       Undo, Ctrl-Y does it again
+  F2           Save, Shift-F2 saves under another name; its ending
+               says which kind it will be
+  Esc          Close
+
+ Cutting out: the arrows move the frame, with Shift they change its
+size, with Ctrl by one pixel. The mouse draws a new one. Enter cuts,
+Esc leaves the picture as it was.
+
+ Brightness, contrast and colour: Up and Down choose, Left and Right
+change. Enter keeps it, Esc does not.
+
+ The file changes only when it is saved. What a camera wrote about
+the picture stays in it.
+

@@ -1,4 +1,5 @@
-//! Word, Excel and PowerPoint files for the document engine of dn. office_oxide reads them.
+//! Word, Excel and PowerPoint files, and pictures, for the document engine of dn. office_oxide reads the files
+//! of Office, image and resvg read pictures.
 //!
 //! Word documents and presentations are laid out as pages and handed to PDFium as a PDF in memory,
 //! so they are read like any PDF. A workbook is a grid of cells that dn draws itself. This is linked
@@ -19,6 +20,18 @@
 //!   copy SHEET ROW COLUMN LAST-ROW LAST-COLUMN
 //!   sum SHEET ROW COLUMN LAST-ROW LAST-COLUMN
 //!   edge SHEET ROW COLUMN DOWN RIGHT           these are -1, 0 or 1
+//!
+//!   picture PATH              see about
+//!   about                     lines "name value": size, kind, bits, clear (something is transparent), drawing
+//!                             (sharp at any size), waits (milliseconds of each frame), loses
+//!                             (bits, pages, sizes, frames: what saving would not keep), undo, redo, dirty
+//!   view FRAME WIDTH HEIGHT X Y W H COLOUR COLOUR SQUARE AROUND
+//!                             the part X Y W H of the picture, when all of it is WIDTH by HEIGHT:
+//!                             "W H" LF and B G R A for each pixel, on squares of two colours, RRGGBB,
+//!                             and with a third one around the picture
+//!   change turn DEGREES, flip h, flip v, crop X Y W H, size W H, light BRIGHTNESS CONTRAST COLOUR, grey
+//!   back, again               undo and redo; these and change answer like about
+//!   write PATH KIND QUALITY FRAME   the kind is an extension, like png
 
 mod blocks;
 mod font;
@@ -26,6 +39,7 @@ mod layout;
 mod numbers;
 mod pages;
 mod pdf;
+mod pictures;
 mod screen;
 mod sheets;
 
@@ -37,6 +51,7 @@ enum Open {
     None,
     Pages(Box<pages::Pages>),
     Sheets(sheets::Workbook),
+    Picture(Box<pictures::Picture>),
 }
 
 struct Only<T>(UnsafeCell<T>);
@@ -77,6 +92,28 @@ fn answer(now: &mut Open, line: &str) -> Result<Vec<u8>, String> {
         let (o, reply) = open(s(1), s(2), s(3))?;
         *now = o;
         return Ok(reply.into());
+    }
+    if a[0] == "picture" {
+        *now = Open::None;
+        let p = pictures::Picture::open(s(1))?;
+        let reply = p.about();
+        *now = Open::Picture(Box::new(p));
+        return Ok(reply.into());
+    }
+    if let Open::Picture(p) = now {
+        match a[0].as_str() {
+            "about" => {}
+            "view" => {
+                let ground = [8, 9, 11].map(|i| u32::from_str_radix(s(i), 16).unwrap_or(0));
+                return p.view(n(1) as usize, n(2), n(3), way(4), way(5), n(6), n(7), ground, way(10));
+            }
+            "change" => p.change(&a[1..])?,
+            "back" => p.back()?,
+            "again" => p.again()?,
+            "write" => p.write(s(1), s(2), n(3).min(100) as u8, n(4) as usize)?,
+            _ => return Err("this request is not known".into()),
+        }
+        return Ok(p.about().into());
     }
     let text = match (now, a[0].as_str()) {
         (Open::Pages(p), "pdf") => return Ok(std::mem::take(&mut p.pdf)),

@@ -15,7 +15,7 @@ ELinks    Built from source, without scripting. Its licence rules out OpenSSL, s
 
 Himalaya  Built from source, with the parts that dn uses.
 PDFium    A library that is linked into dn, see pdf.py. It holds office_oxide too,
-          for Word, Excel and PowerPoint files, see office.py.
+          for Word, Excel and PowerPoint files, and image and resvg for pictures, see office.py.
 
 Zig is the C compiler and linker for every target, so no SDK or sysroot is needed.
 Everything downloaded is pinned by SHA-256 or commit. ZIG and GO can name programs

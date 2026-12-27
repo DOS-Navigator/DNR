@@ -51,6 +51,9 @@ var
     The console of Windows always does that. }
   PlatKeysToPage: Boolean = False;
 
+const
+  PlatPicAttr = $07;
+
 { Video / Screen }
 procedure PlatInitVideo(var W, H: Word);
 procedure PlatDoneVideo;
@@ -60,6 +63,14 @@ procedure PlatFlushScreen(Buf: PPlatWordArray; W, H: Word;
                           ForceFull: Boolean);
 function  PlatCheckResize(var NewW, NewH: Word): Boolean;
 procedure PlatClearNativeScreen;
+
+{ A picture over some cells of the screen. Each has two pixels, one above the other. It is seen
+  where the character in the cell is #0, so that windows and menus stand before it; where the
+  colour is not PlatPicAttr there is a shadow. Pix: W x 2H of $RRGGBB, which have to stay until
+  the next call. nil: there is no picture any more }
+procedure PlatSetPicture(X, Y, W, H: Integer; Pix: Pointer);
+{ How many colours a picture can have: 16, 256 or 16777216 }
+function  PlatColours: LongInt;
 
 { Events (separate key & mouse queues - never drops events) }
 procedure PlatInitEvents;
@@ -285,6 +296,129 @@ begin
   end;
 end;
 
+{ ---- a picture on the screen ---- }
+
+type
+  TPicCell = record Up, Low: LongWord end;
+  PPicCells = ^TPicCells;
+  TPicCells = array[0..65535] of TPicCell;
+  PPicPix = ^TPicPix;
+  TPicPix = array[0..$FFFFFF] of LongWord;
+
+const
+  NoPic = $FFFFFFFF;                    { this cell shows its character }
+  Dos16: array[0..15] of LongWord = (
+    $000000, $0000AA, $00AA00, $00AAAA, $AA0000, $AA00AA, $AA5500, $AAAAAA,
+    $555555, $5555FF, $55FF55, $55FFFF, $FF5555, $FF55FF, $FFFF55, $FFFFFF);
+  { which of 16 neighbours gets the next colour first }
+  Order: array[0..3, 0..3] of ShortInt = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5));
+
+var
+  PicX, PicY, PicW, PicH: Integer;
+  PicPix: PPicPix = nil;
+  PicFresh: Boolean = False;            { it has changed since the screen was written }
+  PicSeen: PPicCells = nil;              { what is on the screen; nil until the first picture }
+  PicCells: LongInt = 0;
+
+procedure PlatSetPicture(X, Y, W, H: Integer; Pix: Pointer);
+begin
+  PicX := X; PicY := Y; PicW := W; PicH := H;
+  PicPix := Pix;
+  PicFresh := True;
+end;
+
+function Close16(R, G, B: Integer): LongWord;
+var
+  I, V, Best: Integer;
+begin
+  Result := 0; Best := MaxInt;
+  for I := 0 to 15 do
+  begin
+    V := 3 * Sqr(R - Integer(Dos16[I] shr 16)) + 5 * Sqr(G - Integer(Dos16[I] shr 8 and 255)) + 2 * Sqr(B - Integer(Dos16[I] and 255));
+    if V < Best then begin Best := V; Result := I end;
+  end;
+end;
+
+{ The number of a colour of the 256: a cube of 6 x 6 x 6, and 24 greys }
+function Close256(R, G, B: Integer): LongWord;
+
+  function Step(V: Integer): Integer;
+  begin
+    if V < 48 then Step := 0 else if V < 115 then Step := 1 else Step := (V - 35) div 40;
+  end;
+
+  function Level(N: Integer): Integer;
+  begin
+    if N = 0 then Level := 0 else Level := 55 + 40 * N;
+  end;
+
+var
+  SR, SG, SB, N, V: Integer;
+begin
+  SR := Step(R); SG := Step(G); SB := Step(B);
+  Result := 16 + 36 * SR + 6 * SG + SB;
+  N := ((R + G + B) div 3 - 3) div 10;
+  if N < 0 then N := 0;
+  if N > 23 then N := 23;
+  V := 8 + 10 * N;
+  if Sqr(R - V) + Sqr(G - V) + Sqr(B - V) < Sqr(R - Level(SR)) + Sqr(G - Level(SG)) + Sqr(B - Level(SB)) then Result := 232 + N;
+end;
+
+{ The colour as the terminal gets it. X, Y: where, for the mixing of colours it does not have }
+function PicTone(C: LongWord; Shade: Boolean; X, Y: Integer): LongWord;
+var
+  R, G, B, D: Integer;
+
+  function In_(V: Integer): Integer;
+  begin
+    if V < 0 then In_ := 0 else if V > 255 then In_ := 255 else In_ := V;
+  end;
+
+begin
+  if Shade then C := C shr 2 and $3F3F3F;
+  if PlatColours > 256 then Exit(C and $FFFFFF);
+  R := C shr 16 and 255; G := C shr 8 and 255; B := C and 255;
+  D := Order[Y and 3, X and 3] * 2 - 15;
+  { black and white are there, and should stay clean }
+  if (R + G + B < 24) or (R + G + B > 735) then D := 0;
+  if PlatColours = 256 then
+  begin
+    D := D * 2 div 3;
+    Exit(Close256(In_(R + D), In_(G + D), In_(B + D)));
+  end;
+  D := D * 4;
+  Result := Close16(In_(R + D), In_(G + D), In_(B + D));
+end;
+
+{ What belongs in cell Idx of a screen W wide; False: its character }
+function PicHere(Idx, W: LongInt; Cell: Word; out Q: TPicCell): Boolean;
+var
+  X, Y, N: LongInt;
+begin
+  Q.Up := NoPic; Q.Low := NoPic;
+  if (PicPix = nil) or (Lo(Cell) <> 0) then Exit(False);
+  X := Idx mod W - PicX; Y := Idx div W - PicY;
+  if (X < 0) or (Y < 0) or (X >= PicW) or (Y >= PicH) then Exit(False);
+  N := Y * 2 * PicW + X;
+  Q.Up := PicTone(PicPix^[N], Hi(Cell) <> PlatPicAttr, X, Y * 2);
+  Q.Low := PicTone(PicPix^[N + PicW], Hi(Cell) <> PlatPicAttr, X, Y * 2 + 1);
+  Result := True;
+end;
+
+{ Before a screen of Need cells is written. False: there is no picture, and never was one }
+function PicReady(Need: LongInt): Boolean;
+begin
+  if PicPix = nil then if PicSeen = nil then Exit(False);
+  if (PicSeen = nil) or (PicCells <> Need) then
+  begin
+    if PicSeen <> nil then FreeMem(PicSeen);
+    GetMem(PicSeen, Need * SizeOf(TPicCell));
+    FillChar(PicSeen^, Need * SizeOf(TPicCell), $FF);
+    PicCells := Need;
+  end;
+  Result := True;
+end;
+
 { Alt+Letter scan code table for A..Z }
 const
   AltLetterScan: array[0..25] of Byte = (
@@ -394,6 +528,11 @@ var
   HaveOrigInMode: Boolean = False;
   WinCharBuf: PWinCharInfoW = nil;
   WinCharCap: LongInt = 0;
+  WinColours: LongInt = 0;
+
+const
+  WIN_VT_PROCESSING = $0004;
+  WIN_NO_AUTO_RETURN = $0008;
 
 function EnsureConOut: THandle;
 var
@@ -407,6 +546,23 @@ begin
         FILE_SHARE_READ or FILE_SHARE_WRITE, nil, OPEN_EXISTING, 0, 0);
   end;
   EnsureConOut := hConOut;
+end;
+
+{ Consoles since Windows 10 know the colours of terminals }
+function PlatColours: LongInt;
+var
+  Mode: DWORD;
+begin
+  if WinColours = 0 then
+  begin
+    WinColours := 16;
+    if GetConsoleMode(EnsureConOut, Mode) and SetConsoleMode(hConOut, Mode or WIN_VT_PROCESSING) then
+    begin
+      WinColours := 16777216;
+      SetConsoleMode(hConOut, Mode);
+    end;
+  end;
+  PlatColours := WinColours;
 end;
 
 function EnsureConIn: THandle;
@@ -536,14 +692,133 @@ var
   WinTop, WinLeft: Integer;
   CurPos: COORD;
   CI: TConsoleCursorInfo;
-  CurVis: Boolean;
+  CurVis, Pics, Touched: Boolean;
+  Q: TPicCell;
+
+  { The cells From to Col - 1 of the row, which are in WinCharBuf }
+  procedure Plain(From, Till: Integer);
+  begin
+    BufSize.X := SmallInt(Till - From); BufSize.Y := 1;
+    BufCoord.X := 0; BufCoord.Y := 0;
+    WriteRect.Left := SmallInt(WinLeft + From); WriteRect.Right := SmallInt(WinLeft + Till - 1);
+    WriteRect.Top := SmallInt(WinTop + Row); WriteRect.Bottom := WriteRect.Top;
+    WinWriteConsoleOutputW(HOut, WinCharBuf, BufSize, BufCoord, WriteRect);
+  end;
+
+  { Only what has changed, as the picture is written in another way than the characters }
+  procedure WithPicture;
+  var
+    From, N: Integer;
+    Mode, Done_: DWORD;
+    Fresh: Boolean;
+    Seq: AnsiString;
+    Wide: UnicodeString;
+    Last: TPicCell;
+
+    function Changed: Boolean;
+    begin
+      Cell := Buf^[Idx + Col];
+      if not PicFresh and not ForceFull and (Cell = ShadowBuf^[Idx + Col]) then Exit(False);
+      Fresh := PicHere(Idx + Col, W, Cell, Q);
+      Changed := ForceFull or (Cell <> ShadowBuf^[Idx + Col]) or (Q.Up <> PicSeen^[Idx + Col].Up) or (Q.Low <> PicSeen^[Idx + Col].Low);
+      if Fresh and (PlatColours = 16) then Fresh := False;
+    end;
+
+    procedure Took;
+    begin
+      ShadowBuf^[Idx + Col] := Cell;
+      PicSeen^[Idx + Col] := Q;
+      Touched := True;
+    end;
+
+    function Rgb(const Kind: ShortString; V: LongWord): AnsiString;
+    begin
+      Rgb := Kind + ';2;' + IntToStr(V shr 16) + ';' + IntToStr(V shr 8 and 255) + ';' + IntToStr(V and 255);
+    end;
+
+  begin
+    if (WinCharBuf = nil) or (WinCharCap < W) then
+    begin
+      if WinCharBuf <> nil then FreeMem(WinCharBuf, WinCharCap * SizeOf(TWinCharInfoW));
+      WinCharCap := LongInt(W) * LongInt(H);
+      GetMem(WinCharBuf, WinCharCap * SizeOf(TWinCharInfoW));
+    end;
+    Mode := 0;
+    GetConsoleMode(HOut, Mode);
+    if PlatColours > 16 then SetConsoleMode(HOut, Mode or WIN_VT_PROCESSING or WIN_NO_AUTO_RETURN);
+    Row := 0;
+    while Row < H do
+    begin
+      Idx := Row * LongInt(W);
+      Col := 0;
+      while Col < W do
+      begin
+        if not Changed then begin Inc(Col); Continue end;
+        if not Touched then
+        begin
+          CI.dwSize := 20; CI.bVisible := False;
+          SetConsoleCursorInfo(HOut, CI);
+        end;
+        From := Col;
+        if not Fresh then
+        begin
+          POut := WinCharBuf;
+          repeat
+            Took;
+            if Q.Up <> NoPic then
+            begin
+              POut^.UnicodeChar := #$2580;
+              POut^.Attributes := Q.Up or Q.Low shl 4;
+            end
+            else begin
+              POut^.UnicodeChar := DosByteToWideChar(Lo(Cell));
+              POut^.Attributes := Hi(Cell);
+            end;
+            Inc(POut); Inc(Col);
+          until (Col >= W) or not Changed or Fresh;
+          Plain(From, Col);
+          Continue;
+        end;
+        Wide := '';
+        Last.Up := NoPic; Last.Low := NoPic;
+        repeat
+          Took;
+          if (Q.Up <> Last.Up) or (Q.Low <> Last.Low) then
+          begin
+            Seq := #27'[' + Rgb('38', Q.Up) + ';' + Rgb('48', Q.Low) + 'm';
+            Wide := Wide + UnicodeString(Seq);
+            Last := Q;
+          end;
+          Wide := Wide + WideChar(#$2580);
+          Inc(Col);
+        until (Col >= W) or not Changed or not Fresh;
+        Wide := Wide + UnicodeString(AnsiString(#27'[0m'));
+        CurPos.X := SmallInt(WinLeft + From); CurPos.Y := SmallInt(WinTop + Row);
+        SetConsoleCursorPosition(HOut, CurPos);
+        N := Length(Wide);
+        Done_ := 0;
+        WriteConsoleW(HOut, PWideChar(Wide), N, Done_, nil);
+      end;
+      Inc(Row);
+    end;
+    SetConsoleMode(HOut, Mode);
+    PicFresh := False;
+  end;
+
 begin
   if (Buf = nil) or (W = 0) or (H = 0) then Exit;
   HOut := EnsureConOut;
   if (HOut = 0) or (HOut = INVALID_HANDLE_VALUE) then Exit;
 
   EnsureShadow(W, H);
-  if ForceFull then
+  Touched := False;
+  Pics := PicReady(LongInt(W) * H);
+  if Pics then
+  begin
+    MinRow := Integer(H);
+    MaxRow := -1;
+  end
+  else if ForceFull then
   begin
     MinRow := 0;
     MaxRow := Integer(H) - 1;
@@ -580,6 +855,8 @@ begin
     WinLeft := 0;
     WinTop := 0;
   end;
+
+  if Pics then WithPicture;
 
   if MaxRow >= MinRow then
   begin
@@ -619,11 +896,11 @@ begin
   end;
 
   { Update hardware cursor only when position or visibility changes }
-  if (CurX <> ShadowCurX) or (CurY <> ShadowCurY) or (CurLines <> ShadowCurLines) or ForceFull then
+  if (CurX <> ShadowCurX) or (CurY <> ShadowCurY) or (CurLines <> ShadowCurLines) or ForceFull or Touched then
   begin
     CurVis := (CurLines <> $2000) and (CurLines <> $2020) and (Hi(CurLines) < $20) and
               (CurX >= 0) and (CurY >= 0) and (CurX < Integer(W)) and (CurY < Integer(H));
-    if (CurLines <> ShadowCurLines) or ForceFull then
+    if (CurLines <> ShadowCurLines) or ForceFull or Touched then
     begin
       if CurLines = $0007 then CI.dwSize := 100
       else CI.dwSize := 20;
@@ -1410,6 +1687,37 @@ begin
   AppendStr(#27'[' + IntToShort(FgCode) + ';' + IntToShort(BgCode) + 'm', Dest, Pos);
 end;
 
+var
+  UnixColours: LongInt = 0;
+
+{ What the terminal says about itself; there is no question that all of them answer }
+function PlatColours: LongInt;
+var
+  T, P: AnsiString;
+
+  function Has(const S: AnsiString): Boolean;
+  begin
+    Has := Pos(S, T) > 0;
+  end;
+
+begin
+  if UnixColours = 0 then
+  begin
+    T := LowerCase(GetEnvironmentVariable('TERM'));
+    P := LowerCase(GetEnvironmentVariable('COLORTERM'));
+    if (P = 'truecolor') or (P = '24bit') or Has('direct') or Has('kitty') or Has('alacritty') or Has('foot') or Has('ghostty') or
+       Has('wezterm') or Has('contour') or (GetEnvironmentVariable('WT_SESSION') <> '') or (GetEnvironmentVariable('KONSOLE_VERSION') <> '') or
+       (StrToIntDef(GetEnvironmentVariable('VTE_VERSION'), 0) >= 3600) then UnixColours := 16777216
+    else begin
+      P := LowerCase(GetEnvironmentVariable('TERM_PROGRAM'));
+      if (P = 'iterm.app') or (P = 'wezterm') or (P = 'vscode') or (P = 'ghostty') or (P = 'mintty') then UnixColours := 16777216
+      else if Has('256') or Has('xterm') or Has('screen') or Has('tmux') or Has('rxvt') then UnixColours := 256
+      else UnixColours := 16;
+    end;
+  end;
+  PlatColours := UnixColours;
+end;
+
 procedure PlatGetScreenSize(var W, H: Word);
 var
   WS: TWinSize;
@@ -1481,10 +1789,21 @@ var
   Cell: Word;
   Attr, LastAttr: Byte;
   HaveAttr, CurVis: Boolean;
-  InRun: Boolean;
+  InRun, Pics, Other: Boolean;
+  Q, Last: TPicCell;
+
+  procedure Colour(const Kind: ShortString; V: LongWord);
+  begin
+    if PlatColours = 256 then AppendStr(Kind + ';5;' + IntToShort(V), OutStr, OutPos)
+    else AppendStr(Kind + ';2;' + IntToShort(V shr 16) + ';' + IntToShort(V shr 8 and 255) + ';' + IntToShort(V and 255), OutStr, OutPos);
+  end;
+
 begin
   if (Buf = nil) or (W = 0) or (H = 0) then Exit;
   EnsureShadow(W, H);
+  Pics := PicReady(LongInt(W) * H);
+  Q.Up := NoPic; Q.Low := NoPic;
+  Last := Q;
 
   SetLength(OutStr, LongInt(W) * LongInt(H) * 6 + 256);
   OutPos := 1;
@@ -1498,7 +1817,15 @@ begin
     for Col := 0 to Integer(W) - 1 do
     begin
       Cell := Buf^[Idx + Col];
-      if ForceFull or (Cell <> ShadowBuf^[Idx + Col]) then
+      Other := False;
+      if Pics and not PicFresh and not ForceFull and (Cell = ShadowBuf^[Idx + Col]) then Q := PicSeen^[Idx + Col]
+      else if Pics then
+      begin
+        PicHere(Idx + Col, W, Cell, Q);
+        Other := (Q.Up <> PicSeen^[Idx + Col].Up) or (Q.Low <> PicSeen^[Idx + Col].Low);
+        PicSeen^[Idx + Col] := Q;
+      end;
+      if ForceFull or Other or (Cell <> ShadowBuf^[Idx + Col]) then
       begin
         ShadowBuf^[Idx + Col] := Cell;
         if not InRun then
@@ -1508,7 +1835,25 @@ begin
           AppendStr(#27'[' + IntToShort(Row + 1) + ';' + IntToShort(Col + 1) + 'H', OutStr, OutPos);
           InRun := True;
         end;
+        if (Q.Up <> NoPic) and (PlatColours > 16) then
+        begin
+          if (Q.Up <> Last.Up) or (Q.Low <> Last.Low) then
+          begin
+            AppendStr(#27'[', OutStr, OutPos);
+            Colour('38', Q.Up);
+            AppendStr(';', OutStr, OutPos);
+            Colour('48', Q.Low);
+            AppendStr('m', OutStr, OutPos);
+            Last := Q;
+          end;
+          HaveAttr := False;
+          if OutPos + 16 > Length(OutStr) then SetLength(OutStr, Length(OutStr) * 2 + 256);
+          WideCharToUTF8Append(#$2580, OutStr, OutPos);
+          Continue;
+        end;
+        Last.Up := NoPic;
         Attr := Hi(Cell);
+        if Q.Up <> NoPic then Attr := Q.Up or Q.Low shl 4;
         if (not HaveAttr) or (Attr <> LastAttr) then
         begin
           AppendAttrSGR(Attr, OutStr, OutPos);
@@ -1517,12 +1862,14 @@ begin
         end;
         if OutPos + 16 > Length(OutStr) then
           SetLength(OutStr, Length(OutStr) * 2 + 256);
-        WideCharToUTF8Append(DosByteToWideChar(Lo(Cell)), OutStr, OutPos);
+        if Q.Up <> NoPic then WideCharToUTF8Append(#$2580, OutStr, OutPos)
+        else WideCharToUTF8Append(DosByteToWideChar(Lo(Cell)), OutStr, OutPos);
       end
       else
         InRun := False;
     end;
   end;
+  PicFresh := False;
 
   CurVis := (CurLines <> $2000) and (CurLines <> $2020) and (Hi(CurLines) < $20) and
             (CurX >= 0) and (CurY >= 0) and (CurX < Integer(W)) and (CurY < Integer(H));

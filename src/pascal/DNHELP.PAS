@@ -48,6 +48,7 @@ const
   hcOfficeRead           = 48085;
   hcOfficePages          = 48086;
   hcSheet                = 48087;
+  hcPicture              = 48088;
   hcDBSearch             = 16574;
   hcDBView               = 48048;
   hcDeleteFiles          = 25;
