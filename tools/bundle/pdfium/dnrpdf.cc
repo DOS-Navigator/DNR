@@ -108,6 +108,7 @@
 // ../office/src/lib.rs
 extern "C" int dnr_office_ask(const char* line, size_t size, const uint8_t** out, size_t* out_size);
 extern "C" int dnr_office_tick();
+extern "C" int dnr_tool_run();
 
 namespace {
 
@@ -1473,6 +1474,7 @@ int engine_main() {
 #ifdef SIGBUS
   signal(SIGBUS, SIG_DFL);
 #endif
+  dnr_tool_run();  // which only comes back when dn did not start itself for a tool
 #ifdef _WIN32
   _setmode(0, _O_BINARY);
   _setmode(1, _O_BINARY);

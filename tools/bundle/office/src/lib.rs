@@ -43,6 +43,7 @@ mod layout;
 mod music;
 mod numbers;
 mod out;
+mod own;
 mod pages;
 mod pdf;
 mod pictures;
@@ -52,6 +53,8 @@ mod screen;
 mod sheets;
 mod song;
 mod tables;
+mod tags;
+mod tools;
 
 use std::cell::UnsafeCell;
 
@@ -65,7 +68,7 @@ enum Open {
 }
 
 struct Only<T>(UnsafeCell<T>);
-// there is one thread
+// the engine has one thread, and a tool runs instead of it
 unsafe impl<T> Sync for Only<T> {}
 
 static OPEN: Only<Open> = Only(UnsafeCell::new(Open::None));
@@ -185,34 +188,4 @@ pub unsafe extern "C" fn dnr_office_tick() -> i32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn dnr_office_font(which: usize, data: *const u8, len: usize) {
     unsafe { font::own(which, data, len) }
-}
-
-/// Variables that every thread has for itself, for the one thread there is: Free Pascal links this
-/// library, and does not know the usual way. See ../../office.py.
-#[repr(C)]
-pub struct Own {
-    size: usize,
-    align: usize,
-    at: *mut u8,
-    first: *const u8,
-}
-
-/// # Safety
-/// Only code that the compiler makes calls this.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn __emutls_get_address(v: *mut Own) -> *mut u8 {
-    unsafe {
-        if (*v).at.is_null() {
-            let layout = std::alloc::Layout::from_size_align_unchecked((*v).size.max(1), (*v).align.max(1));
-            let p = std::alloc::alloc_zeroed(layout);
-            if p.is_null() {
-                std::process::abort();
-            }
-            if !(*v).first.is_null() {
-                std::ptr::copy_nonoverlapping((*v).first, p, (*v).size);
-            }
-            (*v).at = p;
-        }
-        (*v).at
-    }
 }

@@ -56,6 +56,19 @@ tree-sitter-xml = { path = "../../grammars/tree-sitter-xml" }
 tree-sitter-yaml = { path = "../../grammars/tree-sitter-yaml" }
 tree-sitter-zig = { path = "../../grammars/tree-sitter-zig" }
 
+# the tools, see src/tools.rs. office.py puts fd and Himalaya there.
+fd-find = { path = "../fd", default-features = false }
+himalaya = { path = "../himalaya", default-features = false, features = ["rustls-ring", "imap", "smtp", "jmap", "maildir"] }
+anyhow = { version = "1", default-features = false, features = ["std"] }
+pimalaya-cli = { version = "0.8.1", default-features = false }
+simd-cpu = { version = "0.1", default-features = false, features = ["std"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+md-5 = { version = "0.11", default-features = false }
+sha1 = { version = "0.11", default-features = false }
+sha2 = { version = "0.11", default-features = false }
+rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
+wasmi = { version = "2.0.6", default-features = false, features = ["std"] }
+
 [profile.release]
 opt-level = "s"
 lto = "fat"
