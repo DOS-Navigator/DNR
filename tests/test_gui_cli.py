@@ -19,6 +19,7 @@ import random
 import re
 import shutil
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -2737,6 +2738,71 @@ class Loudspeakers(Songs):
             self.state(e, "music-pause", 0)
             s = self.end(e)
             self.assertEqual((s["song"], s["rate"], s["problem"]), ("2", "48000", ""))
+
+
+    def test_a_device_that_is_never_empty(self):
+        """After the last sound it goes on with silence, and still says that it has something left to play."""
+        if not sys.platform.startswith("linux"):
+            self.skipTest("needs Linux")
+        os.environ.pop("DNR_SOUND")
+        os.environ["PULSE_SERVER"] = "unix:%s/native" % self.tmp
+        self.addCleanup(os.environ.pop, "PULSE_SERVER")
+        door = socket.socket(socket.AF_UNIX)
+        self.addCleanup(door.close)
+        door.bind(str(self.tmp / "native"))
+        door.listen()
+        server = threading.Thread(target=sound_server, args=(door,), daemon=True)
+        server.start()
+        self.addCleanup(server.join, 10)
+        with Engine() as e:
+            begin = time.time()
+            self.state(e, "music", self.put("a.wav", songs.wav(songs.tones(2, 48000), 48000)))
+            s = self.end(e)
+            self.assertEqual((s["at"], s["problem"]), ("2.00", ""))
+            self.assertTrue(1.9 < time.time() - begin < 4, time.time() - begin)
+
+
+def sound_server(door):
+    """As much of PulseAudio as dn needs, with a device that always holds a quarter of a second. For pairs of 4 bytes at 48000 Hz."""
+    c = door.accept()[0]
+    try:
+        with c, c.makefile("rwb") as s:
+            sound_talk(s)
+    except OSError:
+        pass        # dn has gone
+
+
+def sound_talk(s):
+    num = lambda *v: b"".join(b"L" + struct.pack(">I", x) for x in v)
+    def say(*v, more=b""):
+        s.write(struct.pack(">5I", len(num(*v) + more), 0xFFFFFFFF, 0, 0, 0) + num(*v) + more)
+        s.flush()
+    wrote, asked, played, since = 0, 0, 0.0, None
+    while len(head := s.read(20)) == 20:
+        size, channel = struct.unpack(">2I", head[:8])
+        body = s.read(size)
+        now = time.time()
+        if since is not None:
+            played, since = min(played + (now - since) * 48000 * 8, wrote), now
+        if channel != 0xFFFFFFFF:
+            wrote += size
+            continue
+        what, tag = struct.unpack(">xIxI", body[:10])
+        if what == 3:
+            asked = 48000 * 8 * 2
+            say(2, tag, 7, 8, asked)
+        elif what == 14:
+            read = int(played) // 8 * 8
+            want = read + 48000 * 8 * 2 - asked
+            if want:
+                asked += want
+                say(61, 0xFFFFFFFF, 7, want)
+            say(2, tag, more=b"U" + struct.pack(">Q", 250000) + b"U" + bytes(8) + (b"1" if since and read < wrote else b"0") + (b"T" + bytes(8)) * 2
+                + b"r" + struct.pack(">q", wrote) + b"r" + struct.pack(">q", read))
+        else:
+            if what == 41:
+                since = None if body[-1:] == b"1" else now
+            say(2, tag, *([14] if what == 8 else []))
 
 
 class GuiSongs(Songs):
