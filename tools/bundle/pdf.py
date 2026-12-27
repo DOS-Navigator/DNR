@@ -1,4 +1,4 @@
-"""The document engine of dn: PDFium, office_oxide and pdfium/dnrpdf.cc in one library, libdnrpdf.a,
+"""The engine of dn: PDFium, the library of office.py, Perl for ExifTool and pdfium/dnrpdf.cc in one library, libdnrpdf.a,
 that Free Pascal links into dn. It holds all that is needed, also the C and C++ libraries of Zig.
 
 build.py calls build(). PDFium is compiled without Google's build system: these are the lists
@@ -119,7 +119,7 @@ int main(int c, char **v) { std::string s(v[0]); std::puts(s.c_str()); return (i
 
 def runtime(work, cxx, flags, run):
     """Zig builds its libraries when it links. With a cache of its own they are easy to find."""
-    done = work / "libraries"
+    done = work / ("libraries" + "".join(flags))
     if not done.exists():
         shutil.rmtree(work / "cache", ignore_errors=True)
         (work / "start.cc").write_text(START)
@@ -163,10 +163,18 @@ LICENCE = """extern "C" const char* dnr_pdf_licence() {
   return reinterpret_cast<const char*>(text);
 }
 """
+# What the tools need, which is only opened in memory
+DATA = """extern "C" {
+extern const unsigned char dnr_%s_data[] = {
+#embed "%s.bin"
+};
+extern const unsigned dnr_%s_size = sizeof(dnr_%s_data);
+}
+"""
 
 
-def build(name, zig_target, zig, cc, cxx, work, out, checkout, licences, run, office, terms):
-    """out/libdnrpdf.a for one platform. office: the library of office.py, and terms its licences"""
+def build(name, zig_target, zig, cc, cxx, work, out, checkout, licences, run, others, terms, data):
+    """out/libdnrpdf.a for one platform. others: libraries that go into it, terms: their licences, data: {name: bytes} for the tools"""
     win, linux = "windows" in zig_target, "linux" in zig_target
     src = checkout(*SOURCES[""], work / "pdfium-src")
     for folder, (repo, commit) in SOURCES.items():
@@ -185,12 +193,17 @@ def build(name, zig_target, zig, cc, cxx, work, out, checkout, licences, run, of
     (here / "licence.cc").write_text(LICENCE)
     run([cxx, "-c", "-O2", "-g0", "-std=c++23", "-Wno-everything", here / "licence.cc", "-o", here / "licence.o"])
     objs.append(here / "licence.o")
-    libs = runtime(here, cxx, ["-static"] if linux else ["-lgdi32"] if win else [], run)
+    for k, b in data.items():
+        (here / f"{k}.bin").write_bytes(b)
+        (here / f"data_{k}.cc").write_text(DATA % (k, k, k, k))
+        run([cxx, "-c", "-O2", "-g0", "-std=c++23", "-Wno-everything", here / f"data_{k}.cc", "-o", here / f"data_{k}.o"])
+        objs.append(here / f"data_{k}.o")
+    libs = runtime(here, cxx, ["-static"] if linux else [f"-l{x}" for x in "gdi32 ws2_32 ole32 version userenv crypt32 bcrypt".split()] if win else [], run)
     lib = out / "libdnrpdf.a"
     if win:
         # Free Pascal's own linker reads only simple objects
         mine = [p for p in libs if "mingw" in p.name or "zigc" in p.name or "compiler_rt" in p.name or "c++" in p.name or "unwind" in p.name]
-        coff.build(lib, [p for p in objs if "dnrpdf" in p.name or "licence" in p.name], objs, [office] + mine + [p for p in libs if p not in mine],
+        coff.build(lib, [p for p in objs if "dnrpdf" in p.name or "licence" in p.name], objs, others + mine + [p for p in libs if p not in mine],
                    lambda s, o: run([cc, "-c", s, "-o", o]))
         return lib
     # names in an archive can be the same, files in a folder cannot
@@ -199,7 +212,7 @@ def build(name, zig_target, zig, cc, cxx, work, out, checkout, licences, run, of
     all_.mkdir()
     for p in objs:
         shutil.copy(p, all_ / f"p_{p.name}")
-    for k, p in enumerate([office, *libs]):
+    for k, p in enumerate([*others, *libs]):
         for i, (_, data) in enumerate(coff.members(p.read_bytes())):
             (all_ / f"l{k}_{i}.o").write_bytes(data)
     lib.unlink(missing_ok=True)

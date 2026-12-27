@@ -56,6 +56,30 @@ tree-sitter-xml = { path = "../../grammars/tree-sitter-xml" }
 tree-sitter-yaml = { path = "../../grammars/tree-sitter-yaml" }
 tree-sitter-zig = { path = "../../grammars/tree-sitter-zig" }
 
+# the tools, see src/tools.rs. office.py puts fd and Himalaya there.
+fd-find = { path = "../fd", default-features = false }
+himalaya = { path = "../himalaya", default-features = false, features = ["rustls-ring", "imap", "smtp", "jmap", "maildir"] }
+anyhow = { version = "1", default-features = false, features = ["std"] }
+pimalaya-cli = { version = "0.8.1", default-features = false }
+simd-cpu = { version = "0.1", default-features = false, features = ["std"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+md-5 = { version = "0.11", default-features = false }
+sha1 = { version = "0.11", default-features = false }
+sha2 = { version = "0.11", default-features = false }
+rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
+libc = "0.2"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+webpki-root-certs = "1"
+wasmi = { version = "2.0.6", default-features = false, features = ["std", "validate", "auto-dispatch"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Threading"] }
+
+# calls that take no stack are not certain on this processor
+[target.'cfg(target_arch = "x86")'.dependencies]
+wasmi = { version = "2.0.6", default-features = false, features = ["std", "validate", "portable-dispatch"] }
+
 [profile.release]
 opt-level = "s"
 lto = "fat"
@@ -91,6 +115,15 @@ opt-level = 3
 [profile.release.package.tiny-skia]
 opt-level = 3
 [profile.release.package.tiny-skia-path]
+opt-level = 3
+
+[profile.release.package.wasmi]
+opt-level = 3
+[profile.release.package.wasmi_core]
+opt-level = 3
+[profile.release.package.wasmi_ir]
+opt-level = 3
+[profile.release.package.wasmi_collections]
 opt-level = 3
 
 [workspace]

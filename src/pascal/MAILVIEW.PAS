@@ -241,7 +241,7 @@ begin
   Args := WebHereArgs(Url);
   U8Off;
   LeaveScreen;
-  U8On; Code := ToolHere(tlWeb, Args, HomeDir); U8Off;
+  U8On; Code := ToolHere(tlWeb, Args, RunDir); U8Off;
   ReturnToScreen;
   U8On;
   if Code < 0 then Why := FromDos(Tr('ELinks could not be started', 'Не удалось запустить ELinks'));

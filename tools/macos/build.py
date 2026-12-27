@@ -7,8 +7,9 @@
 
 1. The Free Pascal cross-compiler and the Darwin run-time units are compiled
    from the distribution's own fpc-source package.
-2. Zig assembles and links; it carries the open-source libSystem stubs, which is
-   the only library dn links (gui/dngcocoa.inc loads AppKit at run time).
+2. Zig assembles and links; it carries the open-source libSystem stubs, and
+   frameworks.py has those for CoreFoundation and Security. dn links nothing
+   else (gui/dngcocoa.inc loads AppKit at run time).
 3. macho.py merges both binaries into a universal one, rcodesign signs them
    ad hoc (Apple Silicon refuses unsigned code) and --check inspects the result.
 
@@ -30,6 +31,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import frameworks  # noqa: E402
 import macho  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -135,16 +137,21 @@ def cross_flags(cpu, bindir):
 
 def build_rtl(cpu, ppc, src, bindir):
     out = WORK / f"rtl-{cpu}"
+    # Free Pascal 3.2.2 asks for AARCH64 in darwin/ptypes.inc where it means CPUAARCH64. Without it the number of a
+    # file has half its size, and the size and the times of every file are read from the wrong place.
+    define = ["-dAARCH64"] if cpu == "aarch64" else []
+    want = [*RTL_UNITS, *define]
     done = out / "done"
-    if done.exists() and done.read_text().split() == RTL_UNITS:
+    if done.exists() and done.read_text().split() == want:
         return out
-    out.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
     rtl = src / "rtl"
     cpudirs = [cpu, "x86"] if cpu == "x86_64" else [cpu]
     inc = [rtl / "inc", *[rtl / c for c in cpudirs], rtl / "unix", rtl / "bsd", rtl / "bsd" / cpu,
            rtl / "darwin" / cpu, rtl / "darwin", rtl / "objpas", rtl / "objpas/sysutils", rtl / "objpas/classes"]
     units = [rtl / "darwin", rtl / "unix", rtl / "bsd", rtl / "inc", *[rtl / c for c in cpudirs], rtl / "objpas"]
-    base = [ppc, *cross_flags(cpu, bindir), "-dFPC_USE_LIBC", "-O2", "-Xs", f"-FU{out}", f"-FE{out}",
+    base = [ppc, *cross_flags(cpu, bindir), *define, "-dFPC_USE_LIBC", "-O2", "-Xs", f"-FU{out}", f"-FE{out}",
             *[f"-Fi{d}" for d in inc if d.is_dir()]]
     run([*base, "-Us", "-Sg", rtl / "bsd/system.pp"])
     run([*base, rtl / "darwin/sysinit.pas"])
@@ -152,15 +159,18 @@ def build_rtl(cpu, ppc, src, bindir):
     fu = [f"-Fu{d}" for d in units if d.is_dir()]
     run([*base, *fu, rtl / "objpas/objpas.pp"])
     every = out / "every.pas"
-    every.write_text("unit every;\ninterface\nuses " + ", ".join(RTL_UNITS) + ";\nimplementation\nend.\n")
+    size = 144 if cpu == "aarch64" else 120     # of struct stat; on Intel dn calls the older one
+    every.write_text("unit every;\ninterface\nuses " + ", ".join(RTL_UNITS) + ";\n"
+                     "type TFile = baseunix.stat;\n{$if sizeof(TFile) <> %d}{$fatal the record for files is wrong}{$endif}\n"
+                     "implementation\nend.\n" % size)
     run([*base, "-Sg", *fu, every])
-    done.write_text(" ".join(RTL_UNITS))
+    done.write_text(" ".join(want))
     return out
 
 
 def build_dn(cpu, ppc, rtl, bindir):
     env = dict(os.environ, TARGET_OS="darwin", TARGET_CPU=cpu, CROSS_FPC=str(ppc), KEEP_RESOURCES="1",
-               OUT_DIR=f"build/macos/out-{cpu}", TOOLS_AS=str(bindir / "dnr-clang"),
+               OUT_DIR=f"build/macos/out-{cpu}",
                EXTRA_FPCFLAGS=" ".join(cross_flags(cpu, bindir) + [f"-Fu{rtl}"]))
     log = run(["sh", ROOT / "build.sh"], env=env)
     order = [s for s in log.splitlines() if s.startswith("order of")]
@@ -177,7 +187,7 @@ def check(path):
     """What Linux can tell about a Mac binary. Returns the problems found."""
     print(f"{path.name}: {path.stat().st_size:,} bytes")
     print(macho.describe(path))
-    problems = macho.audit(path)
+    problems = macho.audit(path, ("/usr/lib/libSystem.B.dylib", *frameworks.PATHS))
     for s in macho.slices(path.read_bytes()):
         if not s.signed:
             problems.append(f"{s.arch}: not signed")

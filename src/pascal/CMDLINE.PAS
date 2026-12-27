@@ -54,7 +54,7 @@ type
 
      PCommandLine = ^TCommandLine;
      TCommandLine = object(TView)
-      Dir: String[80];
+      Dir: String;
       DeltaX, CurX: Integer;
       Overwrite: Boolean;
       LineType: (ltNormal, ltOS2Fullscreen, ltOS2Window, ltTimer);
@@ -122,11 +122,13 @@ var MM: record
           2: (C: Char);
         end;
      D: PDialog;
+     S: String;
 begin
  Inc(SkyEnabled);
  repeat
   Abort := Off; NeedAbort := On;
-  System.GetDir(0, Dir);
+  { into a shorter string Free Pascal reads a long name as an error }
+  System.GetDir(0, S);
   if Abort then
    begin
     repeat
@@ -148,8 +150,11 @@ begin
  until not Abort;
  Dec(SkyEnabled);
  NeedAbort := Off;
- if (Dir[0] > #3) and (Dir[Length(Dir)] = '\') then Dec(Dir[0]);
- ActiveDir := Dir;
+ if (S[0] > #3) and (S[Length(S)] = '\') then Dec(S[0]);
+ ActiveDir := S;
+ { some room to type in has to remain }
+ if (Size.X > 40) and (Length(S) > Size.X - 30) then S := '...' + Copy(S, Length(S) - Size.X + 34, 255);
+ Dir := S;
  SetDirShape;
 end;
 

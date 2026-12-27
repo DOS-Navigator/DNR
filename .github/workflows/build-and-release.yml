@@ -17,11 +17,11 @@ permissions:
   attestations: write
 
 env:
-  # Every binary carries fd, TMSU, ExifTool, ELinks, Himalaya, PDFium, office_oxide, image and resvg, so a test that misses one fails
+  # Every binary carries fd, ExifTool, ELinks, Himalaya, PDFium, office_oxide, image and resvg, so a test that misses one fails
   DNR_REQUIRE_TOOLS: "1"
 
 jobs:
-  # fd, TMSU, ExifTool, ELinks, Himalaya, PDFium, office_oxide, image and resvg for every system, built or fetched on Linux from pinned sources
+  # fd, ExifTool, ELinks, Himalaya, PDFium, office_oxide, image and resvg for every system, built or fetched on Linux from pinned sources
   tools:
     name: Tools for ${{ matrix.target }}
     runs-on: ubuntu-24.04
@@ -49,12 +49,10 @@ jobs:
         id: cache
         uses: actions/cache@v4
         with:
-          path: |
-            build/tools/${{ matrix.target }}/*.pak
-            build/tools/${{ matrix.target }}/*.a
+          path: build/tools/${{ matrix.target }}/*.a
           key: tools-${{ matrix.target }}-${{ hashFiles('tools/bundle/**', 'tools/macos/build.py') }}
 
-      - name: Build and pack
+      - name: Build
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           sh .github/apt.sh meson ninja-build
@@ -70,9 +68,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: tools-${{ matrix.target }}
-          path: |
-            build/tools/${{ matrix.target }}/*.pak
-            build/tools/${{ matrix.target }}/*.a
+          path: build/tools/${{ matrix.target }}/*.a
           if-no-files-found: error
           retention-days: 7
 
@@ -135,7 +131,7 @@ jobs:
 
       - name: Test the command line and the GUI (no display)
         run: |
-          sh .github/apt.sh dovecot-imapd pulseaudio   # the tests of mail and music start their own
+          sh .github/apt.sh dovecot-imapd pulseaudio strace   # the tests of mail and music start their own
           python3 tests/test_gui_cli.py "dist/${{ matrix.artifact }}"
 
       - name: Test the GUI in a real window
@@ -504,7 +500,7 @@ jobs:
 
           Hardware- and vendor-agnostic standalone single-file executables compiled purely with Free Pascal (zero NASM, zero ncurses, zero external DLL/SO runtime dependencies, and all English + Russian \`.DLG\`/\`.LNG\`/\`.HLP\` resources embedded monolithically inside each binary).
 
-          No installers, no \`.zip\`, no \`.tar.gz\` — download the single standalone executable for your platform and run it directly. The same file is the terminal interface (\`dn\`) and the graphical interface (\`dn --gui\`); \`dn --help\` lists the few options. It carries [fd](https://github.com/sharkdp/fd), [TMSU](https://github.com/Foadsf/TMSU), [ExifTool](https://exiftool.org), [ELinks](https://github.com/rkd77/elinks), [Himalaya](https://github.com/pimalaya/himalaya), [PDFium](https://pdfium.googlesource.com/pdfium), [office_oxide](https://github.com/yfedoseev/office_oxide), [image](https://github.com/image-rs/image), [resvg](https://github.com/linebender/resvg), [Symphonia](https://github.com/pdeljanov/Symphonia) and [Tree-sitter](https://tree-sitter.github.io) for searching, tags, metadata, web pages, mail, PDF documents, Office files, pictures, music and programs, so nothing else has to be installed; \`dn --licenses\` shows their terms and sources. Set \`DNLNG=RUS\` for the embedded Russian UI and CP866 glyph table.
+          No installers, no \`.zip\`, no \`.tar.gz\` — download the single standalone executable for your platform and run it directly. The same file is the terminal interface (\`dn\`) and the graphical interface (\`dn --gui\`); \`dn --help\` lists the few options. It carries [fd](https://github.com/sharkdp/fd), [SQLite](https://sqlite.org) for tags in the format of [TMSU](https://tmsu.org), [ExifTool](https://exiftool.org), [ELinks](https://github.com/rkd77/elinks), [Himalaya](https://github.com/pimalaya/himalaya), [PDFium](https://pdfium.googlesource.com/pdfium), [office_oxide](https://github.com/yfedoseev/office_oxide), [image](https://github.com/image-rs/image), [resvg](https://github.com/linebender/resvg), [Symphonia](https://github.com/pdeljanov/Symphonia) and [Tree-sitter](https://tree-sitter.github.io) for searching, metadata, web pages, mail, PDF documents, Office files, pictures, music and programs, so nothing else has to be installed; \`dn --licenses\` shows their terms and sources. Set \`DNLNG=RUS\` for the embedded Russian UI and CP866 glyph table.
 
           $(cat ../docs/whats-new.md)
 

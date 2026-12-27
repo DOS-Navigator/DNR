@@ -154,8 +154,8 @@ def maildir(root, mail):
         os.utime(f, (t, t))
 
 
-def certificate(where):
-    """A certificate for localhost and its key, made for this run; None where there is no openssl."""
+def certificate(where, name="DNS:localhost,IP:127.0.0.1", over=False):
+    """A certificate for this computer and its key, made for this run; None where there is no openssl. over: it has expired"""
     git = [r"C:\Program Files\Git\mingw64\bin", r"C:\Program Files\Git\usr\bin", r"C:\Program Files\OpenSSL\bin"]
     openssl = shutil.which("openssl") or shutil.which("openssl", path=os.pathsep.join(git))
     if not openssl:
@@ -164,9 +164,17 @@ def certificate(where):
     where.mkdir(parents=True, exist_ok=True)
     conf, cert, key = where / "openssl.cnf", where / "cert.pem", where / "key.pem"
     conf.write_text("[req]\ndistinguished_name=n\nx509_extensions=x\nprompt=no\n[n]\nCN=localhost\n[x]\n"
-                    "subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=critical,CA:FALSE\n")
+                    "subjectAltName=" + name + "\nbasicConstraints=critical,CA:FALSE\n"
+                    "[ca]\ndefault_ca=c\n[c]\nnew_certs_dir=.\ndatabase=index.txt\nserial=serial\ndefault_md=sha256\n"
+                    "policy=p\nx509_extensions=x\n[p]\nCN=supplied\n")
     subprocess.run([openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-config", str(conf),
                     "-keyout", str(key), "-out", str(cert)], check=True, capture_output=True)
+    if over:  # only "openssl ca" can write any date
+        (where / "index.txt").write_text("")
+        (where / "serial").write_text("01\n")
+        subprocess.run([openssl, "req", "-new", "-key", str(key), "-config", str(conf), "-out", "request.pem"], check=True, capture_output=True, cwd=where)
+        subprocess.run([openssl, "ca", "-batch", "-selfsign", "-config", str(conf), "-keyfile", str(key), "-in", "request.pem", "-notext",
+                        "-startdate", "20200101000000Z", "-enddate", "20210101000000Z", "-out", str(cert)], check=True, capture_output=True, cwd=where)
     return cert, key
 
 

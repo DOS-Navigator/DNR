@@ -18,8 +18,8 @@ import os
 import random
 import re
 import shutil
-import signal
 import socket
+import ssl
 import struct
 import subprocess
 import sys
@@ -29,6 +29,11 @@ import time
 import unittest
 import zlib
 from pathlib import Path
+
+try:
+    import sqlite3
+except ImportError:      # some systems keep it apart from Python
+    sqlite3 = None
 
 import mailserver
 import offices
@@ -43,12 +48,19 @@ WIN = os.name == "nt"
 DN = None
 # a tag database named here would win over the scratch ones made below
 os.environ.pop("TMSU_DB", None)
-# dn unpacks the programs it carries here instead of in the user's own cache
+# where 1.52 wrote the programs that it carried. Nothing may appear here now
 CACHE = tempfile.mkdtemp(prefix="dnr-cache-")
 os.environ["LOCALAPPDATA" if WIN else "XDG_CACHE_HOME"] = CACHE
 # and settings are not mixed with the user's either
-os.environ["APPDATA" if WIN else "XDG_CONFIG_HOME"] = os.path.join(CACHE, "config")
+MAC = sys.platform == "darwin"
+CONFIG = "APPDATA" if WIN else "HOME" if MAC else "XDG_CONFIG_HOME"
+os.environ[CONFIG] = os.path.join(CACHE, "config")
 atexit.register(shutil.rmtree, CACHE, ignore_errors=True)
+
+
+def settings(base):
+    """Where dn keeps its settings when CONFIG is this folder"""
+    return Path(base) / ("DNR" if WIN else "Library/Application Support/DNR" if MAC else "dnr")
 
 
 def find_binary():
@@ -63,12 +75,20 @@ def find_binary():
 class Case(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="dnr-test-")).resolve()
+        self.addCleanup(self.tidy)
         self.l, self.r = self.tmp / "left", self.tmp / "right"
         self.l.mkdir()
         self.r.mkdir()
 
-    def tearDown(self):
-        shutil.rmtree(self.tmp, ignore_errors=True)
+    def tidy(self):
+        """Comes after everything else. Windows deletes no program that still runs, and dn may need a moment to end"""
+        for _ in range(50):
+            shutil.rmtree(self.tmp, ignore_errors=True)
+            if not self.tmp.exists():
+                break
+            time.sleep(0.1)
+        else:
+            self.fail("still in use: " + ", ".join(str(p) for p in self.tmp.rglob("*") if p.is_file()))
 
     def gui(self, *steps, rc=0, size="1280x800", opts=()):
         """Runs a script and returns the final state as a dict of lists."""
@@ -87,15 +107,16 @@ class Case(unittest.TestCase):
         return sorted(x.name for x in p.iterdir())
 
 
+CARRIES = []
+
+
 def carried(tool):
-    """The command that starts a program carried by dn, unpacked by dn itself; None when it has none."""
-    base = Path(CACHE) / ("DNR/tools" if WIN else "dnr/tools")
-    if not base.exists():
-        subprocess.run([str(DN), "--unpack-tools"], check=True, timeout=120)
-    for d in base.glob(tool + "-*"):
-        if (d / ".ok").exists():
-            run = (d / ".run").read_text(encoding="utf-8").splitlines()
-            return [str(d / a[1:]) if a.startswith("@") else a for a in run]
+    """The command that makes dn one of the programs it carries; None when it has none."""
+    if not CARRIES:
+        p = subprocess.run([str(DN), "--tool", "fd", "--version"], capture_output=True, timeout=60)
+        CARRIES.append(p.returncode == 0 and p.stdout.startswith(b"fd "))
+    if CARRIES[0]:
+        return [str(DN), "--tool", tool]
     if os.environ.get("DNR_REQUIRE_TOOLS"):
         raise AssertionError("this dn does not carry " + tool)
     return None
@@ -127,10 +148,26 @@ class Tools(Case):
         self.assertEqual(p.returncode, 0, (a, p.stderr))
         return p.stdout.decode("utf-8")
 
+    def tag(self, path, *tags, cwd=None):
+        self.tmsu("tag", "--tags=" + " ".join(tags), path, cwd=cwd)
+
     def tags(self, path):
+        """From the database itself, where Python can read it"""
         path = self.l / path
-        out = self.tmsu("tags", "--name=never", "-1", path, cwd=path.parent)
-        return [re.sub(r"\\(.)", r"\1", x) for x in out.splitlines()]
+        if not sqlite3:
+            out = self.tmsu("tags", "--name=always", path, cwd=path.parent)
+            return sorted(re.sub(r"\\(.)", r"\1", x) for x in re.split(r"(?<!\\) ", out.strip().rpartition(":")[2].strip()) if x)
+        root = next((d for d in path.parents if (d / ".tmsu" / "db").exists()), None)
+        if not root:
+            return []
+        folder = path.parent.relative_to(root).as_posix()
+        db = sqlite3.connect(root / ".tmsu" / "db", timeout=30)
+        try:
+            got = db.execute("select t.name, v.name from file f join file_tag x on x.file_id=f.id join tag t on t.id=x.tag_id "
+                             "left join value v on v.id=x.value_id where replace(f.directory, '\\', '/')=? and f.name=?", (folder, path.name))
+            return sorted(n + "=" + v if v else n for n, v in got)
+        finally:
+            db.close()
 
     def exif(self, *a):
         # an argument file is the only way that keeps every name intact on Windows
@@ -168,9 +205,9 @@ class Tags(Tools):
         self.assertEqual(self.tags(HARD), ["beta"])
 
     def test_query(self):
-        self.tmsu("init")
-        self.tmsu("tag", "--tags", "boat year=2026 two\\ words", HARD)
-        self.tmsu("tag", "--tags", "boat year=1999", "plain.png")
+        self.tmsu("init", ".")
+        self.tag(HARD, "boat", "year=2026", "two\\ words")
+        self.tag("plain.png", "boat", "year=1999")
         (self.l / "sub").mkdir()
         for q in ("boat and year > 2000", "two\\ words", "year = 2026"):
             self.assertEqual(self.gui("alt+f6", "wait", "text:" + q, "enter", "wait")["found"], [str(self.l / HARD)], q)
@@ -185,9 +222,9 @@ class Tags(Tools):
     def test_tags_follow_moves(self):
         (self.l / "d").mkdir()
         (self.l / "d" / "in.txt").write_text("x")
-        self.tmsu("init")
-        self.tmsu("tag", "plain.png", "one")
-        self.tmsu("tag", "d/in.txt", "two")
+        self.tmsu("init", ".")
+        self.tag("plain.png", "one")
+        self.tag("d/in.txt", "two")
         (self.l / HARD).unlink()        # so that plain.png is the last one
         self.gui("end", "f2", "ctrl+a", "text:renamed.png", "enter", "wait")
         self.assertEqual(self.tags("renamed.png"), ["one"])
@@ -224,73 +261,114 @@ class Meta(Tools):
         self.assertIn(b"Someone", (self.l / "plain.png_original").read_bytes())
 
 
-class Unpacking(Tools):
+class InPlace(Tools):
+    """The programs run inside dn. None is ever written to the disk."""
     TOOL = "fd"
 
-    def cached(self, tool):
-        return next(d for d in (self.tmp / "cache").rglob(tool + "-*") if "." not in d.name)
+    def places(self, make):
+        """Folders of their own for everything that is temporary, a cache or a setting"""
+        env = dict(os.environ)
+        for k in ("TEMP", "TMP", "TMPDIR", "LOCALAPPDATA", "XDG_CACHE_HOME", "APPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+                  "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "HOME", "USERPROFILE"):
+            env[k] = str(self.tmp / "places" / k)
+            if make:
+                Path(env[k]).mkdir(parents=True)
+        return env
 
-    def search(self, cache=None):
-        env = dict(os.environ, **{"LOCALAPPDATA" if WIN else "XDG_CACHE_HOME": str(cache or self.tmp / "cache")})
-        p = subprocess.run([str(DN), "--gui", "--headless", "900x600", str(self.l), str(self.r), "--script", "alt+f7",
-                            "text:plain size:-1M", "enter", "wait", "dump"], capture_output=True, env=env, timeout=90)
-        self.assertIn(b"found=1", p.stdout, p.stderr)
+    def everything(self, env):
+        (self.l / "page.html").write_text("<title>A page</title><p>Some words")
+        (self.l / "report.pdf").write_bytes(pdfs.report())
+        steps = (["alt+f7", "text:plain size:-1M", "enter", "wait", "expect:found=1"],
+                 ["ctrl+a", "alt+f5", "expect:overlay=confirm", "enter", "wait", "text:boat", "enter", "wait"],
+                 ["alt+f6", "wait", "text:boat", "enter", "wait", "dump"],
+                 ["end", "alt+f3", "wait", "enter", "text:Hello", "enter", "wait"],
+                 ["ctrl+e", "text:" + str(self.l / "page.html"), "enter", "wait", "expect:screen=web", "expect:title=A page"],
+                 ["text:report", "f3", "wait", "expect:screen=pdf"])
+        for s in steps:
+            p = subprocess.run([str(DN), "--gui", "--headless", "900x600", str(self.l), str(self.r), "--script", *s],
+                               capture_output=True, env=env, timeout=90)
+            self.assertEqual(p.returncode, 0, (s, p.stdout[-800:], p.stderr[-800:]))
+            if s[-1] == "dump":
+                self.assertEqual(p.stdout.count(b"found="), 5, p.stdout)
+        self.assertEqual(self.title(HARD), "Hello")
+        for a in (["himalaya", "--version"], ["elinks", "-no-home", "-version"], ["fd", "."], ["exiftool", "-ver"], ["tmsu", "tags", "-1"]):
+            p = subprocess.run([str(DN), "--tool", *a], capture_output=True, env=env, timeout=60, cwd=self.l)
+            self.assertEqual(p.returncode, 0, (a, p.stdout[-800:], p.stderr[-800:]))
 
-    def test_a_damaged_copy_is_replaced(self):
-        self.search()
-        exe = self.cached("fd") / ("fd.exe" if WIN else "fd")
-        good = exe.read_bytes()
-        exe.write_bytes(good[:1000])
-        self.search()
-        self.assertEqual((self.cached("fd") / exe.name).read_bytes(), good)
+    def test_nothing_is_written(self):
+        self.everything(self.places(True))
+        there = {p.relative_to(self.tmp).as_posix() for p in self.tmp.rglob("*") if not p.is_dir()}
+        self.assertEqual(there - {"left/" + n for n in ("-dash.png", HARD, "plain.png", "page.html", "report.pdf")},
+                         {"left/.tmsu/db", "left/" + HARD + "_original"})
+        self.assertEqual([p for p in Path(CACHE).rglob("*") if "config" not in p.parts], [])
 
-    @unittest.skipIf(WIN, "needs signals")
-    def test_several_at_once(self):
-        """One dn is held up while it clears a damaged copy away. It must not delete the good one that another
-        dn puts there meanwhile."""
-        env = dict(os.environ, XDG_CACHE_HOME=str(self.tmp / "cache"))
-        run = lambda: subprocess.Popen([str(DN), "--unpack-tools"], env=env)
-        run().wait(60)
-        exe = self.cached("fd") / "fd"
-        good, files = exe.read_bytes(), len(os.listdir(exe.parent))
+    def test_a_long_page(self):
+        """The interpreter of ELinks must not need more stack the longer it runs, on any processor"""
+        rows = "".join(f"<h3>Part {i}</h3><p>Some <b>bold</b> words and <a href='#x{i}'>a link</a><ul><li>one<li>two</ul>"
+                       f"<table border=1><tr><td>{i}<td>cell</table>" for i in range(1500))
+        (self.l / "long.html").write_text("<title>Long</title>" + rows + "<p>THE END")
+        p = subprocess.run([*carried("elinks"), "-no-home", "-dump", self.l / "long.html"], capture_output=True, timeout=300)
+        self.assertEqual(p.returncode, 0, p.stderr[-800:])
+        self.assertIn(b"Part 1499", p.stdout)
+        self.assertIn(b"THE END", p.stdout)
 
-        def there():
+    def test_works_where_nothing_can_be_written(self):
+        self.everything(self.places(False))
+        self.assertFalse((self.tmp / "places").exists())
+
+    @unittest.skipUnless(os.name == "nt", "only on Windows")
+    def test_a_copy_that_waits(self):
+        """dn keeps copies of itself waiting there, as starting a large program can be slow"""
+        def ask(*texts, more=b"", size=None):
+            m = "".join(t + "\0" for t in texts).encode()
+            p = subprocess.run([str(DN), "--spare"], input=struct.pack("<I", len(m) if size is None else size) + m + more,
+                               capture_output=True, timeout=60)
+            return p.returncode, p.stdout
+        (self.l / "Gr\u00fc\u00dfe").mkdir()
+        (self.l / "Gr\u00fc\u00dfe" / "\u0436.txt").write_text("x")
+        rc, out = ask(str(self.l / "Gr\u00fc\u00dfe"), "", "", "--tool", "fd", "\u0436")
+        self.assertEqual((rc, out.decode("utf-8").strip()), (0, "\u0436.txt"))
+        rc, out = ask(str(self.l), "", "", "--tool", "elinks", "-no-home", "-force-html", "-dump", "file:///dev/stdin", more=b"<p>Some <b>words</b>")
+        self.assertEqual((rc, out.strip()), (0, b"Some words"))
+        # when dn ends, or with something that cannot be right, it just stops
+        self.assertEqual(ask(str(self.l), "", "", "--tool", "fd", size=1 << 30), (0, b""))
+        self.assertEqual(ask(str(self.tmp / "gone"), "", "", "--tool", "fd"), (0, b""))
+        self.assertEqual(subprocess.run([str(DN), "--spare"], input=b"", capture_output=True, timeout=60).returncode, 0)
+
+    @unittest.skipUnless(os.name == "nt", "only on Windows")
+    def test_no_copy_stays_behind(self):
+        """Not even when dn ends, or is ended, while it makes one"""
+        exe = self.tmp / "stay.exe"
+        shutil.copy2(DN, exe)
+        for wait in (None, 0, 0.05, 0.1, 0.2, 0.3, 0.4, 0.6, 1):
+            p = subprocess.Popen([str(exe), "--gui", "--headless", "900x600", str(self.l), "--script", "alt+f7", "text:x", "enter", "wait",
+                                  *(["quit"] if wait is None else ["alt+f7", "text:y", "enter", "wait"] * 20)],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if wait is not None:
+                time.sleep(0.4 + wait)
+                p.kill()
+            p.wait(60)
+        for _ in range(100):
             try:
-                return len(os.listdir(exe.parent))
-            except FileNotFoundError:
-                return 0
-        for _ in range(12):
-            exe.write_bytes(good[:1000])
-            slow = run()
-            while slow.poll() is None and there() == files:
-                pass
-            if slow.poll() is None:
-                slow.send_signal(signal.SIGSTOP)
-                run().wait(60)
-                slow.send_signal(signal.SIGCONT)
-            slow.wait(60)
-            self.assertTrue(exe.exists() and exe.read_bytes() == good, "the good copy is gone")
-        self.assertEqual([d.name for d in exe.parent.parent.iterdir() if "." in d.name], [], "something was left behind")
-    def test_works_when_the_cache_cannot_be_used(self):
-        (self.tmp / "file").write_text("not a folder")
-        self.search(self.tmp / "file")
+                exe.unlink()
+                break
+            except PermissionError:
+                time.sleep(0.1)
+        self.assertFalse(exe.exists(), "a copy of dn still runs")
 
-    @unittest.skipUnless(WIN, "only Windows keeps others out of an open file")
-    def test_waits_for_a_virus_scanner(self):
-        """It may still read what was just unpacked, and the program cannot be started meanwhile."""
-        import _winapi
-        self.search()
-        h = _winapi.CreateFile(str(self.cached("fd") / "fd.exe"), _winapi.GENERIC_READ, 0, 0, _winapi.OPEN_EXISTING, 0, 0)
-        t = threading.Timer(1, _winapi.CloseHandle, [h])
-        t.start()
-        self.addCleanup(t.join)
-        self.search()
-
-    @unittest.skipIf(WIN, "Unix permissions")
-    def test_others_cannot_write_there(self):
-        self.search()
-        for p in (self.cached("fd").parent, self.cached("fd") / "fd"):
-            self.assertEqual(p.stat().st_mode & 0o077, 0, p)
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("strace"), "needs strace")
+    def test_the_system_saw_no_other_file(self):
+        """Not even one that was deleted again"""
+        (self.l / "page.html").write_text("<p>Some words")
+        for a in (["himalaya", "--version"], ["elinks", "-no-home", "-dump", self.l / "page.html"], ["fd", "."],
+                  ["exiftool", "-Title", self.l / "plain.png"]):
+            p = subprocess.run(["strace", "-f", "-e", "trace=open,openat,creat,memfd_create,execve", str(DN), "--tool", *map(str, a)],
+                               capture_output=True, timeout=60, cwd=self.l)
+            self.assertEqual(p.returncode, 0, p.stderr[-800:])
+            log = p.stderr.decode("utf-8", "replace")
+            self.assertEqual([x for x in log.splitlines() if re.search(r"O_CREAT|O_WRONLY|O_RDWR|creat\(|memfd", x)
+                              and "/dev/" not in x], [], a)
+            self.assertEqual(log.count("execve("), 1, a)
 
 
 class Start(Case):
@@ -318,7 +396,7 @@ class Start(Case):
         for s in ("Inter Project", "Adobe", "Noto Project", "SIL OPEN FONT LICENSE Version 1.1", "DISCLAIMER"):
             self.assertIn(s, out)
         if carried("fd"):
-            for s in ("sharkdp/fd", "Foadsf/TMSU", "exiftool.org", "rkd77/elinks", "Mbed TLS", "GNU GENERAL PUBLIC LICENSE", "Artistic",
+            for s in ("sharkdp/fd", "exiftool.org", "rkd77/elinks", "Mozilla Public License", "sqlite.org", "GNU GENERAL PUBLIC LICENSE", "Artistic",
                       "pimalaya/himalaya", "rustls"):
                 self.assertIn(s, out)
         if "PDFium" in out or os.environ.get("DNR_REQUIRE_TOOLS"):
@@ -752,14 +830,14 @@ class GuiTags(Tools):
                      "text:boat", "enter", "wait", "text:year=2026", "enter", "wait", "esc", "wait")
         self.assertEqual(d["cursor0"], ["\u00e9 & 100% $(x) 'q'.png"] if d["cursor0"][0] != "plain.png" else ["plain.png"])
         self.assertEqual(d["tags0"], ["boat, year=2026"])
-        self.tmsu("tag", "sub/deep.txt", "deep")
+        self.tag("sub/deep.txt", "deep")
         d = self.gui("alt+f6", "wait", "text:deep", "enter", "wait", "expect:found=" + str(self.l / "sub" / "deep.txt"),
                      "enter", "wait")
         self.assertEqual((d["path0"], d["cursor0"], d["overlay"]), ([str(self.l / "sub")], ["deep.txt"], ["none"]))
 
     def test_toggle_partial_tag_and_follow_rename(self):
-        self.tmsu("init")
-        self.tmsu("tag", "plain.png", "boat")
+        self.tmsu("init", ".")
+        self.tag("plain.png", "boat")
         d = self.gui("ctrl+a", "wait", "alt+f5", "wait")
         self.assertIn("boat:1", [x.replace(":here", "") for x in d["tag"]])
         self.gui("ctrl+a", "wait", "alt+f5", "wait", "enter", "wait", "esc", "wait")
@@ -769,7 +847,7 @@ class GuiTags(Tools):
         self.assertEqual(self.tags("renamed.png"), ["boat"])
 
     def test_database_folder_is_hidden(self):
-        self.tmsu("init")
+        self.tmsu("init", ".")
         self.assertEqual(self.gui("home")["items0"], ["4"])
 
 
@@ -833,8 +911,13 @@ class Pages(http.server.BaseHTTPRequestHandler):
 class Site:
     """with Site() as site: a web server on this computer that notes what was asked for"""
 
-    def __init__(self):
+    def __init__(self, cert=None):
         self.s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Pages)
+        if cert:
+            c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            c.load_cert_chain(*cert)
+            self.s.socket = c.wrap_socket(self.s.socket, server_side=True, do_handshake_on_connect=False)
+            self.s.handle_error = lambda *a: None       # a client that does not like the certificate goes away
         self.seen = self.s.seen = []
         self.host = "127.0.0.1:%d" % self.s.server_port
 
@@ -903,6 +986,50 @@ class GuiWeb(Tools):
         self.assertIn("not found", self.web("f7", "text:zebra", "enter")["message"][0])
 
 
+class Encrypted(Tools):
+    """https in ELinks, whose encryption is that of dn"""
+    TOOL = "elinks"
+
+    def load(self, address, *options):
+        steps = [x for o in options for x in ("-eval", "set connection.ssl." + o)]
+        p = subprocess.run([*carried("elinks"), "-no-home", *steps, "-dump", address], capture_output=True, timeout=60, cwd=self.l)
+        return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
+
+    def cert(self, **kw):
+        c = mailserver.certificate(self.tmp / "cert", **kw)
+        if not c:
+            self.assertFalse(os.environ.get("DNR_REQUIRE_TOOLS"), "openssl is missing")
+            self.skipTest("needs openssl")
+        return c, 'trusted_ca_file = "%s"' % c[0].as_posix()
+
+    def test_a_server_that_is_known(self):
+        c, trust = self.cert()
+        with Site(c) as site:
+            for host in (site.host, site.host.replace("127.0.0.1", "localhost")):
+                rc, out, err = self.load("https://" + host + "/moved", trust)
+                self.assertEqual(rc, 0, err)
+                self.assertIn("secret", out)
+        self.assertEqual([p for p, _ in site.seen], ["/moved", "/end"] * 2)
+
+    def refused(self, says, *options, **kw):
+        c, trust = self.cert(**kw)
+        with Site(c) as site:
+            rc, out, err = self.load("https://" + site.host, *(options or [trust]))
+            self.assertNotEqual(rc, 0, out)
+            self.assertRegex((out + err).lower(), says)
+            self.assertEqual(site.seen, [], "nothing may be asked of it")
+            self.assertEqual(self.load("https://" + site.host, "cert_verify = 0")[0], 0, "when the user wants it")
+
+    def test_one_that_nobody_knows(self):
+        self.refused("trust|unknown", "cert_verify = 1")
+
+    def test_one_with_another_name(self):
+        self.refused("another site", name="DNS:harbour.example")
+
+    def test_one_that_has_expired(self):
+        self.refused("expired", over=True)
+
+
 class Mail(Tools):
     """The mail of Anna in a folder, and a server that takes what Anna sends. Nothing leaves this computer,
     and the password store of the system is left alone."""
@@ -917,9 +1044,9 @@ class Mail(Tools):
         (self.l / "chart north.txt").write_bytes(b"north\n")
         (self.l / "log.csv").write_bytes(b"1;2\n")
         cfg = self.tmp / "cfg"
-        self.set("APPDATA" if WIN else "XDG_CONFIG_HOME", str(cfg))
+        self.set(CONFIG, str(cfg))
         self.set("DNR_KEYRING", "off")
-        self.cfg = cfg / ("DNR" if WIN else "dnr") / "mail"
+        self.cfg = settings(cfg) / "mail"
         self.cfg.mkdir(parents=True)
         self.open_()
 
@@ -1696,8 +1823,8 @@ class TuiTags(Tui):
 
     def test_several_files(self):
         (self.t / "zz.png").write_bytes(png())
-        self.tmsu("init", cwd=self.t)
-        self.tmsu("tag", "plain.png", "boat", cwd=self.t)
+        self.tmsu("init", ".", cwd=self.t)
+        self.tag("plain.png", "boat", cwd=self.t)
         s = self.start()
         s.send("\x1b[A")
         s.send(INS)
@@ -1717,6 +1844,21 @@ class TuiTags(Tui):
 
 
 class TuiStart(Tui):
+    def test_folders_with_a_long_path(self):
+        for n in (81, 130, 230):
+            d = self.l
+            while len(str(d)) < n:
+                d = d / ("d" * min(max(n - len(str(d)) - 1, 1), 60))
+            os.makedirs(d, exist_ok=True)
+            (d / "plain.png").write_bytes(png())
+            s = Terminal(self.exe, d)
+            self.addCleanup(s.close)
+            s.until(lambda: s.shows("F10", "plain"))
+            s.send("abc")
+            s.until(">abc")
+            s.send("\x19")
+            self.assertTrue(s.close(), n)
+
     TOOL = "fd"
 
     def test_opens_the_folders_and_the_file_it_is_given(self):
@@ -1873,13 +2015,13 @@ class TuiSpaces(Tui):
                 f.write_bytes(head + field + b"\r" + b" Bergen    \x1a")
                 s = Terminal(self.exe, self.t, f.parent)
                 self.addCleanup(s.close)
-                s.until(lambda: s.shows("F10", "dbf"))
+                s.until(lambda: s.shows("F10", "north"))
                 s.drain(0.5)
                 self.on(s, 1)
                 for key in (F10, "f", "v", "d"):
                     s.send(key)
                 # in a long path, the title has no room for the end of the name
-                s.until(lambda: s.shows(name[:12], "TOWN", "Bergen", "1/1"))
+                s.until(lambda: s.shows("TOWN", "Bergen", "1/1"))
                 self.assertTrue(s.close())
                 f.unlink()
 
@@ -1989,9 +2131,8 @@ class TuiWeb(Tui):
             s.until(lambda: s.shows("F10", "plain"))
             self.assertTrue(s.close())
         self.assertEqual([p for p, _ in site.seen], ["/moved", "/end"])
-        if sys.platform != "darwin":
-            kept = Path(CACHE) / "config" / ("DNR" if WIN else "dnr") / "elinks" / "globhist"
-            self.assertIn("Harbour guide", kept.read_text(encoding="utf-8"))
+        kept = settings(Path(CACHE, "config")) / "elinks" / "globhist"
+        self.assertIn("Harbour guide", kept.read_text(encoding="utf-8"))
 
 
 class TuiMail(Mail):

@@ -22,7 +22,7 @@ procedure PrintCommandHelp;
 implementation
 
 uses
-  SysUtils, Advance, TagMeta, dngfs, dngapp, dngcmd, dngtheme, dngfont, dngtool, dngpak, dngpdf, dngmail
+  SysUtils, Advance, TagMeta, dngfs, dngapp, dngcmd, dngtheme, dngfont, dngtool, dngpdf, dngmail
 {$IFDEF MSWINDOWS}, Windows{$ENDIF};
 
 procedure PrintCommandHelp;
@@ -94,15 +94,12 @@ end;
 {$ENDIF}
 
 procedure PrintLicences;
-var
-  P: TPak;
 begin
 {$IFDEF MSWINDOWS}
   SetConsoleOutputCP(CP_UTF8);
 {$ENDIF}
   Out_('FONTS' + LineEnding + LineEnding + FontLicence);
   Out_(PdfLicence);
-  for P := Low(TPak) to High(TPak) do Out_(PakLicence(P));
 end;
 
 { The switches of DN 1.51: /C<file> /S<dir> /P<file>, read where they are used }
@@ -130,6 +127,11 @@ begin
   Gui := Pos('gui', LowerCase(NameOf(ExePath))) > 0;      { a copy or link called dn-gui }
   Hidden := False; GuiOnly := False;
   G := nil; Script := nil; Paths := nil;
+  if (A <> nil) and (A[0] = SpareArg) then
+  begin
+    A := SpareWait;
+    if A = nil then Halt(0);
+  end;
   I := 0;
   while I <= High(A) do
   begin
@@ -141,8 +143,8 @@ begin
       U8Off;
       Exit;
     end
-    else if S = UnpackArg then begin PakAll; Halt(0) end
     else if S = PdfArg then begin PdfEngine; Halt(1) end
+    else if S = ToolArg then begin ToolEngine(Copy(A, I, MaxInt)); Fail('this dn has no such tool') end
     else if S = PasswordArg then
     begin
       { as it is, whatever the code page of the console }
@@ -191,14 +193,14 @@ begin
     if S <> '' then Fail(S);
 {$IFDEF MSWINDOWS}
     if not Hidden then LeaveConsole;
-{$ELSE}
-    if Hidden then ;
 {$ENDIF}
-    ToolWarm;
+    if not Hidden then ToolWarm;
     Halt(RunGui(G));
   end;
 
   if GuiOnly then Fail('--theme, --headless, --scale and --script need --gui');
+  S := FullPath('.', '');
+  if Length(S) > 240 then Fail(S + ' cannot be shown in the terminal interface, use --gui');
   for I := 0 to High(Paths) do
   begin
     Name := ToPanel(Paths[I]);

@@ -108,6 +108,7 @@
 // ../office/src/lib.rs
 extern "C" int dnr_office_ask(const char* line, size_t size, const uint8_t** out, size_t* out_size);
 extern "C" int dnr_office_tick();
+extern "C" int dnr_tool_run();
 
 namespace {
 
@@ -1473,9 +1474,12 @@ int engine_main() {
 #ifdef SIGBUS
   signal(SIGBUS, SIG_DFL);
 #endif
+  dnr_tool_run();  // which only comes back when dn did not start itself for a tool
 #ifdef _WIN32
   _setmode(0, _O_BINARY);
   _setmode(1, _O_BINARY);
+  // PDFium asks the C library of Windows for small letters, which has only those of ASCII before this
+  setlocale(LC_CTYPE, "");
 #endif
   FPDF_LIBRARY_CONFIG config;
   memset(&config, 0, sizeof config);
@@ -1573,8 +1577,6 @@ const char* dnr_pdf_start(void*(__stdcall* load_dll)(const char*), void*(__stdca
     // something that only a newer Windows has: PDFs can be read without it
     if (!*i->where) *i->where = reinterpret_cast<void*>(absent);
   }
-  // PDFium asks the C library of Windows for small letters, which has only those of ASCII before this
-  setlocale(LC_CTYPE, "");
   exit(deep_main());
 }
 #elif defined(__linux__)
@@ -1586,32 +1588,9 @@ void dnr_pdf_start(int argc, char** argv) { __libc_start_main(linux_main, argc, 
 extern char** environ;
 extern const char* __progname;
 void _init_tls(void);
+void _libpthread_init(void*);  // of libthr, which otherwise starts itself
 extern const Elf64_Rela __rela_iplt_start[] __attribute__((weak, visibility("hidden")));
 extern const Elf64_Rela __rela_iplt_end[] __attribute__((weak, visibility("hidden")));
-
-// The C library alone has only stand-ins for the functions of threads. This one says that it
-// failed, and Rust then ends the program. There is one thread here, so a table is enough.
-static const void* key_values[64];
-static int keys = 1;  // Rust cannot use 0
-
-int pthread_key_create(pthread_key_t* key, void (*)(void*)) {
-  if (keys == 64) return EAGAIN;
-  *key = keys++;
-  return 0;
-}
-int pthread_key_delete(pthread_key_t key) {
-  if (key <= 0 || key >= keys) return EINVAL;
-  key_values[key] = nullptr;
-  return 0;
-}
-int pthread_setspecific(pthread_key_t key, const void* value) {
-  if (key <= 0 || key >= keys) return EINVAL;
-  key_values[key] = value;
-  return 0;
-}
-void* pthread_getspecific(pthread_key_t key) {
-  return key > 0 && key < keys ? const_cast<void*>(key_values[key]) : nullptr;
-}
 
 void dnr_pdf_start(int argc, char** argv) {
   environ = argv + argc + 1;
@@ -1625,6 +1604,7 @@ void dnr_pdf_start(int argc, char** argv) {
     if (ELF64_R_TYPE(r->r_info) == R_X86_64_IRELATIVE)
       *reinterpret_cast<Elf64_Addr*>(r->r_offset) = reinterpret_cast<Choose>(r->r_addend)(d, c, more_b, more_c);
   _init_tls();
+  _libpthread_init(nullptr);
   exit(deep_main());
 }
 #else

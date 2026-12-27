@@ -51,9 +51,11 @@ jobs:
       - name: Test the command line and the GUI
         env:
           DNR_REQUIRE_TOOLS: "1"
-        run: |
-          python3 tests/test_gui_cli.py "dist/${{ matrix.binary }}"
-          python3 tests/test_gui_window.py "dist/${{ matrix.binary }}" window-shots
+        run: python3 tests/test_gui_cli.py "dist/${{ matrix.binary }}"
+
+      - name: Test the GUI in a real window
+        if: success() || failure()
+        run: python3 tests/test_gui_window.py "dist/${{ matrix.binary }}" window-shots
 
       - name: Upload window screenshot
         if: always()

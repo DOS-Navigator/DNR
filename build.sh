@@ -41,28 +41,15 @@ OUT_BIN="${OUT_DIR}/dn-${TARGET_OS}-${TARGET_CPU}${EXE_EXT}"
 
 mkdir -p "$HOST_DIR" "$UNIT_DIR" "$OUT_DIR"
 
-# fd, TMSU, ExifTool, ELinks and Himalaya, packed by tools/bundle/build.py, become part of the binary.
+# Documents, pictures, music, fd, ExifTool, ELinks, Himalaya and tags are one library, which
+# tools/bundle/build.py makes and Free Pascal links in.
 TOOLS_DIR="build/tools/${TARGET_OS}-${TARGET_CPU}"
 TOOLS_FLAGS=""
-if [ -f "${TOOLS_DIR}/fd.pak" ]; then
-    # TOOLS_AS assembles for the target, when that is not this system
-    if [ "$TARGET_OS" = "darwin" ]; then
-        python3 tools/bundle/pack.py macho "$TOOLS_DIR" "${TOOLS_DIR}/dn_tools.s"
-        ${TOOLS_AS:-cc -c} -o "${TOOLS_DIR}/dn_tools.o" "${TOOLS_DIR}/dn_tools.s"
-    else
-        python3 tools/bundle/pack.py elf "$TOOLS_DIR" "${TOOLS_DIR}/dn_tools.s"
-        ${TOOLS_AS:-as} -o "${TOOLS_DIR}/dn_tools.o" "${TOOLS_DIR}/dn_tools.s"
-    fi
-    TOOLS_FLAGS="-dDN_TOOLS -Fo${TOOLS_DIR}"
-elif [ "${1:-}" != "resources" ]; then
-    echo "NOTE: ${TOOLS_DIR} is empty, so this dn will not carry fd, TMSU, ExifTool, ELinks and Himalaya."
-    echo "      tools/bundle/build.py makes them."
-fi
-# PDFium, from the same place, is linked in
 if [ -f "${TOOLS_DIR}/libdnrpdf.a" ]; then
-    TOOLS_FLAGS="${TOOLS_FLAGS} -dDN_PDF -Fl${TOOLS_DIR}"
+    TOOLS_FLAGS="-dDN_PDF -Fl${TOOLS_DIR}"
 elif [ "${1:-}" != "resources" ]; then
-    echo "NOTE: ${TOOLS_DIR}/libdnrpdf.a is missing, so this dn will not show PDF documents."
+    echo "NOTE: ${TOOLS_DIR}/libdnrpdf.a is missing, so this dn has no documents, pictures, music, search, tags,"
+    echo "      metadata, web pages and mail. tools/bundle/build.py makes it."
 fi
 
 MACOS_FLAGS=""
@@ -131,7 +118,7 @@ if [ "${1:-}" = "resources" ]; then exit 0; fi
 
 echo "=== [4/4] Compiling monolithic DOS Navigator (${OUT_BIN}) ==="
 # Free Pascal does not notice that a define changed
-rm -f "${UNIT_DIR}"/dngpak.* "${UNIT_DIR}"/dngpdf.*
+rm -f "${UNIT_DIR}"/dngpdf.*
 "$CROSS_FPC" -T"$TARGET_OS" -P"$TARGET_CPU" $FPC_COMMON -dEMBED_RESOURCES $TOOLS_FLAGS $EXTRA_FPCFLAGS -FU"$UNIT_DIR" -o"$OUT_BIN" src/pascal/DN.PAS
 cp -f "$OUT_BIN" "build/dn${EXE_EXT}"
 

@@ -20,7 +20,7 @@ One file is two programs: `dn` is the classic terminal interface and `dn --gui` 
   - Two panels, viewer, editor, preview, file search, trash and command output, all usable from the keyboard alone. **F1** lists every key and **Ctrl+P** finds any command by name.
   - Four themes, sharp at any display scaling. Fonts are embedded and drawing is done in software, so it looks the same everywhere and needs no GPU, toolkit or installed font.
   - Windows, X11 (and Wayland through XWayland) and macOS.
-- **Search, tags and metadata** in both interfaces, with fd, TMSU and ExifTool built in, see [below](#search-tags-and-metadata).
+- **Search, tags and metadata** in both interfaces, with fd and ExifTool built in and tags in TMSU's format, see [below](#search-tags-and-metadata).
 - **Web pages** as text in both interfaces, with ELinks built in, see [below](#web-pages).
 - **Mail** in both interfaces: read, search, answer and send with files, with Himalaya built in, see [below](#mail).
 - **PDF documents** in both interfaces: read them, and join, move, turn, delete and copy out pages, with PDFium built in, see [below](#pdf-documents).
@@ -141,7 +141,7 @@ The command line only starts the program. Working with files is what the two int
 
 ![Tags beside file names and the metadata of a photo](docs/images/gui-tags-metadata.png)
 
-[fd](https://github.com/sharkdp/fd), [TMSU](https://tmsu.org) and [ExifTool](https://exiftool.org) are inside the `dn` binary, on every platform. There is nothing to install.
+[fd](https://github.com/sharkdp/fd) and [ExifTool](https://exiftool.org) are inside the `dn` binary, on every platform, and so is the code for tags. There is nothing to install.
 
 | | Terminal | Window |
 | :--- | :--- | :--- |
@@ -151,11 +151,11 @@ The command line only starts the program. Working with files is what the two int
 | Metadata | Shift-F12 | Shift+F12 or Alt+F3 |
 
 - **Searching** takes part of a name or patterns, and conditions: `*.jpg;*.png size:+2M newer:7d`, `report older:2026-01-31`, `src type:folder`, `*.txt;-old*` (without the old ones), `re:^img_\d+` (a regular expression).
-- **Tags** are stored by TMSU in a `.tmsu` folder, not inside your files. A database covers the folder it was started in and everything below. An existing one is used as it is. Tags follow files that `dn` renames or moves inside that folder. They do not follow files moved with another program, or more than 200 at once with `dn`.
+- **Tags** are stored in a `.tmsu` folder, not inside your files. The database is that of [TMSU](https://tmsu.org), so you can go on using that program beside `dn`. A database covers the folder it was started in and everything below. An existing one is used as it is. Tags follow files that `dn` renames or moves inside that folder. They do not follow files moved with another program, or more than 200 at once with `dn`.
 - **Metadata** is stored inside the files. Every change first keeps the previous version as `NAME_original`, and the Undo command goes back to it. Delete those copies when you no longer need them. They still contain what you removed.
 - Removing all metadata leaves orientation and colour information. In a PDF, removed metadata can be recovered, so do not rely on it there.
 
-A program can only be started from a file, so `dn` unpacks these three, ELinks and Himalaya once into a private cache folder: `%LOCALAPPDATA%\DNR` on Windows, `~/Library/Caches/dnr` on macOS and `~/.cache/dnr` elsewhere (`XDG_CACHE_HOME` is respected). You can delete it at any time. To use another copy, set `DNR_FD`, `DNR_TMSU`, `DNR_EXIFTOOL`, `DNR_ELINKS` or `DNR_HIMALAYA` to its full path. How they are built is in [tools/bundle](tools/bundle/build.py).
+Nothing is unpacked: these three, ELinks and Himalaya run inside `dn`, which starts itself once more for them and writes no program to the disk. Version 1.52 did, and what it left can be deleted: `%LOCALAPPDATA%\DNR` on Windows, `~/Library/Caches/dnr` on macOS and `~/.cache/dnr` elsewhere. To use another copy of a program, set `DNR_FD`, `DNR_TMSU`, `DNR_EXIFTOOL`, `DNR_ELINKS` or `DNR_HIMALAYA` to its full path. How they are built is in [tools/bundle](tools/bundle/build.py).
 
 ### Web pages
 

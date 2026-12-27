@@ -2,13 +2,15 @@
 
     ld.py ZIG TARGET <the arguments Free Pascal gives ld>
 
-Zig links the objects against its libSystem stubs. dn may use nothing else.
+Zig links the objects against its libSystem stubs and those in frameworks.py. dn may use nothing else.
 """
 import re
 import struct
 import subprocess
 import sys
 from pathlib import Path
+
+import frameworks
 
 LC_SYMTAB = 0x02
 
@@ -75,7 +77,8 @@ def main():
             objs.append(a)
         i += 1
     # headerpad: room for the signature that rcodesign adds
-    link = [zig, "cc", "-target", target, "-Wl,-headerpad,0x400", *[o for o in objs if o]]
+    link = [zig, "cc", "-target", target, "-Wl,-headerpad,0x400", *[o for o in objs if o],
+            *frameworks.write(Path(out).resolve().parent / "stubs")]
     if order:
         full = out + ".unstripped"
         if subprocess.call([*link, "-o", full]):

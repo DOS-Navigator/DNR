@@ -230,7 +230,7 @@ begin
   if Length(Moved) > 400 then
   begin
     if KeepTagsArgs(Moved[0], Moved[1], L, Dir) then
-      Say('Many files moved. Run "tmsu repair" once so that their tags follow.', True);
+      Say('Too many files moved at once: their tags did not follow.', True);
     Exit;
   end;
   I := 0;
@@ -292,7 +292,7 @@ begin
   if TagRoot(P[Act].Path) = '' then
   begin
     Confirm(cfTagDb, 'Start using tags here?',
-            ['TMSU keeps them in a hidden .tmsu folder inside ' + NameOf(P[Act].Path) + '.',
+            ['They are kept in a hidden .tmsu folder inside ' + NameOf(P[Act].Path) + '.',
              'They work in this folder and everything below it.'], ['Start', 'Cancel'], False);
     Exit;
   end;

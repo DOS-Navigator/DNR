@@ -1,12 +1,16 @@
 {/////////////////////////////////////////////////////////////////////////
 //
-//  DOS Navigator Revived (DNR) - PDF and Office documents
+//  DOS Navigator Revived (DNR) - PDF and Office documents, and the engine
 //
 //  PDFium is linked into dn (tools/bundle/pdf.py, tools/bundle/pdfium). To show
 //  a document dn starts itself with PdfArg, and that second process answers
 //  requests over its standard input and output. A damaged or hostile file can
-//  only end that process, and nothing is unpacked. The requests are described
-//  in tools/bundle/pdfium/dnrpdf.cc.
+//  only end that process. The requests are described in
+//  tools/bundle/pdfium/dnrpdf.cc.
+//
+//  fd, ExifTool, ELinks, Himalaya and the tags are in the same library. With
+//  ToolArg and a name dn becomes that program, so that none has to be written
+//  to a disk, see tools/bundle/office/src/tools.rs.
 //
 //  The same engine makes pages of Word and PowerPoint files, which are read
 //  like a PDF then but cannot be changed. An Excel file has no pages: Sheets
@@ -25,6 +29,7 @@ uses dngfs, dngtool;
 
 const
   PdfArg = '--pdf-engine';               { dn starts itself with this }
+  ToolArg = '--tool';                    { or with this, the name of a tool and its arguments }
 
 type
   TPdfBox = record X0, Y0, X1, Y1: Single end;
@@ -91,6 +96,8 @@ type
 function  PdfHere: Boolean;
 { What the second process does. Returns only when there is no engine. }
 procedure PdfEngine;
+procedure ToolEngine(const A: TStrings_);
+{ Of everything in the engine }
 function  PdfLicence: RawByteString;
 
 { A name as the C library of the engine can open it }
@@ -135,10 +142,12 @@ const
 {$LINKLIB dnrpdf, static}
 {$IFDEF FREEBSD}
   { the library was made without the C library of the system, which has one to link }
+  {$LINKLIB pthread, static}
   {$LINKLIB m, static}
   {$LINKLIB c, static}
 {$ENDIF}
 
+procedure dnr_tool_set(Name: PChar; Count: PtrUInt; Values: PPChar); cdecl; external name 'dnr_tool_set';
 function dnr_pdf_licence: PChar; cdecl; external name 'dnr_pdf_licence';
 procedure dnr_office_font(Which: PtrUInt; Data: Pointer; Size: PtrUInt); cdecl; external name 'dnr_office_font';
 
@@ -150,13 +159,8 @@ function GetProcAddress(H: Pointer; P: PChar): Pointer; stdcall; external 'kerne
 procedure dnr_pdf_start(Count: LongInt; Values: PPChar); cdecl; external name 'dnr_pdf_start';
 {$ENDIF}
 
-procedure PdfEngine;
-var
-  I, N: LongInt;
-  P: Pointer;
+procedure StartEngine;
 begin
-  { the pages of Office files are set in the letters of dn when the computer lacks others }
-  for I := 0 to 3 do begin FontBytes(I, P, N); dnr_office_font(I, P, N) end;
   { Pascal stops at a division by zero, C goes on }
   SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide, exOverflow, exUnderflow, exPrecision]);
 {$IFDEF MSWINDOWS}
@@ -164,6 +168,33 @@ begin
 {$ELSE}
   dnr_pdf_start(argc, argv);
 {$ENDIF}
+end;
+
+procedure PdfEngine;
+var
+  I, N: LongInt;
+  P: Pointer;
+begin
+  { the pages of Office files are set in the letters of dn when the computer lacks others }
+  for I := 0 to 3 do begin FontBytes(I, P, N); dnr_office_font(I, P, N) end;
+  StartEngine;
+end;
+
+var
+  Given: TStrings_;                      { it reads them as long as it runs }
+  Places: array of PChar;
+
+procedure ToolEngine(const A: TStrings_);
+var
+  I: Integer;
+begin
+  if A = nil then Exit;
+  Given := A;
+  SetLength(Places, Length(A) + 1);
+  for I := 0 to High(A) do Places[I] := PChar(Given[I]);
+  Places[High(Places)] := nil;
+  dnr_tool_set(Places[0], High(A), @Places[1]);
+  StartEngine;
 end;
 
 function PdfHere: Boolean;
@@ -179,6 +210,11 @@ end;
 {$ELSE}
 procedure PdfEngine;
 begin
+end;
+
+procedure ToolEngine(const A: TStrings_);
+begin
+  if A = nil then ;
 end;
 
 function PdfHere: Boolean;
@@ -415,7 +451,7 @@ begin
     Pr := TProc.Create;
     Pr.Talk := True;
     if not PdfHere then Err := 'this dn was built without its PDF reader'
-    else if not Pr.Start(ExePath, Lst_([PdfArg]), HomeDir, '') then Err := 'the PDF reader could not be started: ' + LastErr;
+    else if not Pr.Start(ExePath, Lst_([PdfArg]), RunDir, '') then Err := 'the PDF reader could not be started: ' + LastErr;
     Gone := Err <> '';
   end;
   if Gone then
