@@ -169,6 +169,21 @@ With the mouse, drag the time or the loudness, and turn the wheel to go through 
 
 The [README](../README.md#music) has the formats and limits.
 
+## Editing programs
+
+**F4** edits a file and **F3** shows it. Programs have colours by what each word is, and so has the preview in the panels.
+
+![The editor](images/gui-editor.png)
+
+| Key | Action | Key | Action |
+| :--- | :--- | :--- | :--- |
+| Alt+F1 | List what is defined; type to find a name | Ctrl+L | Go to a line |
+| Alt+Up | Choose the next larger piece | Alt+Down | Back to the smaller one |
+| Ctrl+/ | Make the lines a comment, and back | Tab, Shift+Tab | Move the chosen lines right, left |
+| F7, Shift+F7 | Find, find next | Ctrl+Z, Ctrl+Y | Undo, redo |
+
+The [README](../README.md#programs) has the languages and limits.
+
 ## Themes and size
 
 **Ctrl+F9** changes the theme: Night Watch, Paper Chart, Classic Blue (the colours of DN 1.51) and High Contrast. The accent colour has one meaning everywhere: you are here. `dn --selftest` checks that text in every theme meets the WCAG AA contrast ratio.
