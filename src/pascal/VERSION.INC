@@ -19,6 +19,10 @@
    close-brace, so quoted braces would leak text into live code. *)
 
   Const
+     { The release of DOS Navigator Revived. dn_win.rc and dn.manifest say it again, and the tag of a release
+       is v and this; the tests and the release workflow compare them. VersionName and VersionDate are those
+       of the DOS Navigator it comes from, and part of the files it saves. }
+     DnrVersion  ='1.52.0';
      VersionName ='1.51';
      VersionDate ='April 19, 1999';
      VersionWord = $0133;

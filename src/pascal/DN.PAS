@@ -1009,7 +1009,7 @@ begin
   if (FindParam('/?') > 0) or (FindParam('/H') > 0) or
      (FindParam('-H') > 0) or (FindParam('--HELP') > 0) then
   begin
-    WriteLn('DOS Navigator Revived (DNR) ' + VersionName + ' [' +
+    WriteLn('DOS Navigator Revived (DNR) ' + DnrVersion + ' [' +
             {$IFDEF FPC}{$I %FPCTARGETOS%} + '-' + {$I %FPCTARGETCPU%}{$ELSE}'DOS'{$ENDIF} + ']');
 {$IF DEFINED(MSWINDOWS) OR DEFINED(UNIX)}
     PrintCommandHelp;
@@ -1025,8 +1025,9 @@ begin
   end;
   if (FindParam('-V') > 0) or (FindParam('--VERSION') > 0) then
   begin
-    WriteLn('DOS Navigator Revived (DNR) ' + VersionName + ' (' + VersionDate + ') [' +
+    WriteLn('DOS Navigator Revived (DNR) ' + DnrVersion + ' [' +
             {$IFDEF FPC}{$I %FPCTARGETOS%} + '-' + {$I %FPCTARGETCPU%}{$ELSE}'DOS'{$ENDIF} + ']');
+    WriteLn('From DOS Navigator ' + VersionName + ' (' + VersionDate + ')');
     Halt(0);
   end;
 

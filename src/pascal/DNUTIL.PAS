@@ -1752,11 +1752,11 @@ PROCEDURE TDNApplication.HandleCommand;
  end;
 
  procedure MessageBoxAbout;
- var S: array[1..2] of String[20];
+ var S: array[1..2] of String[40];
      D: array [1..2] of PString ;
  begin
-   S[1]:=VersionName;
-   S[2]:=VersionDate;
+   S[1]:=DnrVersion;
+   S[2]:='from ' + VersionName + ', ' + VersionDate;
    D[1]:=@S[1];
    D[2]:=@S[2];
    MessageBox2( dlAbout , ^C'This product is a FREEWARE',@D,Nil, mfAbout + mfOKButton );

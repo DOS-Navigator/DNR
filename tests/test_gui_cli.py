@@ -306,7 +306,11 @@ class Start(Case):
         for s in ("--tui", "--gui", "LEFT", "--theme", "--licenses", "--version"):
             self.assertIn(s, out)
         self.assertEqual(self.run_("-h"), out)
-        self.assertRegex(self.run_("--version"), r"DOS Navigator Revived .*\d")
+        here = Path(__file__).resolve().parent.parent / "src" / "pascal"
+        version = re.search(r"DnrVersion +='([\d.]+)'", (here / "VERSION.INC").read_text("latin-1"))[1]
+        self.assertRegex(self.run_("--version"), r"DOS Navigator Revived \(DNR\) %s \[" % re.escape(version))
+        for f in ("dn_win.rc", "dn.manifest"):
+            self.assertIn('"%s.0"' % version, (here / f).read_text("utf-8"), f + " says another version")
         self.assertEqual(self.run_("-v"), self.run_("--version"))
 
     def test_licences_travel_with_the_binary(self):
