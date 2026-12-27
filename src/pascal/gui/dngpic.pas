@@ -53,7 +53,8 @@ type
 
     constructor Create;
     destructor Destroy; override;
-    procedure Open(const Path: AnsiString);
+    { Verb 'music-cover': the picture that belongs to a song }
+    procedure Open(const Path: AnsiString; const Verb: AnsiString = 'picture');
     { True: something is different now }
     function  Tick: Boolean;
     function  Busy: Boolean;
@@ -189,7 +190,7 @@ begin
   inherited;
 end;
 
-procedure TPicture.Open(const Path: AnsiString);
+procedure TPicture.Open(const Path: AnsiString; const Verb: AnsiString);
 var
   E: TEntry;
 begin
@@ -199,7 +200,7 @@ begin
   if Stat(Path, E, True) then begin Doc.Time := E.Time; Doc.Size := E.Size end;
   Ready := False; W := 0; H := 0; Waits := nil; Frame := 0; Still := False;
   Fit := True; Work := paLook; Lit := False; ViewKey := ''; Dirty := False;
-  Doc.Post(pwPicture, ['picture', Plain_(Path)]);
+  Doc.Post(pwPicture, [Verb, Plain_(Path)]);
 end;
 
 procedure TPicture.Facts(const R: RawByteString);
