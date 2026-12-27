@@ -17,11 +17,11 @@ permissions:
   attestations: write
 
 env:
-  # Every binary carries fd, TMSU, ExifTool, ELinks, Himalaya, PDFium and office_oxide, so a test that misses one fails
+  # Every binary carries fd, TMSU, ExifTool, ELinks, Himalaya, PDFium, office_oxide, image and resvg, so a test that misses one fails
   DNR_REQUIRE_TOOLS: "1"
 
 jobs:
-  # fd, TMSU, ExifTool, ELinks, Himalaya, PDFium and office_oxide for every system, built or fetched on Linux from pinned sources
+  # fd, TMSU, ExifTool, ELinks, Himalaya, PDFium, office_oxide, image and resvg for every system, built or fetched on Linux from pinned sources
   tools:
     name: Tools for ${{ matrix.target }}
     runs-on: ubuntu-24.04
@@ -57,8 +57,7 @@ jobs:
       - name: Build and pack
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq meson ninja-build
+          sh .github/apt.sh meson ninja-build
           rustup toolchain install 1.101.0 --profile minimal --no-self-update
           rustup default 1.101.0
           python3 tools/bundle/build.py ${{ matrix.target }}
@@ -106,8 +105,7 @@ jobs:
 
       - name: Install Free Pascal
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq fp-compiler fp-units-rtl fp-units-base
+          sh .github/apt.sh fp-compiler fp-units-rtl fp-units-base
 
       - name: Verify FLOSS toolchain (FPC only)
         run: |
@@ -137,12 +135,12 @@ jobs:
 
       - name: Test the command line and the GUI (no display)
         run: |
-          sudo apt-get install -y -qq dovecot-imapd   # the mail tests start one of their own
+          sh .github/apt.sh dovecot-imapd   # the mail tests start one of their own
           python3 tests/test_gui_cli.py "dist/${{ matrix.artifact }}"
 
       - name: Test the GUI in a real window
         run: |
-          sudo apt-get install -y -qq xvfb libx11-6 libxtst6
+          sh .github/apt.sh xvfb libx11-6 libxtst6
           python3 tests/test_gui_window.py "dist/${{ matrix.artifact }}" window-shots
 
       - name: Upload window screenshot
@@ -198,8 +196,7 @@ jobs:
             -v "$PWD:/work" -w /work -e DNR_REQUIRE_TOOLS \
             debian:trixie sh -eu -c '
               export DEBIAN_FRONTEND=noninteractive
-              apt-get update -qq
-              apt-get install -y -qq fp-compiler fp-units-rtl fp-units-base file openssl python3
+              sh .github/apt.sh fp-compiler fp-units-rtl fp-units-base file openssl python3
               fpc -iV
               fpc -iTO
               fpc -iTP
@@ -253,8 +250,7 @@ jobs:
 
       - name: Install Free Pascal and its sources
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq fp-compiler fp-units-rtl fp-units-base fpc-source
+          sh .github/apt.sh fp-compiler fp-units-rtl fp-units-base fpc-source
 
       - name: Cross-build, merge and sign
         run: python3 tools/macos/build.py
@@ -501,7 +497,7 @@ jobs:
 
           Hardware- and vendor-agnostic standalone single-file executables compiled purely with Free Pascal (zero NASM, zero ncurses, zero external DLL/SO runtime dependencies, and all English + Russian \`.DLG\`/\`.LNG\`/\`.HLP\` resources embedded monolithically inside each binary).
 
-          No installers, no \`.zip\`, no \`.tar.gz\` — download the single standalone executable for your platform and run it directly. The same file is the terminal interface (\`dn\`) and the graphical interface (\`dn --gui\`); \`dn --help\` lists the few options. It carries [fd](https://github.com/sharkdp/fd), [TMSU](https://github.com/Foadsf/TMSU), [ExifTool](https://exiftool.org), [ELinks](https://github.com/rkd77/elinks), [Himalaya](https://github.com/pimalaya/himalaya), [PDFium](https://pdfium.googlesource.com/pdfium) and [office_oxide](https://github.com/yfedoseev/office_oxide) for searching, tags, metadata, web pages, mail, PDF documents and Office files, so nothing else has to be installed; \`dn --licenses\` shows their terms and sources. Set \`DNLNG=RUS\` for the embedded Russian UI and CP866 glyph table.
+          No installers, no \`.zip\`, no \`.tar.gz\` — download the single standalone executable for your platform and run it directly. The same file is the terminal interface (\`dn\`) and the graphical interface (\`dn --gui\`); \`dn --help\` lists the few options. It carries [fd](https://github.com/sharkdp/fd), [TMSU](https://github.com/Foadsf/TMSU), [ExifTool](https://exiftool.org), [ELinks](https://github.com/rkd77/elinks), [Himalaya](https://github.com/pimalaya/himalaya), [PDFium](https://pdfium.googlesource.com/pdfium), [office_oxide](https://github.com/yfedoseev/office_oxide), [image](https://github.com/image-rs/image) and [resvg](https://github.com/linebender/resvg) for searching, tags, metadata, web pages, mail, PDF documents, Office files and pictures, so nothing else has to be installed; \`dn --licenses\` shows their terms and sources. Set \`DNLNG=RUS\` for the embedded Russian UI and CP866 glyph table.
 
           ### Direct Downloads
 
