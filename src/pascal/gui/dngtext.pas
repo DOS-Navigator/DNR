@@ -101,7 +101,7 @@ const
 
 implementation
 
-uses SysUtils, dngfont;
+uses SysUtils, Math, dngfont;
 
 { ---- characters --------------------------------------------------------- }
 
@@ -440,6 +440,7 @@ begin
   if Eol = #13#10 then
     for I := 2 to Length(Raw) do
       if (Raw[I] = #10) and (Raw[I - 1] <> #13) then Exit('It mixes different line endings.');
+  if (Eol = #10) and (Pos(#13, Raw) > 0) then Exit('It mixes different line endings.');
 end;
 
 function TDoc.Stale: Boolean;
@@ -618,15 +619,27 @@ var
   X0, Y0, X1, Y1, I: Integer;
   Same: Boolean;
 
-  { where a place is after the change }
+  { Where a place is after the change. Something was put in or taken away in front of a piece that stayed,
+    and perhaps after it too: the place goes with the letter that it was before. }
   function Moved(X, Line: Integer): Integer;
+  var
+    Old, New_: AnsiString;
+    At_, D, K: Integer;
   begin
     Result := X;
     if (Line < Y) or (Line > Y + High(N)) or (X = 0) then Exit;
-    { what is put in or taken away is in the blank before the first word, or at the end }
-    Result := X + Length(N[Line - Y]) - Length(Lines[Line]);
-    if Result < 0 then Result := 0;
-    if Result > Length(N[Line - Y]) then Result := Length(N[Line - Y]);
+    Old := Lines[Line]; New_ := N[Line - Y];
+    At_ := 0;
+    while (At_ < Length(Old)) and (At_ < Length(New_)) and (Old[At_ + 1] = New_[At_ + 1]) do Inc(At_);
+    { the shorter one goes on in the longer one, D bytes later }
+    K := Min(Length(Old), Length(New_)) - At_;
+    D := 0;
+    while (D < Abs(Length(Old) - Length(New_))) and
+          not ((K = 0) or (Length(New_) > Length(Old)) and CompareMem(@Old[At_ + 1], @New_[At_ + D + 1], K) or
+               (Length(New_) < Length(Old)) and CompareMem(@New_[At_ + 1], @Old[At_ + D + 1], K)) do Inc(D);
+    if X >= At_ then
+      if Length(New_) > Length(Old) then Result := X + D else Result := Max(At_, X - D);
+    Result := Min(Result, Length(New_));
   end;
 
 begin

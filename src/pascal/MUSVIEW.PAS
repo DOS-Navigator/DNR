@@ -373,6 +373,7 @@ begin
   { every bar is as wide as a character, and so is what is between }
   W := Min((LW - 1) div 2, MusBands);
   Y0 := (H - LowRows + 4) * 2;
+  if Y0 < 0 then Exit;
   for N := 0 to W - 1 do
   begin
     V := 0;

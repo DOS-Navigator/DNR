@@ -67,6 +67,8 @@ type
     { The next larger piece around this one. It is in Got when Around is True }
     procedure AskAround(Y0, X0, Y1, X1: Integer);
     procedure Got(out Y0, X0, Y1, X1: Integer);
+    { Nobody waits for it any more }
+    procedure Forget;
   end;
 
 { Puts Mark before every line of L, or takes it away when all of them have it }
@@ -366,6 +368,11 @@ procedure TCode.Got(out Y0, X0, Y1, X1: Integer);
 begin
   Y0 := Place[0]; X0 := Place[1]; Y1 := Place[2]; X1 := Place[3];
   Around := False;
+end;
+
+procedure TCode.Forget;
+begin
+  WantAround := False; Around := False; AroundRev := -1;
 end;
 
 function Indent(const S: AnsiString): Integer;
