@@ -3016,8 +3016,22 @@ class GuiCode(Code):
         self.program("a {\n  color: red\n}\n", "z.css")
         self.code("down", "ctrl+/", "f2", name="z.css")
         self.assertEqual(self.text("z.css"), "a {\n  /* color: red */\n}\n")
+        # the place stays with its letter, also when something is put in after it
+        self.program("/* \u00e9\u00e9 */\n", "z.css")
+        self.code("right", "right", "right", "right", "right", "ctrl+/", "text:x", "f2", name="z.css")
+        self.assertEqual(self.text("z.css"), "\u00e9\u00e9x\n")
+        self.program("  \u00e9\u00e9\n", "z.css")
+        self.code("end", "left", "ctrl+/", "text:x", "f2", name="z.css")
+        self.assertEqual(self.text("z.css"), "  /* \u00e9x\u00e9 */\n")
         self.program('{ "a": 1 }\n', "z.json")
         self.assertIn("no comments", self.code("ctrl+/", name="z.json")["message"][0])
+
+    def test_mixed_line_ends(self):
+        for text in ("a\nb\r\nc\n", "a\r\nb\nc\r\n", "a\rb"):
+            p = self.program(text)
+            s = self.code("text:x", "f2", "dump")
+            self.assertEqual((s["screen"][0], p.read_bytes()), ("view", text.encode()))
+            self.assertIn("mixes different line endings", s["message"][0])
 
     def test_unknown(self):
         self.program("words\n", "z.xyz")
@@ -3033,6 +3047,73 @@ class GuiCode(Code):
         s = self.code("ctrl+end", *["text:x"] * 50, "wait", "dump", "alt+f1", "wait")
         self.assertLess(time.monotonic() - t0, 25)
         self.assertEqual((s["line"][0], len(s["choice"])), ("100001", 20000))
+        # nobody waits any more for what was asked before the text changed
+        s = self.code("alt+up", "text:abc", "wait", "dump", "alt+up", "wait", "dump")
+        self.assertEqual(s["picked"][0], "")
+        self.assertIn("abc", s["picked"][1])
+
+
+class TuiKeeps(InTerminal, Code):
+    """What the terminal's editor does not show of a file is still there after saving."""
+
+    def edit(self, data, *keys, name="z.mk"):
+        for p in (self.l / "3.txt", self.l / name):
+            p.unlink(missing_ok=True)
+        p = self.l / name
+        p.write_bytes(data)
+        p.chmod(0o755)
+        s = self.open_(F4, "Edit - ", "F2 Save", name="z")
+        for k in keys:
+            s.send(k)
+            s.drain(0.3)
+        s.send(F2)
+        s.drain(0.6)
+        return s, p
+
+    LONG = b"long " + b"\tword  " * 90
+    MAKE = b"CC = gcc  \nall: a.o\n\t$(CC) -o $@ \t $^\n\t@echo x\n" + LONG + b"\n \t mixed\r\n\n\nend"
+
+    def test_only_what_was_changed(self):
+        s, p = self.edit(self.MAKE, END, "x")
+        self.assertEqual(p.read_bytes(), self.MAKE.replace(b"gcc  \n", b"gccx\n"))
+        if not WIN:
+            self.assertEqual(p.stat().st_mode & 0o777, 0o755)
+        # the next line gets a tab in front as its neighbours, and one that is put in too
+        s.send(DOWN + DOWN + END + "y" + "\r" + "z")
+        s.drain(0.3)
+        s.send(F2)
+        s.drain(0.6)
+        self.assertIn(b"$^y\n\tz\n\t@echo x\n" + self.LONG + b"\n \t mixed\r\n\n\nend", p.read_bytes())
+
+    def test_ends(self):
+        for data, end in ((b"a\r\nb\r\n", b"\r\n"), (b"a\nb\n", b"\n"), (b"a\rb", b"\r")):
+            s, p = self.edit(data, END, "\r", "c")
+            self.assertEqual(p.read_bytes(), data.replace(b"a", b"a" + end + b"c", 1))
+            s.close()
+
+    def test_many_lines(self):
+        data = b"a\n" + b"".join(b"%d\n" % i for i in range(20000))
+        s, p = self.edit(data, END, "x")
+        s.drain(2)
+        self.assertEqual(p.read_bytes(), b"ax" + data[1:])
+        s.close()
+        (self.l / "z.mk").write_bytes(data * 2)
+        s = self.open_(F4, "This file has 40002 lines", name="z")
+        s.send("\r")
+        s.until(lambda: s.shows("F10") and not s.shows("40002"))
+        self.assertEqual(p.read_bytes(), data * 2)
+
+    def test_long_lines(self):
+        s, p = self.edit(self.LONG + b"\nshort\n", "x")
+        s.until("longer than 254")
+        s.send("\x1b")
+        s.drain(0.4)
+        self.assertEqual(p.read_bytes(), self.LONG + b"\nshort\n")
+        s.send(F2)
+        s.until("longer than 254")
+        s.send("\r")
+        s.drain(0.6)
+        self.assertGreater(p.read_bytes().count(b"\n"), 2)
 
 
 class TuiCode(InTerminal, Code):

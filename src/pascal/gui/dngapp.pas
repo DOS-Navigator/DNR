@@ -279,6 +279,7 @@ type
     CdAsked, CdPicking: Boolean;       { the list opens, a larger piece is chosen when it is known }
     CdPicks: array of record AX, AY, CX, CY: Integer end;   { the smaller ones }
     CdPickRev: Integer;
+    CdRev, CdAX, CdAY, CdCX, CdCY: Integer;    { the text and the choice when it was asked for }
     HdAll: TPdfHeads;                  { PdHeads has those of them that fit what was typed }
 
     { geometry helpers }
