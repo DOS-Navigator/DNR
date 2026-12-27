@@ -118,7 +118,6 @@ type
     SentAt, HeardAt: QWord;
     Next_: AnsiString;
     Lay: TProc;                          { ELinks, laying out a message }
-    LayFile: AnsiString;
     Listing: TProc;
     Build: TProc;                        { Himalaya, writing out a message }
     Secret: TSecret;
@@ -1733,8 +1732,6 @@ end;
 procedure TMail.EndLay;
 begin
   FreeAndNil(Lay);
-  if LayFile <> '' then RemoveFile(LayFile);
-  LayFile := '';
 end;
 
 procedure TMail.Layout(Cols: Integer);
@@ -1745,13 +1742,14 @@ begin
   PageCols := Cols;
   EndLay;
   if (Trim(Msg.Html) = '') or (ToolPath(tlWeb) = '') then begin Page := TextPage(Msg.Text, Cols); Exit end;
-  LayFile := Temp('.html');
   Lay := TProc.Create;
-  A := WebReadArgs(FileUrl(LayFile), Cols);
+  { over its standard input: a message is not left on the disk }
+  A := WebReadArgs('file:///dev/stdin', Cols);
+  Insert('-force-html', A, 0);
   { the text was decoded already, whatever the page says about itself }
   Insert('set document.codepage.assume = "utf-8"', A, 0); Insert('-eval', A, 0);
   Insert('set document.codepage.force_assumed = 1', A, 0); Insert('-eval', A, 0);
-  if not SaveBytes(LayFile, CleanText(Msg.Html)) or not ToolStart(Lay, tlWeb, A, HomeDir) then
+  if not ToolStart(Lay, tlWeb, A, HomeDir, CleanText(Msg.Html)) then
   begin
     EndLay;
     Page := TextPage(Msg.Text, Cols);

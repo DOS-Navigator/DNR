@@ -45,7 +45,7 @@ The mouse works too, and calls the same commands.
 
 ## Tags and metadata
 
-[TMSU](https://tmsu.org) and [ExifTool](https://exiftool.org) are built in: the GUI can label files and edit what is stored inside them. The [README](../README.md#search-tags-and-metadata) explains where both are kept.
+Tags in the format of [TMSU](https://tmsu.org) and [ExifTool](https://exiftool.org) are built in: the GUI can label files and edit what is stored inside them. The [README](../README.md#search-tags-and-metadata) explains where both are kept.
 
 ![Tags and metadata](images/gui-tags-metadata.png)
 
@@ -222,14 +222,15 @@ The sources are in `src/pascal/gui`, in plain Free Pascal.
 | `dngapp.pas`, `dngover.inc`, `dngview.inc` | Panels, dialogs, viewer and editor |
 | `dngcmd.pas`, `dngtheme.pas` | The command table (keys, menus and help come from it) and the themes |
 | `dngfs.pas`, `dngjob.pas` | Files, trash, copy and move |
-| `dngtool.pas`, `dngmeta.inc`, `dngweb.inc` | Running fd, TMSU, ExifTool and ELinks, and the dialogs for them. `../TAGMETA.PAS` has those of the terminal interface |
+| `dngtool.pas`, `dngmeta.inc`, `dngweb.inc` | Running fd, the tags, ExifTool and ELinks, and the dialogs for them. `../TAGMETA.PAS` has those of the terminal interface |
 | `dngmail.pas`, `dngmbox.inc` | Accounts, passwords and messages through Himalaya, and the screens for them. `../MAILVIEW.PAS` has those of the terminal interface |
 | `dngpdf.pas`, `dngpages.inc` | PDF documents through PDFium, and the screens for them. `../PDFVIEW.PAS` has those of the terminal interface |
 | `dngsheet.pas`, `dngsheets.inc` | A workbook, and the screen for it. `../SHEETVW.PAS` has that of the terminal interface |
-| `dngpak.pas` | The programs carried inside the binary, see `tools/bundle` |
 | `dngcli.pas` | The command line |
 
 PDFium is a library inside the binary, made by `tools/bundle/pdf.py`. A damaged document must not take the file manager down with it, so `dn` starts itself a second time to read PDFs and talks to that process through a pipe. The same process reads Office files: `tools/bundle/office` lays out Word and PowerPoint files and hands them to PDFium as a PDF in memory.
+
+fd, ExifTool, ELinks, Himalaya and the tags are in this library, too. `dn --tool fd ...` behaves like the program fd, and that is what both interfaces start. No program is written to the disk for it. ExifTool is written in Perl, which is linked in and takes its modules from the memory of `dn`. The licence of ELinks does not let it become a part of `dn`, so it is a WebAssembly file, the same on every system, and `dn` interprets it: `tools/bundle/office/src/wasi.rs` gives it files, the network, encryption and the terminal.
 
 Each platform only has to show a pixel buffer and report events, so everything above that layer is the same code on every system. X11 is spoken directly over its socket, which keeps the Linux binary static.
 

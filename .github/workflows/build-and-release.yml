@@ -49,12 +49,10 @@ jobs:
         id: cache
         uses: actions/cache@v4
         with:
-          path: |
-            build/tools/${{ matrix.target }}/*.pak
-            build/tools/${{ matrix.target }}/*.a
+          path: build/tools/${{ matrix.target }}/*.a
           key: tools-${{ matrix.target }}-${{ hashFiles('tools/bundle/**', 'tools/macos/build.py') }}
 
-      - name: Build and pack
+      - name: Build
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           sh .github/apt.sh meson ninja-build
@@ -70,9 +68,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: tools-${{ matrix.target }}
-          path: |
-            build/tools/${{ matrix.target }}/*.pak
-            build/tools/${{ matrix.target }}/*.a
+          path: build/tools/${{ matrix.target }}/*.a
           if-no-files-found: error
           retention-days: 7
 
@@ -135,7 +131,7 @@ jobs:
 
       - name: Test the command line and the GUI (no display)
         run: |
-          sh .github/apt.sh dovecot-imapd pulseaudio   # the tests of mail and music start their own
+          sh .github/apt.sh dovecot-imapd pulseaudio strace   # the tests of mail and music start their own
           python3 tests/test_gui_cli.py "dist/${{ matrix.artifact }}"
 
       - name: Test the GUI in a real window

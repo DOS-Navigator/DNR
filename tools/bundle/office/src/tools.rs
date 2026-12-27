@@ -1,8 +1,8 @@
 //! The tools of dn that are programs elsewhere, such as fd and Himalaya. dn starts itself again for them, as it does
-//! for the document engine, so nothing has to be unpacked: `dn --tool fd ...` ends up here.
+//! for the document engine, so nothing is unpacked: `dn --tool fd ...` ends up here.
 
 use std::cell::UnsafeCell;
-use std::ffi::{CStr, OsString, c_char};
+use std::ffi::{CStr, OsString, c_char, c_int};
 use std::process::exit;
 
 use crate::Only;
@@ -12,19 +12,37 @@ struct Want {
     name: *const c_char,
     count: usize,
     values: *const *const c_char,
-    /// what dn carries for this tool
-    data: *const u8,
-    size: usize,
 }
 
-static WANT: Only<Want> = Only(UnsafeCell::new(Want { name: std::ptr::null(), count: 0, values: std::ptr::null(), data: std::ptr::null(), size: 0 }));
+static WANT: Only<Want> = Only(UnsafeCell::new(Want { name: std::ptr::null(), count: 0, values: std::ptr::null() }));
+
+// What pdf.py puts into the engine: the files of ExifTool, for perl/dnr_perl.c, and the program of ELinks
+unsafe extern "C" {
+    static dnr_exiftool_data: u8;
+    static dnr_exiftool_size: u32;
+    static dnr_elinks_data: u8;
+    static dnr_elinks_size: u32;
+    fn dnr_perl_run(count: c_int, values: *mut *mut c_char, data: *const u8, size: usize) -> c_int;
+}
+
+/// Opens what zlib compressed. Says 1 when it is exactly `m` bytes long.
+///
+/// # Safety
+/// `from` has `n` bytes and `into` room for `m`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dnr_inflate(from: *const u8, n: usize, into: *mut u8, m: usize) -> c_int {
+    // a buffer that is empty may have no address
+    let (from, into) = if m == 0 { return 1 } else { unsafe { (std::slice::from_raw_parts(from, n), std::slice::from_raw_parts_mut(into, m)) } };
+    let mut z = flate2::Decompress::new(true);
+    let done = z.decompress(from, into, flate2::FlushDecompress::Finish);
+    (matches!(done, Ok(flate2::Status::StreamEnd)) && z.total_out() == m as u64).into()
+}
 
 /// # Safety
-/// `values` are `count` texts in UTF-8 (on Unix whatever the system gave), `data` is `size` bytes long, and they
-/// all stay there.
+/// `values` are `count` texts in UTF-8 (on Unix whatever the system gave), and they all stay there.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn dnr_tool_set(name: *const c_char, count: usize, values: *const *const c_char, data: *const u8, size: usize) {
-    unsafe { *WANT.0.get() = Want { name, count, values, data, size } };
+pub unsafe extern "C" fn dnr_tool_set(name: *const c_char, count: usize, values: *const *const c_char) {
+    unsafe { *WANT.0.get() = Want { name, count, values } };
 }
 
 #[cfg(unix)]
@@ -46,11 +64,20 @@ pub extern "C" fn dnr_tool_run() -> i32 {
     let name = unsafe { CStr::from_ptr(want.name) }.to_string_lossy();
     let mut args = vec![OsString::from(&*name)];
     args.extend((0..want.count).map(|i| text(unsafe { CStr::from_ptr(*want.values.add(i)) })));
-    let data = if want.size == 0 { &[] } else { unsafe { std::slice::from_raw_parts(want.data, want.size) } };
     match &*name {
         "fd" => fd::main_with(args),
         "himalaya" => mail(args),
-        "elinks" => exit(crate::wasi::main(data, args)),
+        "elinks" => {
+            let mut program = Vec::new();
+            let packed = unsafe { std::slice::from_raw_parts(&raw const dnr_elinks_data, dnr_elinks_size as usize) };
+            std::io::Read::read_to_end(&mut flate2::read::ZlibDecoder::new(packed), &mut program).expect("ELinks is damaged");
+            exit(crate::wasi::main(&program, args))
+        }
+        "exiftool" => {
+            let mut values: Vec<*mut c_char> = vec![want.name.cast_mut()];
+            values.extend((0..want.count).map(|i| unsafe { (*want.values.add(i)).cast_mut() }));
+            exit(unsafe { dnr_perl_run(values.len() as c_int, values.as_mut_ptr(), &raw const dnr_exiftool_data, dnr_exiftool_size as usize) })
+        }
         "tmsu" => exit(crate::tags::main(args)),
         _ => {
             eprintln!("dn has no tool {name}");

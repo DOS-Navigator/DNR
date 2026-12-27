@@ -3,9 +3,9 @@
 //  DOS Navigator Revived (DNR) - search (fd), tags (TMSU), metadata (ExifTool),
 //  web pages (ELinks) and mail (Himalaya, see dngmail)
 //
-//  All are separate programs, carried inside this binary. This unit finds them,
-//  runs them without a shell and understands what they print. The terminal
-//  interface and the GUI both go through it.
+//  All are inside this binary, which starts itself again to be one of them, see
+//  dngpdf. This unit runs them without a shell and understands what they print.
+//  The terminal interface and the GUI both go through it.
 //
 //  Safety rules:
 //   - a tool is never taken from the folder being browsed
@@ -71,14 +71,12 @@ type
 const
   ToolName: array[TTool] of AnsiString = ('TMSU', 'ExifTool', 'fd', 'ELinks', 'Himalaya');
 
-{ Full path, or '' when it cannot be used. The copy inside this binary comes first;
+{ Full path of the program, which is this one, or '' when there is none. A build without them looks elsewhere;
   DNR_TMSU, DNR_EXIFTOOL, DNR_FD, DNR_ELINKS and DNR_HIMALAYA name another one. }
 function  ToolPath(T: TTool): AnsiString;
 function  ToolMissing(T: TTool): AnsiString;
-{ Unpacks the built-in tools in the background, so that their first use is quick }
-procedure ToolWarm;
-{ Starts a tool in Dir. False only when it cannot be started at all. }
-function  ToolStart(P: TProc; T: TTool; const Argv: TStrings_; const Dir: AnsiString): Boolean;
+{ Starts a tool in Dir. False only when it cannot be started at all. Not for ExifTool: Input. }
+function  ToolStart(P: TProc; T: TTool; const Argv: TStrings_; const Dir: AnsiString; const Input: RawByteString = ''): Boolean;
 { Runs to the end. The caller frees the result. }
 function  ToolRun(T: TTool; const Argv: TStrings_; const Dir: AnsiString): TProc;
 { Gives it the terminal until it ends. The caller has restored the terminal before.
@@ -166,7 +164,7 @@ function  MergeMeta(const M: TMetaFiles): TMetaRows;
 implementation
 
 uses
-  SysUtils, dngpak
+  SysUtils, dngpdf
 {$IFDEF MSWINDOWS}, Windows{$ELSE}, BaseUnix{$ENDIF};
 
 function Lst_(const A: array of AnsiString): TStrings_;
@@ -665,7 +663,6 @@ var
   Known: array[TTool] of Boolean;
   Paths: array[TTool] of AnsiString;
   Lead: array[TTool] of TStrings_;       { arguments that come before all others }
-  Why: array[TTool] of AnsiString;       { the copy in this binary could not be used }
 
 function IsAbs(const P: AnsiString): Boolean;
 begin
@@ -724,7 +721,6 @@ function ToolPath(T: TTool): AnsiString;
 const
   Base: array[TTool] of AnsiString = ('tmsu', 'exiftool', 'fd', 'elinks', 'himalaya');
   Env: array[TTool] of AnsiString = ('DNR_TMSU', 'DNR_EXIFTOOL', 'DNR_FD', 'DNR_ELINKS', 'DNR_HIMALAYA');
-  Pak: array[TTool] of TPak = (pkTmsu, pkExif, pkFd, pkWeb, pkMail);
 var
   L, D: AnsiString;
   I: Integer;
@@ -759,8 +755,12 @@ begin
     if IsProgram(D) then Paths[T] := D;
     Exit(Paths[T]);
   end;
-  if PakHas(Pak[T]) then
-    if PakReady(Pak[T], Paths[T], Lead[T], Why[T]) then Exit(Paths[T]);
+  if PdfHere then
+  begin
+    Lead[T] := Lst_([ToolArg, Base[T]]);
+    Paths[T] := ExePath;
+    Exit(Paths[T]);
+  end;
   if Try_(ParentOf(ExePath)) then Exit(Paths[T]);
   L := EnvStr('PATH');
 {$IFDEF MSWINDOWS}
@@ -782,15 +782,8 @@ begin
   Result := '';
 end;
 
-procedure ToolWarm;
-begin
-  { never freed: it may outlive this program }
-  if PakCold then TProc.Create.Start(ExePath, Lst_([UnpackArg]), ParentOf(ExePath), '');
-end;
-
 function ToolMissing(T: TTool): AnsiString;
 begin
-  if Why[T] <> '' then Exit(ToolName[T] + ' could not be unpacked: ' + Why[T]);
   if T = tlFd then Result := 'This needs fd, which is not installed. Get it at github.com/sharkdp/fd'
   else if T = tlWeb then Result := 'Web pages need ELinks, which is not installed. Get it at github.com/rkd77/elinks'
   else if T = tlMail then Result := 'Mail needs Himalaya, which is not installed. Get it at github.com/pimalaya/himalaya'
@@ -806,7 +799,7 @@ begin
   for I := 0 to High(Argv) do Add_(Result, Argv[I]);
 end;
 
-function ToolStart(P: TProc; T: TTool; const Argv: TStrings_; const Dir: AnsiString): Boolean;
+function ToolStart(P: TProc; T: TTool; const Argv: TStrings_; const Dir: AnsiString; const Input: RawByteString): Boolean;
 {$IFDEF MSWINDOWS}
 var
   S: RawByteString;
@@ -828,7 +821,7 @@ begin
     Exit(P.Start(ToolPath(T), WithLead(T, Lst_(['-charset', 'filename=UTF8', '-@', '-'])), Dir, S));
   end;
 {$ENDIF}
-  Result := P.Start(ToolPath(T), WithLead(T, Argv), Dir, '');
+  Result := P.Start(ToolPath(T), WithLead(T, Argv), Dir, Input);
 end;
 
 function ToolRun(T: TTool; const Argv: TStrings_; const Dir: AnsiString): TProc;

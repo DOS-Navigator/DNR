@@ -160,7 +160,7 @@ def build_rtl(cpu, ppc, src, bindir):
 
 def build_dn(cpu, ppc, rtl, bindir):
     env = dict(os.environ, TARGET_OS="darwin", TARGET_CPU=cpu, CROSS_FPC=str(ppc), KEEP_RESOURCES="1",
-               OUT_DIR=f"build/macos/out-{cpu}", TOOLS_AS=str(bindir / "dnr-clang"),
+               OUT_DIR=f"build/macos/out-{cpu}",
                EXTRA_FPCFLAGS=" ".join(cross_flags(cpu, bindir) + [f"-Fu{rtl}"]))
     log = run(["sh", ROOT / "build.sh"], env=env)
     order = [s for s in log.splitlines() if s.startswith("order of")]

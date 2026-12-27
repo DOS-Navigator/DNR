@@ -482,6 +482,10 @@ impl Host {
     }
 
     fn open(&mut self, path: &[u8], how: i32, rights: i64, flags: i32) -> Res<i32> {
+        if path == b"dev/stdin" {
+            // Windows has no such name
+            return sys::input().map(|f| self.add(Fd::File(f))).map_err(failed);
+        }
         let path = real(path)?;
         let (create, folder, new, empty) = (how & 1 != 0, how & 2 != 0, how & 4 != 0, how & 8 != 0);
         let (read, write) = (rights & 2 != 0, rights & 0x40 != 0);
@@ -1170,6 +1174,10 @@ mod sys {
         if unsafe { libc::isatty(fd as i32) } == 1 { 2 } else { 0 }
     }
 
+    pub fn input() -> io::Result<std::fs::File> {
+        use std::os::fd::AsFd;
+        Ok(io::stdin().as_fd().try_clone_to_owned()?.into())
+    }
     pub fn size() -> Option<(u32, u32)> {
         let mut w: libc::winsize = unsafe { std::mem::zeroed() };
         let ok = [1, 0, 2].into_iter().any(|fd| unsafe { libc::ioctl(fd, libc::TIOCGWINSZ as _, &mut w) } == 0 && w.ws_col > 0);
@@ -1483,6 +1491,10 @@ mod sys {
         if console(h).is_some() { 2 } else { 0 }
     }
 
+    pub fn input() -> io::Result<std::fs::File> {
+        use std::os::windows::io::AsHandle;
+        Ok(io::stdin().as_handle().try_clone_to_owned()?.into())
+    }
     pub fn size() -> Option<(u32, u32)> {
         let mut i = unsafe { std::mem::zeroed::<CONSOLE_SCREEN_BUFFER_INFO>() };
         let w = (unsafe { GetConsoleScreenBufferInfo(std_(STD_OUTPUT_HANDLE), &mut i) } != 0).then_some(i.srWindow)?;

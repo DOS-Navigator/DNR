@@ -1,39 +1,39 @@
 #!/usr/bin/env python3
-# reuse-override: compiles TMSU from source for ten platforms, it does not wrap its commands
-"""Builds the programs that dn carries inside itself, for any platform, on Linux x86_64.
+"""Builds what dn carries inside itself, for any platform, on Linux x86_64.
 
-    python3 tools/bundle/build.py TARGET...     # writes build/tools/TARGET/{fd,tmsu,exiftool,elinks,himalaya}.pak and libdnrpdf.a
+    python3 tools/bundle/build.py TARGET...     # writes build/tools/TARGET/libdnrpdf.a
     python3 tools/bundle/build.py --list
 
-fd        The project's own release files, or built from source where there is none.
-TMSU      github.com/Foadsf/TMSU: the official version with fixes for Windows paths.
-          Built without its virtual file system, which dn does not use.
-ExifTool  The project's own files. For Windows they include Perl. For all other
-          systems a static Perl is built with perl-cross.
-ELinks    Built from source, without scripting. Its licence rules out OpenSSL, so
-          elinks/ has the code to use Mbed TLS instead. It needs no other library.
+It is one library that is linked into dn. Nothing in it is ever written to a disk: where a
+program would be started, dn starts itself once more and calls the library there.
 
-Himalaya  Built from source, with the parts that dn uses.
-PDFium    A library that is linked into dn, see pdf.py. It holds office_oxide too,
-          for Word, Excel and PowerPoint files, and image and resvg for pictures, see office.py.
+PDFium       PDF documents, see pdf.py.
+dnroffice    A library in Rust, see office.py and office/src. It has Office files, pictures, music
+             and program text, the tags, fd for searching, and Himalaya for mail.
+ExifTool     The project's own files, compressed. Perl is linked in and takes its modules
+             from memory, see perl/dnr_perl.c.
+ELinks       Its licence does not let it become a part of dn. So it is WebAssembly, the same
+             file on every system, which dn interprets, see office/src/wasi.rs and elinks/.
 
 Zig is the C compiler and linker for every target, so no SDK or sysroot is needed.
-Everything downloaded is pinned by SHA-256 or commit. ZIG and GO can name programs
-that are already there, DNR_DOWNLOADS a folder that already holds some of the files.
+Everything downloaded is pinned by SHA-256 or commit. ZIG can name a program
+that is already there, DNR_DOWNLOADS a folder that already holds some of the files.
 Needed: gcc, make, patch, git, tar, meson, ninja, and cargo with rustup.
 """
 import hashlib
 import http.client
 import importlib.util
+import inspect
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
 import time
 import urllib.request
-import zipfile
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -45,72 +45,42 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 WORK = Path(os.environ.get("DNR_BUNDLE_WORK", ROOT / "build" / "bundle"))
 
-FD, EXIF, PERL, CROSS, GO = "10.5.2", "13.71", "5.42.0", "1.6.5", "1.25.7"
-ELINKS, MBEDTLS, ZLIB, CACERT = "0.20.1.1", "3.6.8", "1.4", "2026-12-03"
-TMSU_REPO, TMSU_COMMIT = "https://github.com/Foadsf/TMSU", "824c94638fa1200553e55bad8467eafe4c2c946b"
-HIMALAYA, HIMALAYA_COMMIT = "3.0.0", "24f28e0f0a98d646cc72f68680891e8e1aa5ff29"
-FD_COMMIT = "b2a287b3993768e0ec52f0852916917f23fb2a38"
-
-FD_URL = f"https://github.com/sharkdp/fd/releases/download/v{FD}/"
+EXIF, PERL, CROSS = "13.71", "5.42.0", "1.6.5"
+ELINKS, ZLIB = "0.20.1.1", "1.4"
 EXIF_URL = "https://downloads.sourceforge.net/project/exiftool/"
 FILES = {
     f"Image-ExifTool-{EXIF}.tar.gz": (EXIF_URL, "1311af6c025f3bb998a73c874a29df5684e99b2aa2f6c6cac975fa5d287bff85"),
-    f"exiftool-{EXIF}_64.zip": (EXIF_URL, "5f3fbd6803f8e5850aa7c998e3d482b7c3cd6bd2729d642cfa3d7fd85953bd09"),
-    f"exiftool-{EXIF}_32.zip": (EXIF_URL, "7ca41832abf7fd2a0217ca5652dbfcd94e003cc8477074fb8b4eaf28d6e8ac8d"),
     f"perl-{PERL}.tar.xz": ("https://www.cpan.org/src/5.0/",
                             "73cf6cc1ea2b2b1c110a18c14bbbc73a362073003893ffcedc26d22ebdbdd0c3"),
     f"perl-cross-{CROSS}.tar.gz": (f"https://github.com/arsv/perl-cross/releases/download/{CROSS}/",
                                    "81130cd4b8c6d9eb2a1959f37d44391a46ad6a6794fc41fed5441f74e85e3dd0"),
-    f"go{GO}.linux-amd64.tar.gz": ("https://go.dev/dl/",
-                                   "12e6d6a191091ae27dc31f6efc630e3a3b8ba409baf3573d955b196fdf086005"),
     f"elinks-{ELINKS}.tar.xz": (f"https://github.com/rkd77/elinks/releases/download/v{ELINKS}/",
                                 "ea41cf073277ca2870e1f078a28dded7d45b52f67833dc38b4fef134e3f64860"),
-    f"mbedtls-{MBEDTLS}.tar.bz2": (f"https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-{MBEDTLS}/",
-                                   "bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b"),
     f"zlib-{ZLIB}.tar.xz": (f"https://github.com/madler/zlib/releases/download/v{ZLIB}/",
                             "4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c"),
-    f"cacert-{CACERT}.pem": ("https://curl.se/ca/", "e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12"),
-    f"fd-v{FD}-x86_64-unknown-linux-musl.tar.gz":
-        (FD_URL, "7e2d07fa2b8807642aaec67b7e2972a9fbe4db26fcb340a7372392db42b26694"),
-    f"fd-v{FD}-aarch64-unknown-linux-musl.tar.gz":
-        (FD_URL, "63ea52cb31586e6d98efa2f06d73d542f16c7d0c4af0f07b579aaf9714cf907a"),
-    f"fd-v{FD}-i686-unknown-linux-musl.tar.gz":
-        (FD_URL, "98e61a903fd3e58f92bc268e37b2cd0668195b9383d696693a1fca0b39d5a1f0"),
-    f"fd-v{FD}-arm-unknown-linux-musleabihf.tar.gz":
-        (FD_URL, "fb409ddd899e983a1141200ce94a93f3c10a809328ab7e5cb07162c675822f93"),
-    f"fd-v{FD}-aarch64-apple-darwin.tar.gz":
-        (FD_URL, "81bf98a16d3d7230e4a9123fcede243d71ea31a577113476ed43f1cdf4773162"),
-    f"fd-v{FD}-x86_64-apple-darwin.tar.gz":
-        (FD_URL, "0f02e6000a8c896cd254cf4dccc7da1e604e77a32c6783609eed5e4cb07785e3"),
-    f"fd-v{FD}-x86_64-pc-windows-msvc.zip":
-        (FD_URL, "7edac75ef96b7e9a01ebb251a21ee86ea365a09adcfb865f1ec3346a906153b6"),
-    f"fd-v{FD}-i686-pc-windows-msvc.zip":
-        (FD_URL, "71f6a859426fa23807d3c962114ceef3e57a20db0b85669c3c5c1a514cd67651"),
 }
-FILES.update(grammars.FILES)
+FILES.update(grammars.FILES)
 
 
 class T:
-    def __init__(self, zig, go, rust, gnu=None, exif=None, **goenv):
-        self.zig, self.rust, self.gnu, self.exif = zig, rust, gnu, exif
-        self.go = dict(zip(("GOOS", "GOARCH"), go.split("/")), **goenv)
+    def __init__(self, zig, rust, gnu=None):
+        self.zig, self.rust, self.gnu = zig, rust, gnu
         self.exe = ".exe" if "windows" in zig else ""
 
 
 # Named as Free Pascal names them: the build scripts look for build/tools/<os>-<cpu>
 TARGETS = {
-    "linux-x86_64": T("x86_64-linux-musl", "linux/amd64", "x86_64-unknown-linux-musl", "x86_64-linux-musl"),
-    "linux-aarch64": T("aarch64-linux-musl", "linux/arm64", "aarch64-unknown-linux-musl", "aarch64-linux-musl"),
-    "linux-i386": T("x86-linux-musl", "linux/386", "i686-unknown-linux-musl", "i686-linux-musl"),
-    "linux-arm": T("arm-linux-musleabihf", "linux/arm", "arm-unknown-linux-musleabihf",
-                   "arm-linux-musleabihf", GOARM="7"),
-    "linux-powerpc64": T("powerpc64le-linux-musl", "linux/ppc64le", "powerpc64le-unknown-linux-musl",
-                         "powerpc64le-linux-musl"),
-    "freebsd-x86_64": T("x86_64-freebsd", "freebsd/amd64", "x86_64-unknown-freebsd", "x86_64-unknown-freebsd"),
-    "darwin-aarch64": T("aarch64-macos.11.0", "darwin/arm64", "aarch64-apple-darwin", "aarch64-apple-darwin"),
-    "darwin-x86_64": T("x86_64-macos.10.13", "darwin/amd64", "x86_64-apple-darwin", "x86_64-apple-darwin"),
-    "win64-x86_64": T("x86_64-windows-gnu", "windows/amd64", "x86_64-pc-windows-msvc", exif="64"),
-    "win32-i386": T("x86-windows-gnu", "windows/386", "i686-pc-windows-msvc", exif="32"),
+    "linux-x86_64": T("x86_64-linux-musl", "x86_64-unknown-linux-musl", "x86_64-linux-musl"),
+    "linux-aarch64": T("aarch64-linux-musl", "aarch64-unknown-linux-musl", "aarch64-linux-musl"),
+    "linux-i386": T("x86-linux-musl", "i686-unknown-linux-musl", "i686-linux-musl"),
+    "linux-arm": T("arm-linux-musleabihf", "armv7-unknown-linux-musleabihf", "arm-linux-musleabihf"),
+    "linux-powerpc64": T("powerpc64le-linux-musl", "powerpc64le-unknown-linux-musl", "powerpc64le-linux-musl"),
+    "freebsd-x86_64": T("x86_64-freebsd", "x86_64-unknown-freebsd", "x86_64-unknown-freebsd"),
+    "darwin-aarch64": T("aarch64-macos.11.0", "aarch64-apple-darwin", "aarch64-apple-darwin"),
+    "darwin-x86_64": T("x86_64-macos.10.13", "x86_64-apple-darwin", "x86_64-apple-darwin"),
+    # Rust for the GNU world, which is what Zig has
+    "win64-x86_64": T("x86_64-windows-gnu", "x86_64-pc-windows-gnu"),
+    "win32-i386": T("x86-windows-gnu", "i686-pc-windows-gnu"),
 }
 
 # The parts of Perl's library that ExifTool can reach
@@ -128,7 +98,7 @@ Unicode::Normalize""".split()
 # Not needed; some want libraries or systems that are not there, and "re" cannot be linked statically
 PERL_WITHOUT = "DB_File,GDBM_File,NDBM_File,ODBM_File,SDBM_File,I18N-Langinfo,IPC-SysV,Sys-Syslog,Thread-Queue," \
                "threads,threads-shared,Socket,XS-APItest,XS-Typemap,Hash-Util,Hash-Util-FieldHash,File-DosGlob," \
-               "re,Devel-Peek,PerlIO-mmap,PerlIO-via,Unicode-Collate,Sys-Hostname,Filter-Util-Call,Opcode"
+               "re,Devel-Peek,Devel-PPPort,PerlIO-mmap,PerlIO-via,Unicode-Collate,Sys-Hostname,Filter-Util-Call,Opcode"
 
 
 def run(cmd, log=None, **kw):
@@ -249,7 +219,7 @@ def licences(out, *parts):
 
 # ---- What macOS brings
 
-# Zig has no stubs for these libraries, which Go and Rust name in their macOS programs. A symbol that is missing here is
+# Zig has no stubs for these libraries, which Rust names in its macOS programs. A symbol that is missing here is
 # reported when the program is linked.
 TBD = """--- !tapi-tbd
 tbd-version: 4
@@ -315,20 +285,18 @@ RUST_DLLTOOL32 = """exec "%s" "%s" "$@\""""
 # Rust's start file for 32-bit Windows tells libgcc where the tables for unwinding are. The programs here end at a panic
 # instead, and Zig has no libgcc.
 NO_UNWIND = "void __register_frame_info(const void *a, void *b) {}\nvoid *__deregister_frame_info(const void *a) { return 0; }\n"
-# The names above are those of fd's own files. Windows is built for the GNU world here, which is what Zig has.
-RUST_OWN = {"x86_64-pc-windows-msvc": "x86_64-pc-windows-gnu", "i686-pc-windows-msvc": "i686-pc-windows-gnu",
-            "arm-unknown-linux-musleabihf": "armv7-unknown-linux-musleabihf"}
-
 
 def cargo(name, t, src, what, zigexe, *options, flags="", result=None):
     """Builds the program what, or the library result, and returns where it is"""
-    rust = RUST_OWN.get(t.rust, t.rust)
+    rust = t.rust
     run(["rustup", "target", "add", rust], cwd=src)
     cc = script(WORK / "cc" / (name + "-rust"), RUST_CC % (zigexe, t.zig))
     ar = script(WORK / "cc" / (name + "-ar"), f'exec "{zigexe}" ar "$@"')
     var, low = "CARGO_TARGET_" + rust.upper().replace("-", "_"), rust.replace("-", "_")
     env = dict(os.environ, **{var + "_LINKER": str(cc), "CC_" + low: str(cc), "AR_" + low: str(ar),
-                              "CARGO_TARGET_DIR": str(WORK / f"{what}-{name}")})
+                              "CARGO_TARGET_DIR": str(WORK / f"{what}-{name}"),
+                              # every target is little-endian, but SQLite can take the __ppc__ of Clang for another machine
+                              "LIBSQLITE3_FLAGS": "-DSQLITE_BYTEORDER=1234"})
     if "musl" in rust:
         # Zig brings the C start files, Rust must not add its own
         env[var + "_RUSTFLAGS"] = "-C link-self-contained=no -C target-feature=+crt-static"
@@ -347,62 +315,6 @@ def cargo(name, t, src, what, zigexe, *options, flags="", result=None):
     run(["cargo", "build", "--release", "--locked", "--no-default-features", *options, "--target", rust], cwd=src, env=env,
         log=WORK / f"{what}-{name}.log")
     return WORK / f"{what}-{name}" / rust / "release" / (result or what + t.exe)
-
-
-# ---- fd
-
-def build_fd(name, t, out, zigexe):
-    asset = [f for f in FILES if f.startswith(f"fd-v{FD}-{t.rust}.")]
-    if asset:
-        exe = unpack(asset[0], WORK / f"fd-{name}") / ("fd" + t.exe)
-    else:
-        src = checkout("https://github.com/sharkdp/fd", FD_COMMIT, WORK / f"fd-src-{name}")
-        exe = cargo(name, t, src, "fd", zigexe)
-    shutil.copy2(exe, out / ("fd" + t.exe))
-    where = WORK / f"fd-{name}" if asset else src
-    licences(out, (f"fd {FD}", "https://github.com/sharkdp/fd", [where / "LICENSE-MIT"]))
-    return ["@fd" + t.exe]
-
-
-# ---- TMSU
-
-def tmsu_source(name):
-    """A copy for each target, without what the Windows version leaves out too: tags mounted as folders."""
-    src = WORK / f"tmsu-{name}"
-    shutil.rmtree(src, ignore_errors=True)
-    shutil.copytree(checkout(TMSU_REPO, TMSU_COMMIT, WORK / "tmsu-src"), src, ignore=shutil.ignore_patterns(".git"))
-    for f in ("cli/mount.go", "cli/unmount.go", "cli/vfs.go", "cli/commands.go", "vfs/fusevfs.go", "vfs/mtable.go"):
-        (src / f).unlink()
-    win = src / "cli/commands_windows.go"
-    text = win.read_text()
-    if "// +build windows" not in text:
-        sys.exit("TMSU changed: look at cli/commands_windows.go")
-    (src / "cli/commands_all.go").write_text(text.replace("// +build windows", ""))
-    win.unlink()
-    return src
-
-
-def build_tmsu(name, t, out, cc):
-    src = tmsu_source(name)
-    if "macos" in t.zig:
-        stubs = mac_stubs()
-        cc = script(WORK / "cc" / (name + "-go"), f'exec "{cc}" -L"{stubs}" -F"{stubs}" "$@"')
-    go = Path(os.environ["GO"]) if os.environ.get("GO") else \
-        unpack(f"go{GO}.linux-amd64.tar.gz", WORK / "go") / "bin/go"
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GO")}
-    # Every target is little-endian, but this SQLite takes the __ppc__ of Clang for a big-endian machine
-    cflags = "-O2 -D_LARGEFILE64_SOURCE -DSQLITE_BYTEORDER=1234"
-    env.update(t.go, CC=str(cc), CGO_ENABLED="1", CGO_CFLAGS=cflags, GOFLAGS="-mod=mod -modcacherw",
-               GOTOOLCHAIN="local", GOPATH=str(WORK / "gopath"), GOCACHE=str(WORK / "gocache"))
-    run([go, "build", "-trimpath", "-ldflags", "-s -w -linkmode external", "-o", out / ("tmsu" + t.exe), "."], cwd=src,
-        env=env, log=WORK / f"tmsu-{name}.log")
-    mod = WORK / "gopath/pkg/mod"
-    licences(out, ("TMSU, with fixes for Windows and without its virtual file system",
-                   f"{TMSU_REPO}/tree/{TMSU_COMMIT}, built by tools/bundle/build.py of DNR", [src / "COPYING.md"]),
-             ("go-sqlite3, part of TMSU", "https://github.com/mattn/go-sqlite3",
-              list(mod.glob("github.com/mattn/go-sqlite3@*/LICENSE"))),
-             ("Go cryptography, part of TMSU", "https://golang.org/x/crypto", list(mod.glob("golang.org/x/crypto@*/LICENSE"))))
-    return ["@tmsu" + t.exe]
 
 
 # ---- ExifTool
@@ -475,6 +387,100 @@ def build_perl(name, t, zigexe):
     return src
 
 
+def perl_main(src, more=()):
+    """The main program of Perl as a function, with what perl/dnr_perl.c adds"""
+    text = (src / "perlmain.c").read_text()
+    names = "".join(f'    newXS("{m}::bootstrap", boot_{m.replace("::", "__")}, __FILE__);\n' for m in more)
+    if more:
+        names += "    init_Win32CORE(aTHX);\n"
+    for old, new in (("\nmain(int argc, char **argv, char **env)", "\nperl_main(int argc, char **argv, char **env)"),
+                     ("\nmain(int argc, char **argv)", "\nperl_main(int argc, char **argv)"),
+                     ("static void\nxs_init(pTHX)\n", "".join(f"EXTERN_C void boot_{m.replace('::', '__')} (pTHX_ CV* cv);\n" for m in more) +
+                      ("EXTERN_C void init_Win32CORE(pTHX);\n" if more else "") + "static void dnr_names(pTHX);\nstatic void\nxs_init(pTHX)\n"),
+                     ("    dXSUB_SYS;\n", "    dXSUB_SYS;\n    dnr_names(aTHX);\n" + names)):
+        if text.count(old) != 1:
+            sys.exit(f"The main program of Perl changed: {old}")
+        text = text.replace(old, new)
+    return text + (HERE / "perl/dnr_perl.c").read_text()
+
+
+# the files of Perl itself, see win32/GNUmakefile there
+WINDOWS_PERL = [f"{f}.c" for f in """toke regcomp regcomp_trie regcomp_debug regcomp_invlist regcomp_study regexec op sv pp pp_ctl pp_sys
+pp_pack pp_hot gv perl utf8 dump hv av builtin caretx class deb doio doop dquote globals mro_core locale keywords mathoms mg numeric pad
+peep perly pp_sort reentr run scope taint time64 universal util perlio win32/win32 win32/win32sck win32/win32thread win32/fcrypt""".split()]
+
+
+def build_windows_perl(name, t, zigexe, host):
+    """The same for Windows, where Perl has a build of its own that wants to run there. What that would
+    generate is the same on all systems and comes from host, a finished build for this one."""
+    src = WORK / f"perl-{name}"
+    cc = script(WORK / f"bin-{name}/cc", f'exec "{zigexe}" cc -target {t.zig} -Wno-date-time "$@"')
+    x64 = "x86_64" in t.zig
+    flags = ["-DWIN32", *(["-DWIN64"] if x64 else []), "-DPERL_STATIC_SYMS", "-DPERL_TEXTMODE_SCRIPTS", "-DUSE_PERLIO",
+             "-D__USE_MINGW_ANSI_STDIO", "-DWIN32_NO_REGISTRY", "-DNO_LOCALE", "-D_WIN32_WINNT=0x0601", "-fwrapv", "-fno-strict-aliasing", "-mms-bitfields",
+             "-fno-sanitize=all", "-O2", "-w"]
+    done = src / ".complete"
+    if done.exists() and done.read_text().splitlines() == flags:
+        return src
+    shutil.rmtree(src, ignore_errors=True)
+    unpack(f"perl-{PERL}.tar.xz", src)
+    for f in ("uudmap.h", "bitcount.h", "mg_data.h", "git_version.h"):
+        shutil.copy2(host / f, src)
+    f = src / "win32/win32.h"
+    f.chmod(0o644)
+    f.write_text(re.sub(r"__declspec\(dll(im|ex)port\)", "", f.read_text()))   # nothing is in a DLL here
+    shutil.copy2(src / "win32/win32iop.h", src / "win32/Win32iop.h")    # as it is called there, too
+    # the description of the system: for its own config.h, and for Config.pm
+    perl = [host / "perl", f"-I{src / 'win32'}", f"-I{host / 'lib'}"]
+    options = {"INST_TOP": "C:\\dnr:", "INST_VER": "", "INST_ARCH": "", "archname": "MSWin32-x64" if x64 else "MSWin32-x86-64int",
+               "cc": "gcc", "ld": "g++", "ccflags": "", "usecplusplus": "undef", "cf_email": "", "d_mymalloc": "undef", "i_quadmath": "undef",
+               "libs": "", "incpath": "", "libperl": "libperl.a", "libpth": "", "libc": "", "make": "gmake", "_o": ".o", "obj_ext": ".o",
+               "_a": ".a", "lib_ext": ".a", "static_ext": "", "usethreads": "undef", "useithreads": "undef", "usemultiplicity": "undef",
+               "useperlio": "define", "use64bitint": "define", "uselongdouble": "undef", "usequadmath": "undef", "usesitecustomize": "undef",
+               "default_inc_excludes_dot": "define", "LINK_FLAGS": "", "optimize": "-O2", "ARCHPREFIX": "", "WIN64": "define" if x64 else "undef",
+               "SKIP_CCHOME_CHECK": "1"}
+    run([*perl, "config_sh.PL", "-o", "../config.sh", *(f"{k}={v}" for k, v in options.items()), "config.gc"], cwd=src / "win32",
+        log=WORK / f"perl-{name}-configure.log")
+    run([host / "perl", "-I.", f"-I{host / 'lib'}", "configpm"], cwd=src)
+    (src / "lib/CORE").mkdir(exist_ok=True)
+    run([host / "perl", f"-I{src / 'lib'}", f"-I{host / 'lib'}", "config_h.PL", "CONFIG_H=config.h"], cwd=src / "win32")
+
+    objs = fresh(src / "objs")
+    (objs / "ext").mkdir()
+    jobs = [(src / f, objs / (Path(f).stem + ".o"), ["-DPERL_CORE"], src) for f in WINDOWS_PERL]
+    include = ["-I", src / "win32/include", "-I", src / "win32", "-I", src]
+    # the modules, as C files that the host made of them
+    config = (host / "config.sh").read_text()
+    mods = re.search(r"(?m)^fullpath_static_ext='([^']*)'", config)[1].split()
+    for m in mods:
+        for make in sorted((host / m).rglob("Makefile")):
+            d, text = make.parent, make.read_text()
+            var = {k: re.sub(r"\s+", " ", v.replace("\\\n", " ")).strip() for k, v in
+                   re.findall(r"(?m)^(VERSION|XS_VERSION|INC|DEFINE)\s*=[ \t]*((?:.*\\\n)*.*)$", text)}
+            more = [f'-DVERSION="{var["VERSION"]}"', f'-DXS_VERSION="{var["XS_VERSION"]}"', *var.get("INC", "").split()]
+            # what the host has to measure times, Windows does in its own way
+            more += [] if "HiRes" in str(d) else var.get("DEFINE", "").split()
+            jobs += [(c, objs / "ext" / (str(c.relative_to(host)).replace("/", "_") + ".o"), more, d)
+                     for c in sorted(o.with_suffix(".c") for o in d.glob("*.o"))]
+    for d, xs, version in (("cpan/Win32", "Win32", None), ("cpan/Win32API-File", "File", None), ("ext/Win32CORE", "Win32CORE", None)):
+        pm = (src / d / (xs + ".pm")).read_text("latin-1")
+        version = re.search(r"\$VERSION\s*=\s*['\"]([\d._]+)", pm)[1]
+        (src / d / "ppport.h").write_text("")   # for older versions of Perl
+        c = src / d / (xs + ".c")
+        if not c.exists():
+            run([host / "perl", f"-I{host / 'lib'}", host / "lib/ExtUtils/xsubpp", "-output", c, "-typemap", host / "lib/ExtUtils/typemap",
+                              *(["-typemap", src / d / "typemap"] if (src / d / "typemap").exists() else []), src / d / (xs + ".xs")])
+        jobs.append((c, objs / "ext" / (Path(d).name + ".o"), [f'-DVERSION="{version}"', f'-DXS_VERSION="{version}"'], src / d))
+    with ThreadPoolExecutor() as pool:
+        list(pool.map(lambda j: run([cc, "-c", *flags, *j[2], *include, j[0], "-o", j[1]], cwd=j[3]), jobs))
+    c = src / "dnr_perlmain.c"
+    c.write_text(perl_main(host, ("Win32CORE", "Win32", "Win32API::File")))
+    run([cc, "-c", *flags, *include, c, "-o", objs / "dnr_perlmain.o"])
+    run([zigexe, "ar", "rcs", src / "libperl.a", *sorted(objs.rglob("*.o"))])
+    done.write_text("\n".join(flags))
+    return src
+
+
 def copy_perl_lib(src, dst):
     for item in PERL_LIB:
         p = src / "lib" / item
@@ -498,29 +504,67 @@ def copy_perl_lib(src, dst):
             to.write_bytes(text)
 
 
-def build_exiftool(name, t, out, zigexe):
-    terms = unpack(f"perl-{PERL}.tar.xz", WORK / "perl-terms")
-    licences(out, (f"ExifTool {EXIF}, by Phil Harvey, under the same terms as Perl", "https://exiftool.org", []),
-             ("Perl", "https://www.cpan.org/src/5.0/" if not t.exif else
-              "https://strawberryperl.com, see Licenses_Strawberry_Perl.zip beside this file in exiftool_files",
-              [terms / "Artistic", terms / "Copying"]))
-    if t.exif:
-        src = unpack(f"exiftool-{EXIF}_{t.exif}.zip", WORK / f"exiftool-{name}")
-        shutil.copy2(src / "exiftool(-k).exe", out / "exiftool.exe")
-        shutil.copytree(src / "exiftool_files", out / "exiftool_files")
-        return ["@exiftool.exe"]
-    exif = unpack(f"Image-ExifTool-{EXIF}.tar.gz", WORK / f"exiftool-{name}")
-    perl = build_perl(name, t, zigexe)
-    shutil.copy2(perl / "perl", out / "perl")
-    shutil.copy2(exif / "exiftool", out / "exiftool")
-    shutil.copytree(exif / "lib", out / "lib", ignore=shutil.ignore_patterns("*.pod"))
-    copy_perl_lib(perl, out / "perllib")
-    if name == "linux-x86_64":
-        run([out / "perl", "-f", "-I", out / "perllib", *["-M" + m for m in PERL_USES], "-e", "1"])
-        if run([out / "perl", "-f", "-I", out / "perllib", "-I", out / "lib", out / "exiftool", "-ver"]).strip() != EXIF:
-            sys.exit("ExifTool does not run")
-    # -f: no site customisation; the two folders come before the compiled-in ones, which do not exist
-    return ["@perl", "-f", "-I", "@perllib", "-I", "@lib", "@exiftool"]
+# (file, what is there, what takes its place). Each must be found exactly once.
+EXIF_CHANGES = [
+    # nothing is looked for beside the program, which is dn, or in ./lib, which would be the user's
+    ("exiftool", "    unshift @INC, $incDir;\n", ""),
+    ("exiftool", "$Image::ExifTool::exeDir = $exeDir;", "$Image::ExifTool::exeDir = '/dnr:';"),
+    ("lib/Image/ExifTool/Geolocation.pm", '    open DATFILE, "< $datfile" or',
+     "    my $dnr = DNR::file('Image/ExifTool/Geolocation.dat');\n    open DATFILE, '<', \\$dnr or"),
+]
+
+
+def errno_of(cc, text):
+    """Errno.pm with the numbers of another system"""
+    c = WORK / "errno.c"
+    c.write_text("#include <errno.h>\n")
+    found = re.findall(r"(?m)^#define (E[A-Z0-9]+) (\d+)$", run([cc, "-E", "-dM", c]))
+    text, n = re.subn(r"(?s)(%err = \(\n).*?\n(\s*\);)", lambda m: m[1] + "".join(f"\t{k} => {v},\n" for k, v in sorted(found)) + m[2], text, count=1)
+    text, k = re.subn(r'(?s)"\$Config\{\'archname\'\}-\$Config\{\'osvers\'\}" eq\n.*?;\n', "", text)
+    if not n or not k or len(found) < 30:
+        sys.exit("Errno.pm changed")
+    return text
+
+
+def build_exiftool(name, t, zigexe):
+    """What is linked into dn for ExifTool, its files for memory, and the terms"""
+    exif = unpack(f"Image-ExifTool-{EXIF}.tar.gz", WORK / "exiftool")
+    win = "windows" in t.zig
+    host = build_perl("linux-x86_64" if win else name, TARGETS["linux-x86_64"] if win else t, zigexe)
+    lib = fresh(WORK / f"exiftool-{name}")
+    copy_perl_lib(host, lib)
+    if win:
+        perl = build_windows_perl(name, t, zigexe, host)
+        libs = [perl / "libperl.a"]
+        more = {f: perl / f"lib/{f}" for f in ("Config.pm", "Config_heavy.pl")}
+        more.update({"Win32.pm": perl / "cpan/Win32/Win32.pm", "Win32API/File.pm": perl / "cpan/Win32API-File/File.pm",
+                     "Win32API/File/cFile.pc": perl / "cpan/Win32API-File/cFile.pc", "Win32/API.pm": HERE / "perl/API.pm"})
+        for f, src in more.items():
+            (lib / f).parent.mkdir(exist_ok=True)
+            (lib / f).write_bytes(re.sub(rb"(?m)^__END__\n(?s:.*)", b"", src.read_bytes()) if f != "Config_heavy.pl" else src.read_bytes())
+        (lib / "Errno.pm").write_text(errno_of(WORK / f"bin-{name}/cc", (lib / "Errno.pm").read_text()))
+    else:
+        libs = [host / "libperl.a", *sorted((host / "lib/auto").rglob("*.a"))]
+        c, o = host / "dnr_perlmain.c", host / "dnr_perlmain.o"
+        c.write_text(perl_main(host))
+        flags = re.search(r"(?m)^ccflags='([^']*)'", (host / "config.sh").read_text())[1].split()
+        run([WORK / f"bin-{name}/cc", "-c", *flags, "-O2", "-fno-strict-aliasing", "-w", "-I", host, c, "-o", o])
+        libs.insert(0, static_lib(WORK / f"bin-{name}/cc", zigexe, host / "libdnrperl.a", [], [], [o]))
+    files = {"exiftool": (exif / "exiftool").read_bytes()}
+    files.update({f.relative_to(exif).as_posix(): f.read_bytes() for f in sorted((exif / "lib").rglob("*"))
+                  if f.is_file() and f.suffix != ".pod" and f.name != "README"})
+    files.update({"perllib/" + f.relative_to(lib).as_posix(): f.read_bytes() for f in sorted(lib.rglob("*")) if f.is_file()})
+    for f, old, new in EXIF_CHANGES:
+        if files[f].count(old.encode()) != 1:
+            sys.exit(f"ExifTool changed: {old}")
+        files[f] = files[f].replace(old.encode(), new.encode())
+    data = b""
+    for f, text in files.items():
+        small = zlib.compress(text, 9)
+        data += struct.pack("<H", len(f)) + f.encode() + struct.pack("<II", len(text), len(small)) + small
+    print(f"ExifTool: {len(files)} files, {sum(map(len, files.values())):,} bytes, {len(data):,} compressed", flush=True)
+    return libs, data, [(f"ExifTool {EXIF}, by Phil Harvey, under the same terms as Perl", "https://exiftool.org", []),
+                        (f"Perl {PERL}", "https://www.cpan.org/src/5.0/", [host / "Artistic", host / "Copying"])]
 
 
 # ---- ELinks
@@ -601,18 +645,20 @@ ELINKS_CHANGES = [
     # rights and owners of files, which it does not get to see
     ("src/osdep/unix/sysinfo.h", "#define FS_UNIX_RIGHTS\n", ""),
     ("src/osdep/unix/sysinfo.h", "#define FS_UNIX_USERS\n", ""),
+    # dn hands over the HTML of a message there, and says what it is
+    ("src/mime/mime.c", 'cached->content_type = stracpy("text/plain");', "cached->content_type = stracpy(get_default_mime_type());"),
 ]
 
 
-def static_lib(cc, zigexe, lib, sources, flags):
+def static_lib(cc, zigexe, lib, sources, flags, objects=()):
     objs, done, what = lib.with_suffix(".o.d"), lib.with_suffix(".complete"), " ".join(map(str, [zigexe, *flags, *sources]))
-    if done.exists() and done.read_text() == what:
+    if done.exists() and done.read_text() == what and not objects:
         return lib
     fresh(objs)
     with ThreadPoolExecutor() as pool:
         list(pool.map(lambda c: run([cc, "-c", "-O2", *flags, c, "-o", objs / (c.stem + ".o")]), sources))
     lib.unlink(missing_ok=True)
-    run([zigexe, "ar", "rcs", lib, *sorted(objs.glob("*.o"))])
+    run([zigexe, "ar", "rcs", lib, *sorted(objs.glob("*.o")), *objects])
     done.write_text(what)
     return lib
 
@@ -680,14 +726,12 @@ endian = 'little'
     return base / "build/src/elinks"
 
 
-# ---- Himalaya
+# ---- everything together
 
-HIMALAYA_PARTS = "rustls-ring,imap,smtp,jmap,maildir"
-
-
-def crates(src, rust, features):
-    """The licences of the libraries in a Rust program, those with the same text together"""
-    tree = run(["cargo", "tree", "--locked", "--no-default-features", "--features", features, "--target", rust,
+def crates(src, rust, apache):
+    """The licences of the libraries in a Rust program, those with the same text together. Some come without
+    a text, and all of those can be had under the Apache licence."""
+    tree = run(["cargo", "tree", "--locked", "--no-default-features", "--target", rust,
                 "-e", "normal", "--prefix", "none", "--format", "{p}|{l}"], cwd=src)
     home = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
     same = {}
@@ -698,6 +742,10 @@ def crates(src, rust, features):
         name, version = name.split()[:2]
         folder = next(home.glob(f"registry/src/*/{name}-{version[1:]}"))
         files = sorted(f for f in folder.iterdir() if f.is_file() and f.name.lower().startswith(("licen", "copying", "notice")))
+        if not files:
+            if "Apache-2.0" not in licence:
+                sys.exit(f"{name} has no text of its licence, {licence}")
+            files = [apache]
         # one licence is enough where there is a choice, and Apache is the long one
         short = [f for f in files if "apache" not in f.name.lower()] if " OR " in licence or "/" in licence else files
         texts = tuple(f.read_text("utf-8", "replace").strip() for f in short or files)
@@ -705,81 +753,44 @@ def crates(src, rust, features):
     return [(", ".join(n for n, _ in found) + f" ({licence})", "https://crates.io", found[0][1])
             for (licence, _), found in same.items()]
 
-# Himalaya makes the names of attachments harmless, but not for Windows, where a:b.txt is a stream of
-# the file a and con.txt is a device
-WINDOWS_NAMES = """    let name = path_component(stripped);
-    if cfg!(windows) {
-        windows_name(&name)
-    } else {
-        name
-    }
-}
 
-/// A name that Windows takes for an ordinary file.
-fn windows_name(name: &str) -> String {
-    let mut s: String = name
-        .chars()
-        .map(|c| if matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c })
-        .collect();
-    while s.ends_with('.') || s.ends_with(' ') {
-        s.pop();
-    }
-    let stem = s.split('.').next().unwrap_or("").trim().to_ascii_uppercase();
-    let port = stem.len() == 4
-        && (stem.starts_with("COM") || stem.starts_with("LPT"))
-        && stem.ends_with(|c: char| c.is_ascii_digit());
-    if s.is_empty() || port || matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") {
-        s.insert(0, '_');
-    }
-    s
-}
-"""
-
-
-def build_himalaya(name, t, out, zigexe):
-    src = checkout("https://github.com/pimalaya/himalaya", HIMALAYA_COMMIT, WORK / f"himalaya-src-{name}")
-    f = src / "src/unified/attachment/download.rs"
-    text = f.read_text("utf-8")
-    if WINDOWS_NAMES not in text:
-        old = "    path_component(stripped)\n}\n"
-        if text.count(old) != 1:
-            sys.exit("Himalaya names attachments in another way now")
-        f.write_text(text.replace(old, WINDOWS_NAMES), "utf-8")
-    # what people have mail in: any IMAP and SMTP server, JMAP, and folders on this computer
-    exe = cargo(name, t, src, "himalaya", zigexe, "--features", HIMALAYA_PARTS)
-    shutil.copy2(exe, out / ("himalaya" + t.exe))
-    if name == "linux-x86_64" and HIMALAYA not in run([out / "himalaya", "--version"]):
-        sys.exit("Himalaya does not run")
-    licences(out, (f"Himalaya {HIMALAYA}, under the MIT licence", "https://github.com/pimalaya/himalaya", [src / "LICENSE-MIT"]),
-             *crates(src, RUST_OWN.get(t.rust, t.rust), HIMALAYA_PARTS))
-    return ["@himalaya" + t.exe]
+def elinks_file(zigexe):
+    """ELinks and its terms. The same for all targets, so it is made once."""
+    base = WORK / "elinks-wasm"
+    base.mkdir(exist_ok=True)
+    how = repr((ELINKS, ZLIB, ELINKS_OPTIONS, ELINKS_CHANGES, inspect.getsource(build_elinks)))
+    mine = sorted(f for f in (HERE / "elinks").rglob("*") if f.is_file())
+    what = hashlib.sha256(b"".join([how.encode(), *(f.read_bytes() for f in mine)])).hexdigest()
+    done, out = base / ".complete", base / "elinks.wasm"
+    if not done.exists() or done.read_text() != what:
+        shutil.copy2(build_elinks(zigexe, base), out)
+        done.write_text(what)
+    lib = Path(zigexe).resolve().parent / "lib"
+    return out.read_bytes(), [
+        (f"ELinks {ELINKS}, changed to run inside dn, which is not a part of it", "https://github.com/rkd77/elinks/releases/tag/"
+         f"v{ELINKS}, with the changes in tools/bundle of DNR, https://github.com/DOS-Navigator/DNR", [base / "src/COPYING"]),
+        (f"zlib {ZLIB}, part of ELinks", "https://zlib.net", [base / "zlib/LICENSE"]),
+        ("The C library of WASI, part of ELinks", "https://github.com/WebAssembly/wasi-libc",
+         [f for f in (lib / "libc/wasi/LICENSE", lib / "libc/wasi/LICENSE-MIT") if f.exists()][-1:])]
 
 
 def build(name):
     t = TARGETS[name]
     z = zig()
     cc = script(WORK / "cc" / name, f'exec "{z}" cc -target {t.zig} "$@"')
+    cxx = script(WORK / "cc" / (name + "++"), f'exec "{z}" c++ -target {t.zig} "$@"')
     dst = ROOT / "build/tools" / name
     dst.mkdir(parents=True, exist_ok=True)
-    only = os.environ.get("DNR_ONLY", "").split()  # to try out one of them
-    if not only or "pdf" in only:
-        cxx = script(WORK / "cc" / (name + "++"), f'exec "{z}" c++ -target {t.zig} "$@"')
-        rust, crate, oxide = office.build(name, t, z, WORK, checkout, cargo, unpack)
-        terms = [(f"office_oxide {office.OXIDE}, under the MIT licence", office.REPO, [oxide / "LICENSE-MIT"]),
-                 *crates(crate, RUST_OWN.get(t.rust, t.rust), ""), *grammars.terms(WORK)]
-        print(pdf.build(name, t.zig, z, cc, cxx, WORK, dst, checkout, licences, run, rust, terms), flush=True)
-    for tool, make in (("fd", lambda o: build_fd(name, t, o, z)), ("tmsu", lambda o: build_tmsu(name, t, o, cc)),
-                       ("exiftool", lambda o: build_exiftool(name, t, o, z)),
-                       ("elinks", lambda o: build_elinks(name, t, o, z)),
-                       ("himalaya", lambda o: build_himalaya(name, t, o, z))):
-        if only and tool not in only:
-            continue
-        out = fresh(WORK / "out" / name / tool)
-        start = make(out)
-        if name == "darwin-aarch64" and not all(
-                s.signed for s in macos("macho").slices((out / start[0][1:]).read_bytes())):
-            sys.exit(f"{tool} is not signed, and Apple Silicon starts nothing that is not")
-        print(run([sys.executable, HERE / "pack.py", "pack", dst / (tool + ".pak"), out, *start]).strip(), flush=True)
+    perl, exiftool, exif_terms = build_exiftool(name, t, z)
+    elinks, elinks_terms = elinks_file(z)
+    rust, crate, oxide = office.build(name, t, z, WORK, checkout, cargo, unpack)
+    terms = [(f"office_oxide {office.OXIDE}, under the MIT licence", office.REPO, [oxide / "LICENSE-MIT"]),
+             (f"fd {office.FD}, under the MIT licence", office.FD_REPO, [oxide.parent / "fd/LICENSE-MIT"]),
+             (f"Himalaya {office.HIMALAYA}, under the MIT licence", office.HIMALAYA_REPO, [oxide.parent / "himalaya/LICENSE-MIT"]),
+             *exif_terms, *elinks_terms, ("SQLite, in the public domain", "https://sqlite.org", []),
+             *crates(crate, t.rust, oxide.parent / "fd/LICENSE-APACHE"), *grammars.terms(WORK)]
+    print(pdf.build(name, t.zig, z, cc, cxx, WORK, dst, checkout, licences, run, [rust, *perl], terms,
+                    {"exiftool": exiftool, "elinks": zlib.compress(elinks, 9)}), flush=True)
 
 
 def main():
