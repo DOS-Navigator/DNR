@@ -40,6 +40,9 @@ const
   hcCopyFiles            = 29;
   hcCountrySetup         = 16562;
   hcCustomVideo          = 48059;
+  hcMailList             = 48080;
+  hcMailRead             = 48081;
+  hcMailWrite            = 48082;
   hcDBSearch             = 16574;
   hcDBView               = 48048;
   hcDeleteFiles          = 25;

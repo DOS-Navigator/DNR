@@ -133,7 +133,7 @@ uses
 
   CmdLine, ArcView, Archiver, UUcode, DiskImg, DiskInfo,
   FileCopy, DnUtil
-  {$IFNDEF CPUI8086}, TagMeta {$ENDIF}
+  {$IFNDEF CPUI8086}, TagMeta, MailView {$ENDIF}
   {DNApp, Startup, Memory, FileCopy, DnMessages, Menus, DiskInfo, Validate,
   Dialogs, Commands, HistList, Tree, FBB, RStrings, UUCode, Swe,
   ArcView, CmdLine, Histries, Archiver, Gauges, Gauge, FileFind, FlPanel,
@@ -1566,6 +1566,8 @@ begin
               cmFindTag: begin CM_FindTag(@Self); CE end;
               cmMetadata: begin CM_Metadata(@Self); CE end;
               cmWebPage: begin CM_WebPage(@Self); CE end;
+              cmMail: begin CM_Mail(@Self); CE end;
+              cmMailFiles: begin CM_MailFiles(@Self); CE end;
 {$ENDIF}
               cmPanelLongCopy: begin CM_LongCopy(@Self); CE end;
               cmEnableView: begin ViewEnabled := On; SendLocated; end;

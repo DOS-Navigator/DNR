@@ -29,8 +29,9 @@ var
   Cols: Integer;
 begin
   WebStop;
-  if Screen = scPanels then
+  if Screen <> scWeb then
   begin
+    WbBack := Screen;
     Wb := Default(TWebPage); WbHist := nil; WbAt := -1; WbTop := 0; WbSel := -1; WbErr := ''; WbFind := ''; WbMatch := -1;
   end;
   { where the reader was, for the way back }
@@ -217,12 +218,14 @@ begin
   Say('"' + WbFind + '" was not found');
 end;
 
-procedure TApp.DrawWeb;
+{ The lines of a page from Top on. X0 is where their first column stands. Quotes:
+  lines that repeat an earlier message step back. }
+procedure TApp.PageText(const R: TRect; const Pg: TWebPage; Top, Rows_, X0, Sel, Match: Integer; Quotes: Boolean);
 var
-  R, Q: TRect;
-  I, J, K, X0, Y, Cell, LH, A, B, P0: Integer;
-  Info, Name, Part: AnsiString;
-  Col: TColor;
+  Q: TRect;
+  I, J, Y, Cell, LH, A, B, P0: Integer;
+  Part: AnsiString;
+  Fg0: TColor;
 
   { bytes P0 + 1 .. E of the line }
   procedure Piece(const L: TWebLine; E: Integer; Fg: TColor; Bold: Boolean);
@@ -237,6 +240,50 @@ var
     if Bold then C.Text(faMono, fs * S, X + 0.6 * S, Y + D(15), Part, Fg);
     P0 := E;
   end;
+
+begin
+  LH := D(21);
+  Cell := MonoCell(fs * S);
+  C.Clip(RectOf(R.X + D(2), R.Y + D(4), R.W - D(4), R.H - D(8)));
+  for I := Top to Top + Rows_ - 1 do
+  begin
+    if I > High(Pg.Lines) then Break;
+    Y := R.Y + D(10) + (I - Top) * LH;
+    if I = Match then C.Fill(R.X + D(2), Y, R.W - D(4), LH, WithAlpha(T.Accent, 45));
+    P0 := 0;
+    Fg0 := T.Text;
+    if Quotes and (Pos('>', Pg.Lines[I].Text) = 1) then Fg0 := T.Dim;
+    for J := 0 to High(Pg.Lines[I].Spans) do
+      with Pg.Lines[I].Spans[J] do
+      begin
+        Piece(Pg.Lines[I], P - 1, Fg0, False);
+        if Link = 0 then begin Piece(Pg.Lines[I], P + L - 1, Fg0, Bold); Continue end;
+        A := X0 + ColOf(Pg.Lines[I].Text, P - 1) * Cell;
+        B := X0 + ColOf(Pg.Lines[I].Text, P + L - 1) * Cell;
+        Q := RectOf(A, Y, B - A, LH);
+        if Link - 1 = Sel then
+        begin
+          C.Round(Q.X - D(3), Q.Y + D(1), Q.W + D(6), Q.H - D(2), R_(4), T.Accent);
+          Piece(Pg.Lines[I], P + L - 1, T.OnAccent, Bold);
+        end
+        else begin
+          if Hot(Q) then C.Round(Q.X - D(3), Q.Y + D(1), Q.W + D(6), Q.H - D(2), R_(4), WithAlpha(T.Text, 20));
+          C.Fill(Q.X, Y + D(18), Q.W, D(1), WithAlpha(T.Folder, 120));
+          Piece(Pg.Lines[I], P + L - 1, T.Folder, Bold);
+        end;
+        Hit(Q, hkLink, Link - 1, 0);
+      end;
+    Piece(Pg.Lines[I], Length(Pg.Lines[I].Text), Fg0, False);
+  end;
+  C.NoClip;
+end;
+
+procedure TApp.DrawWeb;
+var
+  R: TRect;
+  K, X0, Y, Cell, LH: Integer;
+  Info, Name, Part: AnsiString;
+  Col: TColor;
 
 begin
   Name := Wb.Title;
@@ -281,47 +328,18 @@ begin
   end
   else if Wb.Lines = nil then
     Txt(faSans, fs, R.X + D(24), R.Y + D(36), 'Loading the page', T.Dim);
-  C.Clip(RectOf(R.X + D(2), R.Y + D(4), R.W - D(4), R.H - D(8)));
-  for I := WbTop to WbTop + VRows - 1 do
-  begin
-    if I > High(Wb.Lines) then Break;
-    Y := R.Y + D(10) + (I - WbTop) * LH;
-    if (I = WbMatch) and (WbFind <> '') then
-      C.Fill(R.X + D(2), Y, R.W - D(4), LH, WithAlpha(T.Accent, 45));
-    P0 := 0;
-    for J := 0 to High(Wb.Lines[I].Spans) do
-      with Wb.Lines[I].Spans[J] do
-      begin
-        Piece(Wb.Lines[I], P - 1, T.Text, False);
-        if Link = 0 then begin Piece(Wb.Lines[I], P + L - 1, T.Text, Bold); Continue end;
-        A := X0 + ColOf(Wb.Lines[I].Text, P - 1) * Cell;
-        B := X0 + ColOf(Wb.Lines[I].Text, P + L - 1) * Cell;
-        Q := RectOf(A, Y, B - A, LH);
-        if Link - 1 = WbSel then
-        begin
-          C.Round(Q.X - D(3), Q.Y + D(1), Q.W + D(6), Q.H - D(2), R_(4), T.Accent);
-          Piece(Wb.Lines[I], P + L - 1, T.OnAccent, Bold);
-        end
-        else begin
-          if Hot(Q) then C.Round(Q.X - D(3), Q.Y + D(1), Q.W + D(6), Q.H - D(2), R_(4), WithAlpha(T.Text, 20));
-          C.Fill(Q.X, Y + D(18), Q.W, D(1), WithAlpha(T.Folder, 120));
-          Piece(Wb.Lines[I], P + L - 1, T.Folder, Bold);
-        end;
-        Hit(Q, hkLink, Link - 1, 0);
-      end;
-    Piece(Wb.Lines[I], Length(Wb.Lines[I].Text), T.Text, False);
-  end;
-  C.NoClip;
+  if WbFind = '' then K := -1 else K := WbMatch;
+  PageText(R, Wb, WbTop, VRows, X0, WbSel, K, False);
   DrawTrack(R.X + R.W - D(10), R.Y + D(8), R.H - D(16), WbTop, VRows, Length(Wb.Lines), True);
   if Msg <> '' then DrawShell(R.Y + R.H + D(1))
   else begin
     Part := Wb.Url;
     if (WbSel >= 0) and (WbSel <= High(Wb.Links)) then Part := Wb.Links[WbSel].Url
-    else if WbCols * Cell > R.W - D(30) then Part := 'The page is wider than this window. F5 fits it again.';
+    else if WbCols * Cell > R.W - D(30) then Part := 'The page is wider than this window. Ctrl+R fits it again.';
     Txt(faSans, fsS + 0.5, D(20), R.Y + R.H + D(20), FitText(faSans, (fsS + 0.5) * S, Part, C.W - D(40), fitMiddle), T.Dim);
   end;
-  BarCells(['Esc', 'Tab', 'Enter', 'Backspace', 'Ctrl+L', 'F4', 'F5', 'F7'],
-           ['Close', 'Next', 'Open', 'Back', 'Address', 'Browser', 'Reload', 'Find']);
+  BarCells(['Esc', 'Tab', 'Enter', 'Backspace', 'Ctrl+L', 'F4', 'Ctrl+R', 'F7'],
+           ['Close', 'Next', 'Open', 'Back', 'Address', 'Browser', 'Refresh', 'Find']);
 end;
 
 function TApp.WebKey(K: Word; M: Byte): Boolean;
@@ -377,7 +395,7 @@ begin
   WebStop;
   Wb := Default(TWebPage);
   WbHist := nil; WbAt := -1; WbSel := -1; WbErr := ''; WbFind := ''; WbMatch := -1;
-  Screen := scPanels;
+  Screen := WbBack;
   Ov := ovNone;
   Msg := ''; MsgBad := False;
 end;

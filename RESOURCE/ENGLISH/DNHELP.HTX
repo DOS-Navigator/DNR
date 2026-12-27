@@ -3051,3 +3051,47 @@ compression methods.
 .topic ArvidFindResults
 .title Arvid Find Results
 
+.topic MailList=48080, MailRead=48081, MailWrite=48082
+.title Mail
+
+ F11 opens your mail. The first time dn asks for the account.
+The keys are the same in the graphical interface.
+
+ In the list and in a message
+
+  Enter        Open the message, or follow the link
+  Esc          Back
+  Tab          Next link, Shift-Tab the one before
+  Alt-F1       Mailboxes and accounts, Backspace does the same
+  Ctrl-N       New message
+  F2           Forward
+  F4           Reply, or go on with a draft
+  Shift-F4     Reply to all
+  F5           Save the files into the folder of the panel
+  F6           Move to another mailbox
+  F7           Find. Words, or from:anna subject:boat
+               is:unread has:attachment date:3d
+  Shift-F7     Find the next place in a message
+  F8           Delete to the trash
+  Space        Mark, Ctrl-A marks all
+  Ctrl-D       Add or remove a star
+  Ctrl-U       Mark as unread or read
+  Ctrl-R       Refresh
+  Ctrl-Up/Down The message before or after this one
+
+ In the list a square is a new message, * a star, + files
+and < means that you have replied.
+
+ While you write
+
+  Tab          Next field, Shift-Tab the one before
+  F9           Send, Ctrl-Enter does the same
+  F2           Save as a draft
+  F5           Attach a file
+  Del          Take off a file that is chosen
+  Esc          Close, and choose what becomes of the text
+
+ The password is kept in the password store of your system,
+never in a file. Pictures that a message would load from
+elsewhere are not loaded, so nobody learns that you read it.
+

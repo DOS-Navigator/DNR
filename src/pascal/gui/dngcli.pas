@@ -22,7 +22,7 @@ procedure PrintCommandHelp;
 implementation
 
 uses
-  SysUtils, Advance, TagMeta, dngfs, dngapp, dngcmd, dngtheme, dngfont, dngtool, dngpak
+  SysUtils, Advance, TagMeta, dngfs, dngapp, dngcmd, dngtheme, dngfont, dngtool, dngpak, dngmail
 {$IFDEF MSWINDOWS}, Windows{$ENDIF};
 
 procedure PrintCommandHelp;
@@ -141,6 +141,13 @@ begin
       Exit;
     end
     else if S = UnpackArg then begin PakAll; Halt(0) end
+    else if S = PasswordArg then
+    begin
+      { as it is, whatever the code page of the console }
+      SetTextCodePage(Output, CP_UTF8);
+      Write(EnvStr(PasswordEnv));
+      Halt(0);
+    end
     else if S = '--licenses' then begin PrintLicences; Halt(0) end
     else if S = '--selftest' then
     begin
