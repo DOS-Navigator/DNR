@@ -1,4 +1,4 @@
-# Reads Word, Excel and PowerPoint files for dn, see src/lib.rs. Built by ../office.py, which
+# Reads Word, Excel and PowerPoint files and pictures for dn, see src/lib.rs. Built by ../office.py, which
 # puts the source of office_oxide where it is looked for here.
 [package]
 name = "dnroffice"
@@ -12,7 +12,9 @@ crate-type = ["staticlib"]
 [dependencies]
 office_oxide = { path = "../office_oxide", default-features = false, features = ["default-password"] }
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
-image = { version = "0.25", default-features = false, features = ["png", "gif", "bmp"] }
+image = { version = "0.25", default-features = false, features = ["png", "gif", "bmp", "jpeg", "webp", "tiff", "ico", "tga", "pnm", "qoi", "hdr", "ff", "dds"] }
+moxcms = { version = "0.8", default-features = false }
+resvg = { version = "0.51", default-features = false, features = ["fontdb", "raster-images", "svgz"] }
 
 [profile.release]
 opt-level = "s"
@@ -20,5 +22,35 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 debug = false
+
+# pixels are many
+[profile.release.package.dnroffice]
+opt-level = 3
+[profile.release.package.image]
+opt-level = 3
+[profile.release.package.zune-jpeg]
+opt-level = 3
+[profile.release.package.zune-core]
+opt-level = 3
+[profile.release.package.png]
+opt-level = 3
+[profile.release.package.fdeflate]
+opt-level = 3
+[profile.release.package.image-webp]
+opt-level = 3
+[profile.release.package.gif]
+opt-level = 3
+[profile.release.package.weezl]
+opt-level = 3
+[profile.release.package.tiff]
+opt-level = 3
+[profile.release.package.moxcms]
+opt-level = 3
+[profile.release.package.pxfm]
+opt-level = 3
+[profile.release.package.tiny-skia]
+opt-level = 3
+[profile.release.package.tiny-skia-path]
+opt-level = 3
 
 [workspace]

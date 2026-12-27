@@ -46,6 +46,8 @@
 //   extract LIST PATH
 //   undo, redo                   see state
 //   save PATH
+//   picture PATH                 from here on until another one is opened, about, view, change,
+//                                back, again and write are the requests, see there too
 //   sheets, widths, cells, cell, look, copy, sum, edge
 //                                of a workbook, see ../office/src/lib.rs
 //
@@ -153,6 +155,7 @@ FPDF_FORMFILLINFO form_info;
 bool locked;
 bool office;        // base was made from a Word or PowerPoint file
 int sheets;         // of a workbook, which office keeps
+bool picture;       // office keeps that too
 PLAIN vector<Step> steps;
 size_t done, saved;   // so many of the steps are in the document, and in the file
 
@@ -413,11 +416,14 @@ string meta(const char* name) {
   return plain16(w);
 }
 
+bool ask_office(const string& line, string* to);
+
 bool do_state() {
   if (sheets) {
     add("pass 0\nsheets %d\n", sheets);
     return true;
   }
+  if (picture) return ask_office("about", &out);
   if (!doc && !locked) return fail("no document is open");
   add("pass %d\n", locked);
   if (locked) return true;
@@ -445,7 +451,7 @@ bool ask_office(const string& line, string* to) {
 void start_open() {
   close_doc();
   start_steps();
-  locked = office = false;
+  locked = office = picture = false;
   sheets = 0;
   password.clear();
   base = nullptr;
@@ -468,6 +474,11 @@ bool do_office(const string& line) {
   if (!d) return fail("the pages could not be made");
   use(d);
   return do_state();
+}
+
+bool do_picture(const string& line) {
+  start_open();
+  return picture = ask_office(line, &out);
 }
 
 bool do_open(const vector<string>& a) {
@@ -1373,6 +1384,8 @@ bool answer(const string& line) {
   static const char* kOffice[] = {"sheets", "widths", "cells", "cell", "look", "copy", "sum", "edge"};
   string first = line.substr(0, line.find('\t'));
   if (first == "office") return do_office(line);
+  if (first == "picture") return do_picture(line);
+  if (picture && first != "open" && first != "new") return ask_office(line, &out);
   for (const char* v : kOffice)
     if (first == v) return sheets ? ask_office(line, &out) : fail("this is not a workbook");
   vector<string> a;
