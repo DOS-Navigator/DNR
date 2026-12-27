@@ -313,6 +313,24 @@ begin
   Result := Result + StringOfChar(WideChar('\'), N * 2) + '"';
 end;
 
+{ A program that was just unpacked may still be open in a virus scanner, and Windows does not start it meanwhile }
+function Launch(const Exe, Line, Dir: UnicodeString; Inherit: Boolean; Flags: DWORD; const SI: TStartupInfoW;
+                out PI: TProcessInformation): Boolean;
+var
+  Tries: Integer;
+  E: DWORD;
+begin
+  Tries := 0;
+  repeat
+    Result := CreateProcessW(PWideChar(Exe), PWideChar(Line), nil, nil, Inherit, Flags, nil, PWideChar(Dir), SI, PI);
+    if Result then Exit;
+    E := GetLastError;
+    Inc(Tries);
+    if (Tries > 60) or ((E <> ERROR_SHARING_VIOLATION) and (E <> ERROR_LOCK_VIOLATION)) then Exit;
+    SysUtils.Sleep(50);
+  until False;
+end;
+
 function TProc.Start(const Exe: AnsiString; const Argv: TStrings_; const Dir: AnsiString;
                      const Input: RawByteString): Boolean;
 var
@@ -356,8 +374,7 @@ begin
     WD := UTF8Decode(Dir);
     if EnvName <> '' then
       SetEnvironmentVariableW(PWideChar(UTF8Decode(EnvName)), PWideChar(UTF8Decode(EnvValue)));
-    Result := CreateProcessW(PWideChar(WX), PWideChar(L), nil, nil, True, CREATE_NO_WINDOW or CREATE_SUSPENDED,
-                             nil, PWideChar(WD), SI, PI);
+    Result := Launch(WX, L, WD, True, CREATE_NO_WINDOW or CREATE_SUSPENDED, SI, PI);
     if EnvName <> '' then SetEnvironmentVariableW(PWideChar(UTF8Decode(EnvName)), nil);
   end;
   Shut(WOut); Shut(WErr); Shut(RIn);
@@ -845,7 +862,7 @@ begin
   SI.cb := SizeOf(SI);
   CIn := GetConsoleCP; COut := GetConsoleOutputCP;
   SetConsoleCP(CP_UTF8); SetConsoleOutputCP(CP_UTF8);
-  if CreateProcessW(PWideChar(WX), PWideChar(L), nil, nil, False, 0, nil, PWideChar(WD), SI, PI) then
+  if Launch(WX, L, WD, False, 0, SI, PI) then
   begin
     CloseHandle(PI.hThread);
     WaitForSingleObject(PI.hProcess, INFINITE);

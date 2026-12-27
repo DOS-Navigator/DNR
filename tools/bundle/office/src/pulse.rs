@@ -402,6 +402,11 @@ impl Pulse {
     }
 
     fn time(&mut self, mut t: Told, sent: u64) {
+        // what the device still had when it was stopped comes out a moment later: the clock of a player that
+        // stands still must not move for that, and is right again soon after it goes on
+        if self.paused {
+            return;
+        }
         let mut read = || {
             let device = t.long(b'U')?;
             t.long(b'U')?;
