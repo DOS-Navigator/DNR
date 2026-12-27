@@ -198,6 +198,9 @@ procedure ClearHistories;
 function CheckExit: Boolean;
 function PresentFile(Name: PathStr): PStream;
 procedure WriteConfig;
+{ Around a program that gets the whole terminal }
+procedure LeaveScreen;
+procedure ReturnToScreen;
 procedure ExecString(S: Str128);
 function SearchExt(Name: NameStr; Ext: ExtStr; var HS: String): Boolean;
 function ExecExtFile(const ExtFName, FName: PathStr; SIdx: TStrIdx): Boolean;

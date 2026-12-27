@@ -399,6 +399,7 @@ MENU dlgMainMenu
     MenuItem '~O~pen spreadsheet', 'Shift-F11', kbShiftF11, cmSheetLoad, hcUtilMenu,
     MenuItem 'C~D~ Player', 'Ctrl-F11', kbCtrlF11, cmPlayCD, hcUtilMenu,
     MenuLine
+    MenuItem '~W~eb page...', 'Ctrl-F12', kbCtrlF12, cmWebPage, hcUtilMenu,
     MenuItem 'Te~r~minal', 'Alt-J', kbAltJ, cmTerminal, hcUtilMenu,
     MenuItem 'Navigator ~L~ink', 'Alt-F11', kbAltF11, cmNavyLink, hcUtilMenu,
     MenuItem 'Manual di~a~l...', 'Alt-A', kbAltA, cmUndial, hcUtilMenu,

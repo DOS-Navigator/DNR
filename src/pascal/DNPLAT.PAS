@@ -1907,6 +1907,7 @@ procedure PlatInitEvents;
 var
   Raw: TermIO.Termios;
 begin
+  CurShiftState := 0; { a key released while another program had the terminal }
   KeyHead := 0; KeyTail := 0; KeyCount := 0;
   MouseHead := 0; MouseTail := 0; MouseCount := 0;
   UnixInLen := 0;

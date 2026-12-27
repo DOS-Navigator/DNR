@@ -9,6 +9,7 @@ a script, so this suite works on any OS, over ssh and in CI without a display.
 """
 import atexit
 import codecs
+import http.server
 import json
 import os
 import re
@@ -17,6 +18,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import zlib
@@ -30,6 +32,8 @@ os.environ.pop("TMSU_DB", None)
 # dn unpacks the programs it carries here instead of in the user's own cache
 CACHE = tempfile.mkdtemp(prefix="dnr-cache-")
 os.environ["LOCALAPPDATA" if WIN else "XDG_CACHE_HOME"] = CACHE
+# and settings are not mixed with the user's either
+os.environ["APPDATA" if WIN else "XDG_CONFIG_HOME"] = os.path.join(CACHE, "config")
 atexit.register(shutil.rmtree, CACHE, ignore_errors=True)
 
 
@@ -256,7 +260,7 @@ class Start(Case):
         for s in ("Inter Project", "Adobe", "Noto Project", "SIL OPEN FONT LICENSE Version 1.1", "DISCLAIMER"):
             self.assertIn(s, out)
         if carried("fd"):
-            for s in ("sharkdp/fd", "Foadsf/TMSU", "exiftool.org", "GNU GENERAL PUBLIC LICENSE", "Artistic"):
+            for s in ("sharkdp/fd", "Foadsf/TMSU", "exiftool.org", "rkd77/elinks", "Mbed TLS", "GNU GENERAL PUBLIC LICENSE", "Artistic"):
                 self.assertIn(s, out)
 
     def test_selftest_keys_and_contrast(self):
@@ -743,6 +747,100 @@ class GuiMeta(Tools):
         self.assertIn("Title=Seen", d.get("peek", []))
 
 
+PAGE = """<html><head><meta charset="utf-8"><title>Harbour guide</title></head><body><h1>Harbour guide</h1>
+<p>See the <a href="sub/two.html">tide tables</a> or the <a href="#fees">fees</a>, <a href="mailto:x@example.com">write</a>.
+<table border=1><tr><td>\u00e9t\u00e9</td><td>4 m</td></tr></table>""" + "<p>line" * 80 + """
+<h2 id=fees>Fees</h2><form><input name=q></form></body></html>"""
+
+
+class Pages(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        self.server.seen.append((self.path, self.headers.get("Cookie")))
+        self.send_response({"/moved": 302, "/gone": 404}.get(self.path, 200))
+        self.send_header("Location", "/end")
+        self.send_header("Set-Cookie", "a=b")
+        self.send_header("Content-Type", "application/zip" if self.path == "/zip" else "text/html; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(("<title>Page %s</title><a href='%s'>secret</a> <a href='/zip'>a file</a> "
+                          "\u041f\u0440\u0438\u0432\u0435\u0442" % (self.path, Path(__file__).as_uri())).encode("utf-8"))
+
+
+class Site:
+    """with Site() as site: a web server on this computer that notes what was asked for"""
+
+    def __init__(self):
+        self.s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Pages)
+        self.seen = self.s.seen = []
+        self.host = "127.0.0.1:%d" % self.s.server_port
+
+    def __enter__(self):
+        threading.Thread(target=self.s.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *a):
+        self.s.shutdown()
+        self.s.server_close()
+
+
+class GuiWeb(Tools):
+    TOOL = "elinks"
+
+    def setUp(self):
+        super().setUp()
+        (self.l / HARD).unlink()        # so that the page is the last one
+        self.page = self.l / "z \u00e9 #1%.html"
+        self.page.write_text(PAGE, encoding="utf-8")
+        (self.l / "sub").mkdir()
+        (self.l / "sub" / "two.html").write_text("<title>Tide tables</title>High water at noon", encoding="utf-8")
+
+    def web(self, *steps):
+        return self.gui("end", "ctrl+e", "wait", "expect:title=Harbour guide", *steps)
+
+    def ask(self, address, *steps):
+        """From the first entry, which is not a page"""
+        return self.gui("ctrl+f12", "text:" + address, "enter", "wait", *steps)
+
+    def test_page_from_the_panel(self):
+        s = self.web()
+        self.assertEqual((s["screen"], s["url"], s["links"], s["form"]), (["web"], [self.page.as_uri()], ["3"], ["1"]))
+        self.assertIn("See the tide tables or the fees, write.", s["text"])
+        self.assertTrue(any("\u00e9t\u00e9" in x and "4 m" in x for x in s["text"]))
+        self.assertEqual(self.web("esc")["screen"], ["panels"])
+
+    def test_links_and_the_way_back(self):
+        s = self.web("tab", "expect:link=tide tables", "enter", "wait", "expect:title=Tide tables", "back", "wait",
+                     "expect:title=Harbour guide", "expect:link=tide tables", "tab", "expect:link=fees", "enter")
+        self.assertGreater(int(s["top"][0]), 20, "at the place the link names")
+        s = self.web("tab", "tab", "enter", "alt+left", "expect:link=fees", "alt+right")
+        self.assertGreater(int(s["top"][0]), 20)
+
+    def test_what_a_link_may_not_do(self):
+        s = self.web("shift+tab", "expect:link=write", "enter")
+        self.assertIn("do not work here", s["message"][0])
+        with Site() as site:
+            s = self.ask(site.host, "tab", "expect:link=secret", "enter", "wait")
+        self.assertIn("may not open files", s["message"][0])
+        self.assertEqual(s["title"], ["Page /"])
+
+    def test_address(self):
+        with Site() as site:
+            s = self.ask(site.host + "/moved", "f5", "wait")
+            self.assertEqual((s["title"], s["url"]), (["Page /end"], ["http://%s/end" % site.host]))
+            self.assertIn("\u041f\u0440\u0438\u0432\u0435\u0442", s["text"][-1])
+            self.assertEqual(self.ask(site.host + "/gone")["title"], ["Page /gone"])
+            self.assertIn("application/zip", self.ask(site.host + "/zip")["problem"][0])
+        self.assertEqual([c for p, c in site.seen if p == "/moved"], [None, None], "cookies are not kept")
+        self.assertIn("refused", self.ask(site.host)["problem"][0].lower())
+        self.assertEqual(self.gui("ctrl+f12", "text:javascript:x", "enter")["overlay"], ["prompt"])
+
+    def test_find(self):
+        self.assertGreater(int(self.web("f7", "text:FEES", "enter", "shift+f7")["top"][0]), 20)
+        self.assertIn("not found", self.web("f7", "text:zebra", "enter")["message"][0])
+
+
 class Screen:
     """What a terminal shows after the output it was fed. dn sends only the cells that change, so a word on
     the screen need not be a word in the output. Colours are ignored."""
@@ -909,6 +1007,7 @@ class Terminal:
 
 
 F12, SHIFT_F12, ALT_F12, ALT_F6 = "\x1b[24~", "\x1b[24;2~", "\x1b[24;3~", "\x1b[17;3~"
+CTRL_F12 = "\x1b[24;5~"
 END, HOME, DOWN, DEL, INS = "\x1b[F", "\x1b[H", "\x1b[B", "\x1b[3~", "\x1b[2~"
 
 
@@ -1057,6 +1156,37 @@ class TuiMeta(Tui):
         s.send("\x1b")
         s.drain(0.5)
         self.assertTrue(s.close())
+
+
+class TuiWeb(Tui):
+    TOOL = "elinks"
+
+    def test_page_and_address(self):
+        (self.t / "plain.png").unlink()
+        (self.t / "plain.htm").write_text(PAGE, encoding="utf-8")
+        with Site() as site:
+            s = self.start()
+            s.send(CTRL_F12)
+            s.until(lambda: s.shows("Harbour guide", "tide tables"))
+            s.send("q")
+            s.until("really want to exit")
+            s.send("\r")
+            s.until(lambda: s.shows("F10", "plain"))
+            s.send("\x1b[H")
+            s.drain(0.5)
+            s.send(CTRL_F12)
+            s.until("Web page")
+            s.send(site.host + "/moved\r")
+            s.until("Page /end")
+            s.send("q")
+            s.until("really want to exit")
+            s.send("\r")
+            s.until(lambda: s.shows("F10", "plain"))
+            self.assertTrue(s.close())
+        self.assertEqual([p for p, _ in site.seen], ["/moved", "/end"])
+        if sys.platform != "darwin":
+            kept = Path(CACHE) / "config" / ("DNR" if WIN else "dnr") / "elinks" / "globhist"
+            self.assertIn("Harbour guide", kept.read_text(encoding="utf-8"))
 
 
 class TrashCan(Case):

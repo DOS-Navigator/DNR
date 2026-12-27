@@ -543,7 +543,8 @@ end;
 
 function OpenWithSystem(const P: AnsiString): Boolean;
 begin
-  Result := Ok(ShellExecuteW(0, nil, PWideChar(W(P)), nil, PWideChar(W(ParentOf(P))), SW_SHOWNORMAL) > 32);
+  if Pos('://', P) > 0 then Result := Ok(ShellExecuteW(0, nil, PWideChar(W(P)), nil, nil, SW_SHOWNORMAL) > 32)
+  else Result := Ok(ShellExecuteW(0, nil, PWideChar(W(P)), nil, PWideChar(W(ParentOf(P))), SW_SHOWNORMAL) > 32);
 end;
 
 function GetTickCount64_: QWord; stdcall; external 'kernel32.dll' name 'GetTickCount64';

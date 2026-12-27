@@ -17,11 +17,11 @@ permissions:
   attestations: write
 
 env:
-  # Every binary carries fd, TMSU and ExifTool, so a test that misses one fails
+  # Every binary carries fd, TMSU, ExifTool and ELinks, so a test that misses one fails
   DNR_REQUIRE_TOOLS: "1"
 
 jobs:
-  # fd, TMSU and ExifTool for every system, built or fetched on Linux from pinned sources
+  # fd, TMSU, ExifTool and ELinks for every system, built or fetched on Linux from pinned sources
   tools:
     name: Tools for ${{ matrix.target }}
     runs-on: ubuntu-24.04
@@ -50,11 +50,14 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/tools/${{ matrix.target }}/*.pak
-          key: tools-${{ matrix.target }}-${{ hashFiles('tools/bundle/*.py', 'tools/macos/build.py') }}
+          key: tools-${{ matrix.target }}-${{ hashFiles('tools/bundle/**', 'tools/macos/build.py') }}
 
       - name: Build and pack
         if: steps.cache.outputs.cache-hit != 'true'
-        run: python3 tools/bundle/build.py ${{ matrix.target }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq meson ninja-build
+          python3 tools/bundle/build.py ${{ matrix.target }}
 
       - name: Show the logs of a failed build
         if: failure()
@@ -488,7 +491,7 @@ jobs:
 
           Hardware- and vendor-agnostic standalone single-file executables compiled purely with Free Pascal (zero NASM, zero ncurses, zero external DLL/SO runtime dependencies, and all English + Russian \`.DLG\`/\`.LNG\`/\`.HLP\` resources embedded monolithically inside each binary).
 
-          No installers, no \`.zip\`, no \`.tar.gz\` — download the single standalone executable for your platform and run it directly. The same file is the terminal interface (\`dn\`) and the graphical interface (\`dn --gui\`); \`dn --help\` lists the few options. It carries [fd](https://github.com/sharkdp/fd), [TMSU](https://github.com/Foadsf/TMSU) and [ExifTool](https://exiftool.org) for searching, tags and metadata, so nothing else has to be installed; \`dn --licenses\` shows their terms and sources. Set \`DNLNG=RUS\` for the embedded Russian UI and CP866 glyph table.
+          No installers, no \`.zip\`, no \`.tar.gz\` — download the single standalone executable for your platform and run it directly. The same file is the terminal interface (\`dn\`) and the graphical interface (\`dn --gui\`); \`dn --help\` lists the few options. It carries [fd](https://github.com/sharkdp/fd), [TMSU](https://github.com/Foadsf/TMSU), [ExifTool](https://exiftool.org) and [ELinks](https://github.com/rkd77/elinks) for searching, tags, metadata and web pages, so nothing else has to be installed; \`dn --licenses\` shows their terms and sources. Set \`DNLNG=RUS\` for the embedded Russian UI and CP866 glyph table.
 
           ### Direct Downloads
 
