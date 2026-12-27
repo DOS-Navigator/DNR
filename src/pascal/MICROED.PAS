@@ -96,6 +96,7 @@ const
       udStrModified   = 17;
       udDupeLine      = 18;
       udFormatBlock   = 19;
+      udLines         = 20;   { lines that others took the place of }
 
       Clipboard   : PCollection = nil;
 
@@ -167,6 +168,9 @@ type
     LastDir: Integer;
     MemEnough: Boolean;
     ForcedCRLF: TForceCRLF;
+    Keep: Pointer;            { the file as it was, see KEEPTEXT.PAS }
+    Code: Pointer;            { what is known of the program text, see CODEVIEW.PAS }
+    OwnHiLite: Boolean;       { DN.HGL says how to colour it }
     constructor Init(var Bounds: TRect; AHScrollBar, AVScrollBar: PScrollBar;
       var FileName: PathStr);
     constructor Load(var S: TStream);
@@ -287,7 +291,7 @@ const
 implementation
 
 uses Gauge, FViewer, Histlist, Macro, Editor, WinClp, DNUtil, Histries,
-     xTime, FileCopy;
+     xTime, FileCopy{$IFNDEF CPUI8086}, CodeView, KeepText{$ENDIF};
 
 const
     On          = True;
@@ -308,7 +312,7 @@ const
       MaxCommands: Integer = 0;
 
 var
-      EditCommands : Array [1..100] of TEditCommand;
+      EditCommands : Array [1..120] of TEditCommand;  { as in RCP.PAS }
 
 type
        PEditSaver = ^TEditSaver;
@@ -676,7 +680,7 @@ begin
  CheckForOver := S;
 end;
 
-procedure WriteBlock(Hint: String; S: PStream; C: PCollector; ForcedCRLF: TForceCRLF; AOptimalFill: Boolean);
+procedure WriteBlock(Keep: Pointer; S: PStream; C: PCollector; ForcedCRLF: TForceCRLF; AOptimalFill: Boolean);
  var I: Integer;
      M: LongInt;
      SST: String;
@@ -779,6 +783,9 @@ begin
       crlf := #13#10;
 
  I := 1; if (S = nil) or (C = nil) then Exit;
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+ if KeepWrite(Keep, C, S, CrLf, ForcedCRLF <> cfNone, AOptimalFill) then Exit;
+{$ENDIF}
  PP := WriteMsg(^M^M^C+GetString(dlWritingFile));
  while not Abort and (S^.Status = stOK) and (I < C^.Count) do
   begin
@@ -809,7 +816,7 @@ begin
  case T^.What of
   udDelChar, udInsLine, udSubDelLine, udReplace, udReplaceChar, udInsBlock,
   udFormatBlock, udStrModified, udSubDel, udBackDel: DisposeStr(T^.Str);
-  udDelLine, udDelBlock, udReplaceBlock,
+  udDelLine, udDelBlock, udReplaceBlock, udLines,
   udClearBlock: Dispose(T^.Lines, Done);
  end;
  Dispose(T);
@@ -981,6 +988,10 @@ end;
 
 destructor TFileEditor.Done;
 begin
+{$IFNDEF CPUI8086}
+  CodeStop(Code);
+  KeepStop(Keep);
+{$ENDIF}
   FreeObject(FileLines);
   FreeObject(UndoInfo);
   FreeObject(Macros);
@@ -1109,7 +1120,7 @@ begin
                 P^.Str := NewStr(String(Info));
                 UndoInfo^.Insert(P); Inc(UndoTimes);
               end;
-   udReplaceBlock, udClearBlock:
+   udReplaceBlock, udClearBlock, udLines:
                    begin
                     New(P); P^.What := What;
                     P^.Where := Where;
@@ -1227,6 +1238,12 @@ end;
 procedure TFileEditor.InitHighLight(const FName: String);
 begin
   InitEditorHighLight(FName, @Self);
+  OwnHiLite := HiLite > 0;
+{$IFNDEF CPUI8086}
+  CodeStop(Code);
+  if not SmartPad and (EditName <> 'Untitled.TXT') then Code := CodeStart(FName, @Self);
+  if Code <> nil then HiLite := 1;
+{$ENDIF}
 end;
 
 procedure TFileEditor.LoadFile;
@@ -1237,6 +1254,9 @@ procedure TFileEditor.LoadFile;
 begin
   FreeObject(FileLines);
   FreeObject(UndoInfo);
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+  KeepStop(Keep);
+{$ENDIF}
   UndoTimes := 0; LastDir := -1; DrawMode := 0;
   SearchOnDisplay := Off; ForcedCRLF := cfNone;
 1:
@@ -1244,6 +1264,10 @@ begin
                           Name := 'Untitled.TXT';
                           FileLines^.Insert(NewStr('')) end else
    begin
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+    Keep := KeepLoad(Name);
+    if not KeepFits(Keep) then begin isValid := Off; Name := ''; Exit end;
+{$ENDIF}
     FileLines := ReadBlock(Name, On);
     if not IsValid then Exit;
     if FileLines = nil then begin FileLines := GetCollector(10000, 100);
@@ -1359,11 +1383,14 @@ begin
     begin
       UnlockFile;
       FileName := FExpand(FileName);
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+      if not KeepMay(Keep, FileLines) then Exit;
+{$ENDIF}
       S := CheckForOver(FileName);
       if S = nil then Exit;
       EditName := FExpand(FileName);
       if EditName[Byte(EditName[0])]='.' then Dec(EditName[0]);
-      WriteBlock(EditName, S, FileLines, ForcedCRLF, OptimalFill); FreeObject(S);
+      WriteBlock(Keep, S, FileLines, ForcedCRLF, OptimalFill); FreeObject(S);
       FileChanged(EditName);
       DisposeStr(PWindow(Owner)^.Title);
       PWindow(Owner)^.Title := NewStr(GetString(dlEditTitle)+EditName);
@@ -1949,6 +1976,27 @@ var
   X1, X2: Integer;
   LPos: Integer;
   Ch: Char;
+{$IFNDEF CPUI8086}
+  Look: TCodeLook;
+  Told: Boolean;
+
+  { the colours of dn on the background of the line }
+  procedure MakeLook;
+   const Fore: array[0..8] of Byte = (0, 0, 0, 0, 15, 11, 14, 13, 15);
+   var K: Integer;
+  begin
+   for K := 0 to 8 do
+    begin
+     Look[K] := Fore[K] or (C and $F0);
+     { a colour that would be lost on this background }
+     if (Fore[K] and 7) = ((C shr 4) and 7) then Look[K] := C;
+    end;
+   Look[0] := C;
+   Look[1] := Comments;
+   Look[2] := (CC[9] and 15) or (C and $F0);
+   Look[3] := (CC[10] and 15) or (C and $F0);
+  end;
+{$ENDIF}
 
   procedure DrawBlock;
   begin
@@ -2010,6 +2058,11 @@ begin
   BC := GetColor(2);
   for I := 1 to 10 do CC[I] := GetColor(I);
   Comments := GetColor(3);
+{$IFNDEF CPUI8086}
+  if (HiLite > 0) and (Code <> nil) then
+    if WorkModified then CodeSync(Code, FileLines, Delta.Y, WorkString, Pos.Y, Size.Y)
+                    else CodeSync(Code, FileLines, -1, '', Pos.Y, Size.Y);
+{$ENDIF}
   for I := 0 to Size.Y - 1 do
   begin
     A := Pos.Y + I;
@@ -2048,7 +2101,15 @@ begin
     begin
       if WM or (A <> Delta.Y) then S := GetLine(A) else S := WorkString;
       MoveStr(B, Copy(S, Pos.X + 1, Size.X), C);
-      if HiLite > 0 then DoHighlite(B, S, A, Comments, $1F, $1A,
+{$IFNDEF CPUI8086}
+      Told := False;
+      if (HiLite > 0) and (Code <> nil) then
+        begin MakeLook; Told := CodePaint(Code, B, A, Pos.X, Size.X, Look) end;
+      if (HiLite > 0) and OwnHiLite and not Told then
+{$ELSE}
+      if HiLite > 0 then
+{$ENDIF}
+                     DoHighlite(B, S, A, Comments, $1F, $1A,
                                       (CC[8] and 15) or (C and $F0),
                                       (CC[9] and 15) or (C and $F0),
                                       (CC[10] and 15) or (C and $F0));
@@ -2115,6 +2176,9 @@ begin
    if Msg(dlED_ModifyRO, @L, mfConfirmation+mfOKCancel)<>cmOK then Exit;
  end;
 
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+ if not KeepMay(Keep, FileLines) then begin LockFile; Exit end;
+{$ENDIF}
  ClrIO; if OldAttr <> Archive then SetFAttr(F, Archive); if Abort then Exit;
  if EditorDefaults.EdOpt and ebfCBF <> 0 then
   begin
@@ -2131,7 +2195,10 @@ begin
     LockFile;
     Exit;
    end;
- WriteBlock(EditName, S, FileLines, ForcedCRLF, OptimalFill); FreeObject(S);
+ WriteBlock(Keep, S, FileLines, ForcedCRLF, OptimalFill); FreeObject(S);
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+ KeepMode(Keep, EditName);
+{$ENDIF}
  Assign(F, EditName); ClrIO; if OldAttr <> Archive then SetFAttr(F, OldAttr or Archive); ClrIO;
  LockFile;
  Modified := Off;
@@ -2700,6 +2767,9 @@ L1:
   if EditorDefaults.NewLine = 1 then CrLf := #13 else
     if EditorDefaults.NewLine = 2 then CrLf := #10 else
        crlf := #13#10;
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+  if KeepEnd(Keep) <> '' then CrLf := KeepEnd(Keep);
+{$ENDIF}
 
   PI := WriteMsg(^M^M^C+GetString(dlWritingFile));
 
@@ -3123,6 +3193,9 @@ begin
               cmSwitchIndent: begin AutoIndent := not AutoIndent; CE end;
               cmSwitchHighLight: begin
                                   if HiLite < 1 then Inc(HiLite) else HiLite := 0;
+{$IFNDEF CPUI8086}
+                                  if CodeState(Code) = csNot then OwnHiLite := On;
+{$ENDIF}
                                   DrawView;
                                  end;
               cmSwitchBrackets: begin AutoBrackets := not AutoBrackets; CE end;
@@ -3179,6 +3252,7 @@ begin
                                end;
               cmWindowsPaste: PasteWinBlock;
               cmBracketPair,
+              cmCodeList, cmPickMore, cmPickLess, cmComment,
               cmPlayMacro,
               cmSelectMacro,
               cmSetMargins,

@@ -26,6 +26,7 @@ One file is two programs: `dn` is the classic terminal interface and `dn --gui` 
 - **PDF documents** in both interfaces: read them, and join, move, turn, delete and copy out pages, with PDFium built in, see [below](#pdf-documents).
 - **Word, Excel and PowerPoint files** in both interfaces, new and old formats, without Office, see [below](#word-excel-and-powerpoint).
 - **Pictures** in both interfaces: look at them, cut, resize, turn and correct them, also in a terminal, see [below](#pictures).
+- **An editor for programs** in both interfaces: it knows about 40 languages, lists what a file defines, and chooses or comments whole pieces, see [below](#programs).
 - **Music** in both interfaces: it plays the songs of a folder, one after the other without a gap, and goes on while you work, see [below](#music).
 - **Cross-Platform & Architecture-Agnostic (`src/pascal/DNPLAT.PAS`)**:
   - **Windows** (`x86_64` / `i386` / `aarch64`): native Win32/Win64 Console API (`WriteConsoleOutputW` with Unicode CP437/CP866 glyph rendering, `ReadConsoleInputA` keyboard + mouse + wheel + resize, 64-bit `GetDiskFreeSpaceExA`, Win32 clipboard).
@@ -281,6 +282,28 @@ Word and PowerPoint files become pages and have the keys of [PDF documents](#pdf
 - Playing never changes a file. Titles and names are shown as they are written in it.
 - The fonts inside \dn\ have Latin, Greek and Cyrillic letters. Others, like Arabic and Chinese, appear as \?\ on the pages. The terminal shows the letters of its code page, as with mail.
 
+### Programs
+
+![The editor](docs/images/gui-editor.png)
+
+**F4** opens a file in the editor and **F3** in the viewer. Both colour it by what the text means and not by its look alone, because [Tree-sitter](https://tree-sitter.github.io) reads it as a program, again after each key and only where it changed. It is linked into `dn` itself, with the grammars of C, C++, C#, Java, Kotlin, Swift, Go, Rust, Zig, Dart, Pascal, assembler, Python, Ruby, Lua, R, PHP, JavaScript, TypeScript, Shell, PowerShell, Batch, SQL, Emacs Lisp, Nix, HTML, CSS, XML, JSON, YAML, TOML, INI, Markdown, Makefile, CMake, Dockerfile and patches.
+
+| | Key |
+| :--- | :--- |
+| What the file defines: functions, classes, headings; type to find one | Alt+F1 |
+| Go to a line, or to a line and column as in `120:5` | Ctrl+L |
+| Choose the piece around the cursor, then the next larger one | Alt+Up |
+| Back to the smaller piece | Alt+Down |
+| Make the chosen lines a comment, and back | Ctrl+/ |
+
+- The name of a file says what language it is, or its first line in a script without a name ending.
+- Code inside a Markdown or HTML file, and scripts and styles in a page, have the colours of their own language.
+- Saving changes only the lines that you changed. The others stay as they were to the last byte, with their tabs, line ends and blanks, and a script that can be run stays one.
+- A text of more than 6 MB is shown without this. Typing never waits for the colours.
+- Perl, Scala and Haskell are not among the languages. The window still colours a few others, such as Perl, in a simple way.
+- The editor in the terminal holds lines of 254 letters and up to 25,000 of them. It asks before it breaks a longer line that you changed, and does not open a longer file.
+- The editor in the terminal shows a text in the letters of one code page, so words in UTF-8 that are not English look wrong there. The one in the window shows them right.
+
 ---
 
 ## Automated Verification
@@ -292,7 +315,7 @@ python3 tests/test_gui_cli.py dist/dn-linux-x86_64       # behaviour, needs no d
 python3 tests/test_gui_window.py dist/dn-linux-x86_64    # a real window
 ```
 
-They also drive the terminal interface in a pseudo-terminal, which on Windows needs `pywinpty`. Tests of searching, tags, metadata, web pages, mail, PDF documents, Office files, pictures and music are skipped when `dn` was built without those programs. The mail tests use servers on your own computer, need `openssl` for a certificate, and run against a real IMAP server where Dovecot is installed. The music tests write what is heard to a file and compare it, and play to a PulseAudio server without loudspeakers where `pulseaudio` is installed.
+They also drive the terminal interface in a pseudo-terminal, which on Windows needs `pywinpty`. Tests of searching, tags, metadata, web pages, mail, PDF documents, Office files, pictures, music and programs are skipped when `dn` was built without those programs. The mail tests use servers on your own computer, need `openssl` for a certificate, and run against a real IMAP server where Dovecot is installed. The music tests write what is heard to a file and compare it, and play to a PulseAudio server without loudspeakers where `pulseaudio` is installed.
 
 The TUI is verified headlessly in real pseudo-terminals using [`tools/surfaces/dn_surface.py`](tools/surfaces/dn_surface.py) (powered by `surfacekit.py`):
 

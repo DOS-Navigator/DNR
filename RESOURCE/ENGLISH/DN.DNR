@@ -236,7 +236,8 @@ MENU dlgEditorMenu
       MenuItem '~R~eplace...', 'Ctrl-F7', kbCtrlF7, cmReplace, hcedSearch,
       MenuItem '~S~earch again', 'Shift-F7', kbShiftF7, cmContSearch, hcedSearch,
       MenuItem 'Re~v~ersed search', 'Alt-F7', kbAltF7, cmReverseSearch, hcedSearch,
-      MenuItem '~G~o to line number...', 'Alt-G', kbAltG, cmGotoLineNumber, hcedSearch,
+      MenuItem '~G~o to line number...', 'Ctrl-L', kbNoKey, cmGotoLineNumber, hcedSearch,
+      MenuItem '~D~efinitions...', 'Alt-F1', kbNoKey, cmCodeList, hcedSearch,
     END
  SubMenu '~P~aragraph', hcedParagraph,
       MenuItem '~J~ustify', 'Alt-J', kbAltJ, cmFJustify, hcedParagraph,
@@ -258,6 +259,10 @@ MENU dlgEditorMenu
       MenuLine
       MenuItem '~S~ort', 'Alt-T', kbAltT, cmSortBlock, hcedParagraph,
       MenuItem 'Calc~u~late sum', 'Alt-Ins', kbAltIns, cmCalcBlock, hcedParagraph,
+      MenuLine
+      MenuItem '~L~arger piece', 'Alt-Up', kbNoKey, cmPickMore, hcedParagraph,
+      MenuItem 'S~m~aller piece', 'Alt-Down', kbNoKey, cmPickLess, hcedParagraph,
+      MenuItem 'Co~m~ment on/off', 'Ctrl-/', kbNoKey, cmComment, hcedParagraph,
     END
  SubMenu '~M~isc', 0,
       MenuItem 'Insert ~d~ate   ', 'Ctrl Q D', kbNoKey, cmInsertDate, hcedParagraph,
@@ -2637,7 +2642,11 @@ EDITOR COMMANDS
     COMMAND       cmReplace,      0,             0,     ^Q^A,     #0#0
     COMMAND       cmMoveBlockStart, 0,           0,     ^Q^B,     #0#0
     COMMAND       cmMoveBlockEnd, 0,             0,     ^Q^K,     #0#0
-    COMMAND       cmContSearch,   0,             0,     ^L#0,     #0#0
+    COMMAND       cmGotoLineNumber, kbAltG,      0,     ^L#0,     #0#0
+    COMMAND       cmCodeList,     kbAltF1,       0,     #0#0,     #0#0
+    COMMAND       cmPickMore,     $9800,         0,     #0#0,     #0#0
+    COMMAND       cmPickLess,     $A000,         0,     #0#0,     #0#0
+    COMMAND       cmComment,      kbCtrlSlash,   0,     #0#0,     #0#0
     COMMAND       cmBlockRead,    0,             0,     ^K^R,     #0#0
     COMMAND       cmBlockWrite,   0,             0,     ^K^W,     #0#0
     COMMAND       cmSwitchIns,    kbIns,         0,     ^V,       #0#0

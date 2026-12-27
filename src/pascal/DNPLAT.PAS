@@ -1049,6 +1049,9 @@ begin
     VK_ADD:      DecodeWinKey := $4E2B; { Gray + }
     VK_SUBTRACT: DecodeWinKey := $4A2D; { Gray - }
     VK_MULTIPLY: DecodeWinKey := $372A; { Gray * }
+    VK_DIVIDE, $BF:                     { / on the pad and beside the letters }
+      if IsCtrl and not IsAlt then DecodeWinKey := $9500
+      else if Ch <> #0 then DecodeWinKey := ((Scan and $FF) shl 8) or Ord(Ch);
     else
     begin
       if IsAlt and (not IsCtrl) then
@@ -1066,6 +1069,9 @@ begin
       begin
         if (VK >= Ord('A')) and (VK <= Ord('Z')) then
           DecodeWinKey := (Word(AltLetterScan[VK - Ord('A')]) shl 8) or Word(VK - Ord('A') + 1)
+        { Ctrl+/ as terminals send it, and where / is on the 7 }
+        else if (Ch = #31) or IsShift and (VK = Ord('7')) then
+          DecodeWinKey := $9500
         else if Ch <> #0 then
           DecodeWinKey := ((Scan and $FF) shl 8) or Ord(Ch);
       end
@@ -2249,6 +2255,11 @@ begin
         begin
           CurShiftState := platCtrlShift;
           EnqueueKey((Word(AltLetterScan[B - 1]) shl 8) or Word(B), platCtrlShift);
+        end;
+      31: { Ctrl+/, which terminals send as Ctrl+_ }
+        begin
+          CurShiftState := platCtrlShift;
+          EnqueueKey($9500, platCtrlShift);
         end;
       else
       begin

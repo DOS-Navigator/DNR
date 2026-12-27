@@ -1,5 +1,5 @@
-# Reads Word, Excel and PowerPoint files, pictures and music for dn, see src/lib.rs. Built by ../office.py, which
-# puts the source of office_oxide where it is looked for here.
+# Reads Word, Excel and PowerPoint files, pictures, music and program text for dn, see src/lib.rs. Built by ../office.py, which
+# puts the source of office_oxide where it is looked for here, and that of the grammars.
 [package]
 name = "dnroffice"
 version = "1.0.0"
@@ -17,6 +17,44 @@ moxcms = { version = "0.8", default-features = false }
 resvg = { version = "0.51", default-features = false, features = ["fontdb", "raster-images", "svgz"] }
 symphonia = { version = "0.6.1", default-features = false, features = ["all"] }
 symphonia-opus = "0.1.3"
+tree-sitter = "0.27.3"
+tree-sitter-asm = { path = "../../grammars/tree-sitter-asm" }
+tree-sitter-bash = { path = "../../grammars/tree-sitter-bash" }
+tree-sitter-batch = { path = "../../grammars/tree-sitter-batch" }
+tree-sitter-c = { path = "../../grammars/tree-sitter-c" }
+tree-sitter-c-sharp = { path = "../../grammars/tree-sitter-c-sharp" }
+tree-sitter-cmake = { path = "../../grammars/tree-sitter-cmake" }
+tree-sitter-containerfile = { path = "../../grammars/tree-sitter-containerfile" }
+tree-sitter-cpp = { path = "../../grammars/tree-sitter-cpp" }
+tree-sitter-css = { path = "../../grammars/tree-sitter-css" }
+tree-sitter-dart = { path = "../../grammars/tree-sitter-dart" }
+tree-sitter-diff = { path = "../../grammars/tree-sitter-diff" }
+tree-sitter-elisp = { path = "../../grammars/tree-sitter-elisp" }
+tree-sitter-go = { path = "../../grammars/tree-sitter-go" }
+tree-sitter-html = { path = "../../grammars/tree-sitter-html" }
+tree-sitter-ini = { path = "../../grammars/tree-sitter-ini" }
+tree-sitter-java = { path = "../../grammars/tree-sitter-java" }
+tree-sitter-javascript = { path = "../../grammars/tree-sitter-javascript" }
+tree-sitter-json = { path = "../../grammars/tree-sitter-json" }
+tree-sitter-kotlin-ng = { path = "../../grammars/tree-sitter-kotlin-ng" }
+tree-sitter-lua = { path = "../../grammars/tree-sitter-lua" }
+tree-sitter-make = { path = "../../grammars/tree-sitter-make" }
+tree-sitter-md = { path = "../../grammars/tree-sitter-md" }
+tree-sitter-nix = { path = "../../grammars/tree-sitter-nix" }
+tree-sitter-pascal = { path = "../../grammars/tree-sitter-pascal" }
+tree-sitter-php = { path = "../../grammars/tree-sitter-php" }
+tree-sitter-powershell = { path = "../../grammars/tree-sitter-powershell" }
+tree-sitter-python = { path = "../../grammars/tree-sitter-python" }
+tree-sitter-r = { path = "../../grammars/tree-sitter-r" }
+tree-sitter-ruby = { path = "../../grammars/tree-sitter-ruby" }
+tree-sitter-rust = { path = "../../grammars/tree-sitter-rust" }
+tree-sitter-sequel = { path = "../../grammars/tree-sitter-sequel" }
+tree-sitter-swift = { path = "../../grammars/tree-sitter-swift" }
+tree-sitter-toml-ng = { path = "../../grammars/tree-sitter-toml-ng" }
+tree-sitter-typescript = { path = "../../grammars/tree-sitter-typescript" }
+tree-sitter-xml = { path = "../../grammars/tree-sitter-xml" }
+tree-sitter-yaml = { path = "../../grammars/tree-sitter-yaml" }
+tree-sitter-zig = { path = "../../grammars/tree-sitter-zig" }
 
 [profile.release]
 opt-level = "s"

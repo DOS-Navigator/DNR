@@ -23,7 +23,8 @@ type
 
   TEnc = (enUtf8, enDos, enLatin);
 
-  TTok = (tkText, tkWord, tkString, tkNumber, tkComment);
+  { in the order of the document engine, see dngcode.pas }
+  TTok = (tkText, tkComment, tkString, tkNumber, tkWord, tkType, tkFunc, tkProp, tkTitle);
   TSpan = record P, L: Integer; T: TTok end;      { byte range, 1-based }
   TSpans = array of TSpan;
 
@@ -49,6 +50,7 @@ type
     Size: Int64;                   { size on disk; Raw may hold only its beginning }
     Lines: TStrings_;
     Count: Integer;
+    Rev: Integer;                  { another one after each change }
     CX, CY, AX, AY: Integer;       { caret and selection anchor; X in bytes }
     Kind: TKind;
     { Reads up to Max bytes and picks an encoding. }
@@ -64,6 +66,8 @@ type
     procedure Insert_(const S: AnsiString; Typing: Boolean);
     { Breaks the line that is being typed when it gets longer than this }
     procedure WrapTyped(Cols: Integer);
+    { These lines instead of as many from Y on. The caret stays at its letter }
+    procedure Change(Y: Integer; const N: TStrings_);
     procedure DelSel;
     procedure Undo;
     procedure Redo;
@@ -97,7 +101,7 @@ const
 
 implementation
 
-uses SysUtils, dngfont;
+uses SysUtils, Math, dngfont;
 
 { ---- characters --------------------------------------------------------- }
 
@@ -394,6 +398,7 @@ begin
   end;
   CX := 0; CY := 0; AX := 0; AY := 0;
   U := nil; UPos := 0; SavedAt := 0;
+  Inc(Rev);
 end;
 
 function TDoc.Load(const P: AnsiString; Max: Int64): Boolean;
@@ -435,6 +440,7 @@ begin
   if Eol = #13#10 then
     for I := 2 to Length(Raw) do
       if (Raw[I] = #10) and (Raw[I - 1] <> #13) then Exit('It mixes different line endings.');
+  if (Eol = #10) and (Pos(#13, Raw) > 0) then Exit('It mixes different line endings.');
 end;
 
 function TDoc.Stale: Boolean;
@@ -486,6 +492,7 @@ begin
   else if D < 0 then
     for I := L + NOld to Count - 1 do Lines[I + D] := Lines[I];
   Inc(Count, D);
+  Inc(Rev);
   for I := 0 to High(N) do Lines[L + I] := N[I];
 end;
 
@@ -605,6 +612,43 @@ begin
   Move_(Cut_, Y, True);
   Insert_(#10, False);
   if X < Cut_ then Move_(X, Y, False) else Move_(X - Cut_, Y + 1, False);
+end;
+
+procedure TDoc.Change(Y: Integer; const N: TStrings_);
+var
+  X0, Y0, X1, Y1, I: Integer;
+  Same: Boolean;
+
+  { Where a place is after the change. Something was put in or taken away in front of a piece that stayed,
+    and perhaps after it too: the place goes with the letter that it was before. }
+  function Moved(X, Line: Integer): Integer;
+  var
+    Old, New_: AnsiString;
+    At_, D, K: Integer;
+  begin
+    Result := X;
+    if (Line < Y) or (Line > Y + High(N)) or (X = 0) then Exit;
+    Old := Lines[Line]; New_ := N[Line - Y];
+    At_ := 0;
+    while (At_ < Length(Old)) and (At_ < Length(New_)) and (Old[At_ + 1] = New_[At_ + 1]) do Inc(At_);
+    { the shorter one goes on in the longer one, D bytes later }
+    K := Min(Length(Old), Length(New_)) - At_;
+    D := 0;
+    while (D < Abs(Length(Old) - Length(New_))) and
+          not ((K = 0) or (Length(New_) > Length(Old)) and CompareMem(@Old[At_ + 1], @New_[At_ + D + 1], K) or
+               (Length(New_) < Length(Old)) and CompareMem(@New_[At_ + 1], @Old[At_ + D + 1], K)) do Inc(D);
+    if X >= At_ then
+      if Length(New_) > Length(Old) then Result := X + D else Result := Max(At_, X - D);
+    Result := Min(Result, Length(New_));
+  end;
+
+begin
+  Same := True;
+  for I := 0 to High(N) do if N[I] <> Lines[Y + I] then Same := False;
+  if Same then Exit;
+  X0 := Moved(AX, AY); Y0 := AY; X1 := Moved(CX, CY); Y1 := CY;
+  Replace(Y, Length(N), N, X1, Y1, False);
+  AX := X0; AY := Y0;
 end;
 
 procedure TDoc.DelSel;

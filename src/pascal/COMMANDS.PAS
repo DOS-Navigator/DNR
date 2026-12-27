@@ -426,6 +426,10 @@ CONST
   cmLoadXlatTable   = 12182;
   cmAdvancePortSetup= 12183;
   cmNavyLinkSetup   = 12184;
+    cmCodeList        = 12185;  { Tree-sitter }
+    cmPickMore        = 12186;
+    cmPickLess        = 12187;
+    cmComment         = 12188;
 
   cmCopyUnselect = 10001;
   cmRereadDir    = 10004;

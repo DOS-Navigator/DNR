@@ -15,6 +15,7 @@ import email.policy
 import http.server
 import json
 import os
+import random
 import re
 import shutil
 import signal
@@ -33,6 +34,7 @@ import mailserver
 import offices
 import pdfs
 import pictures
+import programs
 import songs
 from pictures import BLACK, BLUE, GREEN, RED, WHITE
 
@@ -692,9 +694,9 @@ class Editor(Case):
         (self.l / "f.txt").write_text("mine")
         # the change must come from outside while the editor is open
         p = subprocess.Popen([str(DN), "--gui", "--headless", "900x600", str(self.l), str(self.r), "--script",
-                              "down", "f4", "text:X", "pause:1200", "f2", "expect:overlay=confirm", "enter",
+                              "down", "f4", "text:X", "pause:4000", "f2", "expect:overlay=confirm", "enter",
                               "expect:modified=1", "f2", "r", "expect:modified=0"], stdout=subprocess.PIPE)
-        time.sleep(0.6)
+        time.sleep(2)
         (self.l / "f.txt").write_text("somebody else")
         out = p.communicate(timeout=30)[0]
         self.assertEqual(p.returncode, 0, out)
@@ -1446,19 +1448,22 @@ class GuiOffice(Office):
 
 class Screen:
     """What a terminal shows after the output it was fed. dn sends only the cells that change, so a word on
-    the screen need not be a word in the output. Colours are ignored."""
+    the screen need not be a word in the output."""
 
     CODE = re.compile(r"\x1b\[([0-?]*)[ -/]*([@-~])|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[^\[\]]|[^\x1b]")
 
     def __init__(self, rows=30, cols=100):
         self.rows, self.cols, self.y, self.x, self.rest = rows, cols, 0, 0, ""
         self.cells = [[" "] * cols for _ in range(rows)]
+        self.pen, self.pens = "", {}    # the last colour code, and the one of each cell
 
     def feed(self, text):
         text, i = self.rest + text, 0
         while m := self.CODE.match(text, i):
             i = m.end()
-            if m[2]:
+            if m[2] == "m":
+                self.pen = m[1]
+            elif m[2]:
                 if re.fullmatch("[0-9;]*", m[1]):
                     self.code(m[2], [int(n or 0) for n in m[1].split(";")])
             elif len(m[0]) == 1:
@@ -1480,6 +1485,7 @@ class Screen:
                 self.x = 0
                 self.put("\n")
             self.cells[self.y][self.x] = ch
+            self.pens[self.y, self.x] = self.pen
             self.x += 1
 
     def code(self, kind, n):
@@ -1503,6 +1509,13 @@ class Screen:
             for i in range(at if n[0] == 0 else lo, at + 1 if n[0] == 1 else hi):
                 self.cells[i // self.cols][i % self.cols] = " "
         self.y, self.x = min(max(self.y, 0), self.rows - 1), min(max(self.x, 0), self.cols)
+
+    def colour(self, word):
+        """How the first letter of this word looks; None when it is not there"""
+        for y, row in enumerate(str(self).split("\n")):
+            if word in row:
+                return self.pens.get((y, row.index(word)))
+        return None
 
     def __str__(self):
         return "\n".join("".join(r).rstrip() for r in self.cells)
@@ -2725,6 +2738,345 @@ class TuiSongs(InTerminal, Songs):
         (self.l / "3.txt").write_text("words")
         s = self.open_("\x1b[23;5~", "There is no music in this folder", name="3")
         s.send("\x1b")
+
+class Code(Case):
+    """Program text in the editors. The document engine reads it, so dn needs that."""
+
+    PROGRAM = "unit U;\n\ninterface\n\nimplementation\n\nfunction One(A: Integer): Integer;\nbegin\n  if A > 1 then\n    Result := A + 2;\nend;\n\n" \
+              "{ of two }\nprocedure Two;\nbegin\n  One(3);\nend;\n\nend.\n"
+
+    def setUp(self):
+        super().setUp()
+        if "tree-sitter" not in subprocess.run([str(DN), "--licenses"], capture_output=True, timeout=60).stdout.decode("utf-8", "replace").lower():
+            self.assertFalse(os.environ.get("DNR_REQUIRE_TOOLS"), "this dn does not know programs")
+            self.skipTest("this dn was built without its document engine")
+
+    def program(self, text=PROGRAM, name="z.pas"):
+        (self.l / name).write_bytes(text.encode())
+        return self.l / name
+
+    def text(self, name="z.pas"):
+        return (self.l / name).read_bytes().decode()
+
+
+def coloured(e, text, first=0, count=10000):
+    """The coloured parts of a text, as {"word:begin", ...}"""
+    out = []
+    for line, spans in zip(text.split("\n")[first:], e.ask("code-lines", first, count).decode().split("\n")):
+        v, raw = [int(x) for x in spans.split()], line.encode()
+        for at, size, kind in zip(v[::3], v[1::3], v[2::3]):
+            assert 0 <= at < at + size <= len(raw), (line, spans)
+            out.append("%s:%s" % (programs.COLOURS[kind], raw[at:at + size].decode()))
+    return out
+
+
+def defined(e):
+    return [tuple(x.split(" ", 3)) for x in e.ask("code-list").decode().splitlines()]
+
+
+class CodeEngine(Code):
+    def test_languages(self):
+        with Engine() as e:
+            for name, language, text, colours, names in programs.SAMPLES:
+                about = e.ask("code-open", name, text).decode().split("\n")
+                self.assertEqual((name, about[0]), (name, "language " + language))
+                got = coloured(e, text)
+                # a colour may cover some more, such as the quotes
+                missing = [c for c in re.split(r" (?=(?:%s):)" % "|".join(programs.COLOURS), colours)
+                           if not any(g.startswith(c.split(":")[0]) and c.split(":", 1)[1] in g for g in got)]
+                self.assertEqual((name, missing), (name, []), got)
+                if names is not None:
+                    self.assertEqual((name, ", ".join(x[2] + " " + x[3] for x in defined(e))), (name, names))
+
+    def test_comment_marks(self):
+        with Engine() as e:
+            for name, mark, end in (("a.c", "//", ""), ("a.py", "#", ""), ("a.html", "<!--", "-->"), ("a.css", "/*", "*/"), ("a.sql", "--", ""), ("a.json", "", "")):
+                self.assertEqual(e.ask("code-open", name, "").decode().split("\n")[1:3], ["mark " + mark, "end " + end])
+            for name in ("a.xyz", "a", ""):
+                self.assertEqual(e.send("code-open", name, "x")[0], False, name)
+            self.assertEqual(e.send("code-lines", 0, 1)[0], False)
+
+    def test_changes(self):
+        """After any change the colours are those of a text that is read as a whole."""
+        rnd = random.Random(5)
+        words = ["begin", "end;", "{", "}", "'", "// x", "function F: T;", "", "  x := 1;", "\u0434\u0430", "type T = class end;"]
+        for name in ("a.pas", "a.md", "a.py"):
+            lines = [rnd.choice(words) for _ in range(40)]
+            with Engine() as e, Engine() as whole:
+                e.ask("code-open", name, "\n".join(lines))
+                for turn in range(60):
+                    at = rnd.randrange(len(lines) + 1)
+                    count = min(rnd.randrange(4), len(lines) - at)
+                    fresh = [rnd.choice(words) for _ in range(rnd.randrange(4))]
+                    if len(lines) - count + len(fresh) < 1:
+                        continue
+                    last = at + count == len(lines)
+                    if last and at > 0:
+                        at, count, fresh = at - 1, count + 1, [lines[at - 1]] + fresh
+                    lines[at:at + count] = fresh
+                    e.ask("code-edit", at, count, "\n".join(fresh) + ("" if last or not fresh else "\n"))
+                    if turn % 5 == 0:
+                        text = "\n".join(lines)
+                        whole.ask("code-open", name, text)
+                        self.assertEqual((name, turn, coloured(e, text)), (name, turn, coloured(whole, text)))
+                        self.assertEqual(defined(e), defined(whole))
+
+    def test_pieces(self):
+        text = "int f(int a) {\n  return g(a, 1);\n}\n"
+        with Engine() as e:
+            e.ask("code-open", "a.c", text)
+            place, seen = (1, 11, 1, 11), []
+            for _ in range(20):
+                good, new = e.send("code-around", *place)
+                if not good:
+                    self.assertEqual(place, (0, 0, 3, 0))
+                    break
+                new = tuple(int(x) for x in new.split())
+                self.assertTrue(new[:2] <= place[:2] and new[2:] >= place[2:], (place, new))
+                place = new
+                rows = text.split("\n")[place[0]:place[2] + 1]
+                rows[-1] = rows[-1][:place[3]]
+                rows[0] = rows[0][place[1]:]
+                seen.append("\n".join(rows))
+            for want in ("a", "(a, 1)", "g(a, 1)", "return g(a, 1);", "{\n  return g(a, 1);\n}"):
+                self.assertIn(want, seen)
+
+    def test_no_text_ends_it(self):
+        rnd = random.Random(7)
+        with Engine() as e:
+            for name, _, text, _, _ in programs.SAMPLES:
+                raw = bytearray(text.encode() * 4)
+                for _ in range(3):
+                    for _ in range(6):
+                        raw[rnd.randrange(len(raw))] = rnd.choice(b"\0\x01(){}[]<>\"'`\\ \n\xd0\xff#*/")
+                    for t in (raw.decode("utf-8", "replace"), raw.decode("latin-1")[:rnd.randrange(len(raw))]):
+                        if not e.send("code-open", name, t)[0]:
+                            continue    # its first line does not say any more what it is
+                        e.ask("code-lines", 0, 1000)
+                        e.ask("code-list")
+                        e.send("code-around", 1, 3, 2, 1)
+            for t in ("(" * 100000, "{" * 20000 + "\n" * 5, "a " * 200000, "\n" * 200000, "'" * 50001):
+                for name in ("a.c", "a.pas", "a.md"):
+                    t0 = time.monotonic()
+                    e.ask("code-open", name, t)
+                    e.ask("code-lines", 0, 60)
+                    e.ask("code-list")
+                    self.assertLess(time.monotonic() - t0, 20, (name, t[:9]))
+            # whatever was asked, the engine is there for the next one
+            self.assertIn(b"Pascal", e.ask("code-open", "a.pas", "begin end."))
+
+
+class GuiCode(Code):
+    def code(self, *steps, name="z.pas"):
+        return self.gui("text:" + name, "f4", "wait", *steps)
+
+    def test_colours(self):
+        self.program()
+        s = self.code("dump", "f7", "text:procedure Two", "enter", "home", "text:// ", "wait")
+        self.assertEqual((s["screen"], s["language"]), (["edit"] * 2, ["Pascal"] * 2))
+        self.assertIn("7 word:function func:One type:Integer type:Integer", s["code"])
+        self.assertIn("16 func:One number:3", s["code"])
+        self.assertIn("14 word:procedure func:Two", s["code"])
+        self.assertIn("14 comment:// procedure Two;", s["code"])
+
+    def test_in_the_preview(self):
+        self.program()
+        s = self.gui("text:z.pas", "f9", "wait")
+        self.assertEqual((s["screen"], s["language"]), (["panels"], ["Pascal"]))
+        self.assertIn("7 word:function func:One type:Integer type:Integer", s["code"])
+
+    def test_definitions(self):
+        self.program()
+        s = self.code("ctrl+end", "alt+f1", "wait", "dump", "text:on", "dump", "enter", "dump", "alt+f1", "wait", "text:nothing", "dump", "enter")
+        self.assertEqual(s["choice"], ["One 7 function", "Two 14 function [here]", "One 7 function [here]"])
+        self.assertEqual((s["overlay"], s["line"][2:]), (["heads", "heads", "none", "heads", "none"], ["7", "7", "7"]))
+        s = self.gui("text:z.pas", "f3", "wait", "alt+f1", "wait", "down", "enter")
+        self.assertEqual((s["screen"], s["line"]), (["view"], ["14"]))
+
+    def test_go_to_line(self):
+        self.program()
+        s = self.code("ctrl+l", "text:9:6", "enter", "dump", "ctrl+l", "text:0", "enter", "dump", "esc", "ctrl+l", "text:999", "enter")
+        self.assertEqual((s["line"], s["column"]), (["9", "9", "20"], ["6", "6", "1"]))
+        self.assertIn("1 to 20", s["error"][0])
+
+    def test_pieces(self):
+        self.program()
+        s = self.code("ctrl+l", "text:10:15", "enter", *["alt+up", "wait", "dump"] * 6, "alt+down", "dump", "alt+down", "text:x", "alt+down", "dump")
+        got = s["picked"]
+        self.assertIn("A + 2", got[:6])
+        self.assertTrue(all(len(a) < len(b) for a, b in zip(got, got[1:6])), got)
+        self.assertEqual((got[6], got[7]), (got[4], ""))
+        t0 = time.monotonic()
+        s = self.code("ctrl+a", *["alt+up", "wait"] * 3, "dump", "alt+down")
+        self.assertLess(time.monotonic() - t0, 10, "nothing is larger than everything")
+        self.assertEqual(len(s["picked"][0]), len(self.PROGRAM))
+
+    def test_comment(self):
+        p = self.program()
+        self.code("ctrl+l", "text:7", "enter", *["shift+down"] * 4, "wait", "ctrl+/", "f2")
+        lines = self.PROGRAM.split("\n")
+        self.assertEqual(self.text().split("\n"), lines[:6] + ["// " + x for x in lines[6:10]] + lines[10:])
+        s = self.code("ctrl+l", "text:7", "enter", *["shift+down"] * 4, "wait", "ctrl+/", "f2", "ctrl+/", "ctrl+z", "dump")
+        self.assertEqual((p.read_bytes().decode(), s["modified"][0]), (self.PROGRAM, "0"))
+        self.program("a {\n  color: red\n}\n", "z.css")
+        self.code("down", "ctrl+/", "f2", name="z.css")
+        self.assertEqual(self.text("z.css"), "a {\n  /* color: red */\n}\n")
+        # the place stays with its letter, also when something is put in after it
+        self.program("/* \u00e9\u00e9 */\n", "z.css")
+        self.code("right", "right", "right", "right", "right", "ctrl+/", "text:x", "f2", name="z.css")
+        self.assertEqual(self.text("z.css"), "\u00e9\u00e9x\n")
+        self.program("  \u00e9\u00e9\n", "z.css")
+        self.code("end", "left", "ctrl+/", "text:x", "f2", name="z.css")
+        self.assertEqual(self.text("z.css"), "  /* \u00e9x\u00e9 */\n")
+        self.program('{ "a": 1 }\n', "z.json")
+        self.assertIn("no comments", self.code("ctrl+/", name="z.json")["message"][0])
+
+    def test_mixed_line_ends(self):
+        for text in ("a\nb\r\nc\n", "a\r\nb\nc\r\n", "a\rb"):
+            p = self.program(text)
+            s = self.code("text:x", "f2", "dump")
+            self.assertEqual((s["screen"][0], p.read_bytes()), ("view", text.encode()))
+            self.assertIn("mixes different line endings", s["message"][0])
+
+    def test_unknown(self):
+        self.program("words\n", "z.xyz")
+        s = self.code("dump", "alt+f1", "wait", "dump", "alt+up", "wait", "ctrl+/", name="z.xyz")
+        self.assertNotIn("language", s)
+        self.assertEqual((s["screen"], s["overlay"][-1]), (["edit"] * 3, "none"))
+        self.assertIn("does not know the language", s["message"][1])
+
+    def test_large(self):
+        """What is typed in a large file does not wait for the colours."""
+        self.program("".join("procedure P%d;\nbegin\n  X(%d);\nend;\n\n" % (i, i) for i in range(20000)))
+        t0 = time.monotonic()
+        s = self.code("ctrl+end", *["text:x"] * 50, "wait", "dump", "alt+f1", "wait")
+        self.assertLess(time.monotonic() - t0, 25)
+        self.assertEqual((s["line"][0], len(s["choice"])), ("100001", 20000))
+        # nobody waits any more for what was asked before the text changed
+        s = self.code("alt+up", "text:abc", "wait", "dump", "alt+up", "wait", "dump")
+        self.assertEqual(s["picked"][0], "")
+        self.assertIn("abc", s["picked"][1])
+
+
+class TuiKeeps(InTerminal, Code):
+    """What the terminal's editor does not show of a file is still there after saving."""
+
+    def edit(self, data, *keys, name="z.mk"):
+        for p in (self.l / "3.txt", self.l / name):
+            p.unlink(missing_ok=True)
+        p = self.l / name
+        p.write_bytes(data)
+        p.chmod(0o755)
+        s = self.open_(F4, "Edit - ", "F2 Save", name="z")
+        for k in keys:
+            s.send(k)
+            s.drain(0.3)
+        s.send(F2)
+        s.drain(0.6)
+        return s, p
+
+    LONG = b"long " + b"\tword  " * 90
+    MAKE = b"CC = gcc  \nall: a.o\n\t$(CC) -o $@ \t $^\n\t@echo x\n" + LONG + b"\n \t mixed\r\n\n\nend"
+
+    def test_only_what_was_changed(self):
+        s, p = self.edit(self.MAKE, END, "x")
+        self.assertEqual(p.read_bytes(), self.MAKE.replace(b"gcc  \n", b"gccx\n"))
+        if not WIN:
+            self.assertEqual(p.stat().st_mode & 0o777, 0o755)
+        # the next line gets a tab in front as its neighbours, and one that is put in too
+        s.send(DOWN + DOWN + END + "y" + "\r" + "z")
+        s.drain(0.3)
+        s.send(F2)
+        s.drain(0.6)
+        self.assertIn(b"$^y\n\tz\n\t@echo x\n" + self.LONG + b"\n \t mixed\r\n\n\nend", p.read_bytes())
+
+    def test_ends(self):
+        for data, end in ((b"a\r\nb\r\n", b"\r\n"), (b"a\nb\n", b"\n"), (b"a\rb", b"\r")):
+            s, p = self.edit(data, END, "\r", "c")
+            self.assertEqual(p.read_bytes(), data.replace(b"a", b"a" + end + b"c", 1))
+            s.close()
+
+    def test_many_lines(self):
+        data = b"a\n" + b"".join(b"%d\n" % i for i in range(20000))
+        s, p = self.edit(data, END, "x")
+        s.drain(2)
+        self.assertEqual(p.read_bytes(), b"ax" + data[1:])
+        s.close()
+        (self.l / "z.mk").write_bytes(data * 2)
+        s = self.open_(F4, "This file has 40002 lines", name="z")
+        s.send("\r")
+        s.until(lambda: s.shows("F10") and not s.shows("40002"))
+        self.assertEqual(p.read_bytes(), data * 2)
+
+    def test_long_lines(self):
+        s, p = self.edit(self.LONG + b"\nshort\n", "x")
+        s.until("longer than 254")
+        s.send("\x1b")
+        s.drain(0.4)
+        self.assertEqual(p.read_bytes(), self.LONG + b"\nshort\n")
+        s.send(F2)
+        s.until("longer than 254")
+        s.send("\r")
+        s.drain(0.6)
+        self.assertGreater(p.read_bytes().count(b"\n"), 2)
+
+
+class TuiCode(InTerminal, Code):
+    ALT_F1, UP, DOWN, COMMENT = "\x1b[1;3P", "\x1b[1;3A", "\x1b[1;3B", "\x1f"
+
+    def edit(self, text=Code.PROGRAM, name="z.pas"):
+        (self.l / "3.txt").unlink(missing_ok=True)
+        self.program(text, name)
+        return self.open_(F4, "Edit - ", "F2 Save", name=name.split(".")[0])
+
+    def test_definitions(self):
+        s = self.edit()
+        s.send(self.ALT_F1)
+        s.until(lambda: s.shows("Definitions", "One", "Two", "function"))
+        s.send("tw")
+        s.until(lambda: s.shows("Two") and not re.search(r"One +function", str(s.screen)))
+        s.send("\r")
+        s.until("14:1 [")
+        s.send("\x0c")
+        s.until("umber")
+        s.send("7\r")
+        s.until("7:1 [")
+
+    def test_comment_and_undo(self):
+        s = self.edit()
+        s.send("\x1b[B" * 6)
+        s.until("7:1 [")
+        s.send(self.COMMENT)
+        s.until("// function One")
+        s.send(self.COMMENT)
+        s.until(lambda: not s.shows("// function One"))
+        # the whole function, and back
+        for _ in range(3):
+            s.send(self.UP)
+        s.send(self.COMMENT)
+        s.until(lambda: s.shows("// begin", "//   if A > 1"))
+        s.send(F2)
+        s.drain(0.5)
+        self.assertIn("\n// function One(A: Integer): Integer;\n// begin\n//   if A > 1 then\n//     Result := A + 2;\n// end;\n\n{ of two }", self.text().replace("\r", ""))
+        s.send("\x1b\x7f")
+        s.until(lambda: not s.shows("// begin"))
+        s.send(F2)
+        s.drain(0.5)
+        self.assertEqual(self.text().replace("\r", ""), self.PROGRAM)
+
+    def test_unknown(self):
+        s = self.edit("words\n", "z.xyz")
+        s.send(self.ALT_F1)
+        s.until("does not know the language")
+        s.send("\r")
+        s.until(lambda: not s.shows("does not know the language"))
+
+    def test_colours(self):
+        s = self.edit()
+        s.until(lambda: s.screen.colour("function One") not in (None, s.screen.colour("A > 1")))
+        self.assertNotEqual(s.screen.colour("{ of two }"), s.screen.colour("One(3)"))
+        self.assertNotEqual(s.screen.colour("begin"), s.screen.colour("Result"))
+
 
 if __name__ == "__main__":
     DN = find_binary()

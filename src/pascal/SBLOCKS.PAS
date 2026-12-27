@@ -243,6 +243,7 @@ end;
 procedure TStdCollector.AddStr;
 begin
   Collection^.Insert(NewStr(S));
+  Count := Collection^.Count;
 end;
 
 procedure TStdCollector.SwapItems;
