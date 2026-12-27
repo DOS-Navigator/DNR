@@ -130,6 +130,27 @@ An Excel file shows its sheets. The line above the cells tells all about the cho
 
 The [README](../README.md#word-excel-and-powerpoint) has the limits.
 
+## Pictures
+
+**F3** shows a picture, and the arrows go through the others of the folder. **F4** opens the list of changes. The preview (**F9**) shows pictures as well.
+
+![Cutting out a part of a picture](images/gui-picture.png)
+
+| Key | Action | Key | Action |
+| :--- | :--- | :--- | :--- |
+| Left, Right, Space | Previous, next picture | F4 | Changes: cut out, size, light, grey, mirror |
+| Home, End | First, last picture | Ctrl+Left, Ctrl+Right | Turn |
+| Ctrl+=, Ctrl+- or +, - | Larger, smaller | Ctrl+Z, Ctrl+Y | Undo, redo |
+| Ctrl+0, Ctrl+1 or 0, 1 | Fit the window, true size | F2, Shift+F2 | Save, save as |
+| Arrows, when it is larger than the window | Move it | F8 | Background: plain, white or black |
+| Enter | Stop or play a moving picture | Esc | Close |
+
+To cut out a part, move the frame with the arrows, and change its size with **Shift** and the arrows. **Ctrl** makes steps of one pixel. **Enter** cuts it out. For brightness, contrast and colour, **Up** and **Down** choose, **Left** and **Right** change, **Enter** keeps it.
+
+With the mouse, the wheel goes to the next picture, or with **Ctrl** makes it larger. Dragging moves a large picture, or draws the frame.
+
+The [README](../README.md#pictures) has the formats and limits.
+
 ## Themes and size
 
 **Ctrl+F9** changes the theme: Night Watch, Paper Chart, Classic Blue (the colours of DN 1.51) and High Contrast. The accent colour has one meaning everywhere: you are here. `dn --selftest` checks that text in every theme meets the WCAG AA contrast ratio.

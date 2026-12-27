@@ -25,6 +25,7 @@ One file is two programs: `dn` is the classic terminal interface and `dn --gui` 
 - **Mail** in both interfaces: read, search, answer and send with files, with Himalaya built in, see [below](#mail).
 - **PDF documents** in both interfaces: read them, and join, move, turn, delete and copy out pages, with PDFium built in, see [below](#pdf-documents).
 - **Word, Excel and PowerPoint files** in both interfaces, new and old formats, without Office, see [below](#word-excel-and-powerpoint).
+- **Pictures** in both interfaces: look at them, cut, resize, turn and correct them, also in a terminal, see [below](#pictures).
 - **Cross-Platform & Architecture-Agnostic (`src/pascal/DNPLAT.PAS`)**:
   - **Windows** (`x86_64` / `i386` / `aarch64`): native Win32/Win64 Console API (`WriteConsoleOutputW` with Unicode CP437/CP866 glyph rendering, `ReadConsoleInputA` keyboard + mouse + wheel + resize, 64-bit `GetDiskFreeSpaceExA`, Win32 clipboard).
   - **Unix / Linux / macOS / FreeBSD** (`x86_64` / `aarch64` / any FPC target): raw `termios` VT100/xterm/kitty keyboard & SGR 1006 mouse + wheel + resize (`SIGWINCH` / `TIOCGWINSZ`), UTF-8 ANSI SGR alternate-screen differential renderer with zero `ncurses` dependency. On Linux, FPC produces a **statically linked ELF binary** (`ldd`: `not a dynamic executable`).
@@ -235,6 +236,27 @@ Word and PowerPoint files become pages and have the keys of [PDF documents](#pdf
 - The pages look much like in Office, but lines and pages may break at other places. Charts, diagrams and shapes show their words, and pictures in the formats EMF, WMF and TIFF show their names. An old `.doc` shows few of its fonts and styles, with its pictures at the end.
 - A sheet shows the text, colours and results that the file holds. Nothing is calculated. A formula that was saved without a result shows itself, and dates are always written like 2026-12-27.
 - Files protected by a password cannot be opened, and neither can RTF and OpenDocument files.
+
+### Pictures
+
+![Cutting out a part of a picture](docs/images/gui-picture.png)
+
+**F3** shows a picture and **F4** changes it, in the terminal and in the window. A terminal shows two pixels in each character cell, in as many colours as it has: 16 million, 256 or 16. The formats are PNG, JPEG, GIF, WebP, TIFF, BMP, ICO, SVG, TGA, PNM, QOI, DDS and HDR, read by [image](https://github.com/image-rs/image) and [resvg](https://github.com/linebender/resvg), which are linked into `dn` itself.
+
+| | Key |
+| :--- | :--- |
+| Previous or next picture of the folder | Left, Right, Space |
+| Larger, smaller, fit, true size | +, -, 0, 1 |
+| Cut out a part, size, light and colour, grey, mirror | F4 |
+| Turn | Ctrl+Left, Ctrl+Right |
+| Undo, redo | Ctrl+Z, Ctrl+Y |
+| Save, save under another name or in another format | F2, Shift+F2 |
+| Background | F8 |
+
+- The file changes only when you save. The date, place and camera in a JPEG, PNG or WebP photo stay in it, and a photo that was held upright is saved upright.
+- `dn` writes PNG, JPEG, WebP without loss, GIF, TIFF, BMP, ICO, TGA, PNM and QOI, with 8 bits for each colour. Before anything would be lost, such as the other pages of a TIFF, it asks. A moving picture can be saved only as GIF.
+- An SVG is drawn sharp at any size, and saved as pixels when it is changed. It cannot load other files.
+- AVIF, HEIC, JPEG XL and the raw files of cameras are not read.
 - The fonts inside \dn\ have Latin, Greek and Cyrillic letters. Others, like Arabic and Chinese, appear as \?\ on the pages. The terminal shows the letters of its code page, as with mail.
 
 ---
