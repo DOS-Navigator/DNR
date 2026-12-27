@@ -53,6 +53,13 @@ var
 begin
   if (CdDoc <> nil) and (Doc <> nil) and (Screen in [scView, scEdit]) and not Hex then
   begin
+    { who types on or goes elsewhere does not want it any more }
+    if CdAsked and (CdRev <> Doc.Rev) then CdAsked := False;
+    if CdPicking and ((CdRev <> Doc.Rev) or (CdAX <> Doc.AX) or (CdAY <> Doc.AY) or (CdCX <> Doc.CX) or (CdCY <> Doc.CY)) then
+    begin
+      CdPicking := False;
+      CdDoc.Forget;
+    end;
     if CdDoc.Tick(Doc.Lines, Doc.Count, Doc.Rev, VTop, VRows + 1) then Dirty := True;
     if CdDoc.Off or CdDoc.Asked and not CdDoc.Known then
     begin
@@ -188,7 +195,7 @@ begin
   begin
     if (CdDoc = nil) or CdDoc.Off or CdDoc.Asked and not CdDoc.Known then CodeUnknown
     else if CdDoc.ListOk then CodeHeads
-    else begin CdDoc.WantList; CdAsked := True end;
+    else begin CdDoc.WantList; CdAsked := True; CdRev := Doc.Rev end;
   end
   else if (K = Ord('L')) and (M = kmCtrl) then
     Ask(prLine, 'Go to line', '1 to ' + IntToStr(Doc.Count) + '. With a column: 120:5', 'Go', IntToStr(Doc.CY + 1))
@@ -210,6 +217,7 @@ begin
   Doc.SelRange(X0, Y0, X1, Y1);
   CdDoc.AskAround(Y0, X0, Y1, X1);
   CdPicking := True;
+  CdRev := Doc.Rev; CdAX := Doc.AX; CdAY := Doc.AY; CdCX := Doc.CX; CdCY := Doc.CY;
 end;
 
 procedure TApp.PickLess;

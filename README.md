@@ -298,8 +298,10 @@ Word and PowerPoint files become pages and have the keys of [PDF documents](#pdf
 
 - The name of a file says what language it is, or its first line in a script without a name ending.
 - Code inside a Markdown or HTML file, and scripts and styles in a page, have the colours of their own language.
+- Saving changes only the lines that you changed. The others stay as they were to the last byte, with their tabs, line ends and blanks, and a script that can be run stays one.
 - A text of more than 6 MB is shown without this. Typing never waits for the colours.
 - Perl, Scala and Haskell are not among the languages. The window still colours a few others, such as Perl, in a simple way.
+- The editor in the terminal holds lines of 254 letters and up to 25,000 of them. It asks before it breaks a longer line that you changed, and does not open a longer file.
 - The editor in the terminal shows a text in the letters of one code page, so words in UTF-8 that are not English look wrong there. The one in the window shows them right.
 
 ---

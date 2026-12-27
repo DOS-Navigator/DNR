@@ -226,7 +226,7 @@ CONST
     LM: '0';
     RM: '78';
     PM: '5';
-    NewLine: 0;
+    NewLine: {$IFDEF UNIX}2{$ELSE}0{$ENDIF};
     TabSize: '8'
   );
 
