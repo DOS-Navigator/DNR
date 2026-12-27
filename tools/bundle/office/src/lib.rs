@@ -1,5 +1,5 @@
 //! Word, Excel and PowerPoint files, pictures and music for the document engine of dn. office_oxide reads the
-//! files of Office, image and resvg read pictures, Symphonia reads songs.
+//! files of Office, image and resvg read pictures, Symphonia reads songs, Tree-sitter reads programs.
 //!
 //! Word documents and presentations are laid out as pages and handed to PDFium as a PDF in memory,
 //! so they are read like any PDF. A workbook is a grid of cells that dn draws itself. This is linked
@@ -34,8 +34,10 @@
 //!   write PATH KIND QUALITY FRAME   the kind is an extension, like png
 //!
 //!   music and what begins with music-   see music.rs. dnr_office_tick keeps the music going.
+//!   what begins with code-               see code.rs
 
 mod blocks;
+mod code;
 mod font;
 mod layout;
 mod music;
@@ -49,6 +51,7 @@ mod pulse;
 mod screen;
 mod sheets;
 mod song;
+mod tables;
 
 use std::cell::UnsafeCell;
 
@@ -67,6 +70,7 @@ unsafe impl<T> Sync for Only<T> {}
 
 static OPEN: Only<Open> = Only(UnsafeCell::new(Open::None));
 static PLAYER: Only<music::Player> = Only(UnsafeCell::new(music::Player::new()));
+static CODE: Only<Option<code::Code>> = Only(UnsafeCell::new(None));
 static ANSWER: Only<Vec<u8>> = Only(UnsafeCell::new(Vec::new()));
 
 fn open(path: &str, picture: &str, notes: &str) -> Result<(Open, String), String> {
@@ -100,6 +104,9 @@ fn answer(now: &mut Open, line: &str) -> Result<Vec<u8>, String> {
         let (o, reply) = open(s(1), s(2), s(3))?;
         *now = o;
         return Ok(reply.into());
+    }
+    if a[0].starts_with("code-") {
+        return code::ask(unsafe { &mut *CODE.0.get() }, a).map(String::into_bytes);
     }
     if a[0].starts_with("music") && a[0] != "music-cover" {
         return unsafe { &mut *PLAYER.0.get() }.ask(&a).map(String::into_bytes);

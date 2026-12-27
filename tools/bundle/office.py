@@ -1,7 +1,9 @@
-"""Word, Excel and PowerPoint files, pictures and music for the document engine of dn: office_oxide,
-image, resvg, Symphonia and office/src in one static library, which pdf.py puts into libdnrpdf.a. build.py calls build().
+"""Word, Excel and PowerPoint files, pictures, music and program text for the document engine of dn: office_oxide,
+image, resvg, Symphonia, Tree-sitter with grammars.py, and office/src in one static library, which pdf.py puts into libdnrpdf.a. build.py calls build().
 """
 from pathlib import Path
+
+import grammars
 
 HERE = Path(__file__).resolve().parent
 OXIDE, REPO, COMMIT = "0.1.17", "https://github.com/yfedoseev/office_oxide", "5f4ce46a4e66ea5159b0728d06936de287d507c6"
@@ -36,7 +38,7 @@ CHANGES = [
 FLAGS = "-Ztls-model=emulated"
 
 
-def build(name, t, zigexe, work, checkout, cargo):
+def build(name, t, zigexe, work, checkout, cargo, unpack):
     """The library for one platform, and the folders with its source and that of office_oxide"""
     base = work / f"office-{name}"
     oxide = checkout(REPO, COMMIT, base / "office_oxide")
@@ -48,7 +50,8 @@ def build(name, t, zigexe, work, checkout, cargo):
             raise SystemExit(f"office_oxide changed: look at {f}")
     crate, mine = base / "dnroffice", HERE / "office"
     (crate / "src").mkdir(parents=True, exist_ok=True)
-    files = {p.relative_to(mine): p.read_bytes() for p in (*mine.glob("Cargo.*"), *mine.glob("src/*.rs"))}
+    files = {p.relative_to(mine): p.read_bytes() for p in (*mine.glob("Cargo.*"), *mine.glob("src/*.rs"), *mine.glob("src/*.scm"))}
+    files[Path("src/tables.rs")] = (grammars.prepare(work, unpack, zigexe) / "tables.rs").read_bytes()
     for old in crate.glob("src/*.rs"):
         if old.relative_to(crate) not in files:
             old.unlink()

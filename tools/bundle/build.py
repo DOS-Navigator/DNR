@@ -37,6 +37,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import grammars
 import office
 import pdf
 
@@ -86,6 +87,7 @@ FILES = {
     f"fd-v{FD}-i686-pc-windows-msvc.zip":
         (FD_URL, "71f6a859426fa23807d3c962114ceef3e57a20db0b85669c3c5c1a514cd67651"),
 }
+FILES.update(grammars.FILES)
 
 
 class T:
@@ -781,9 +783,9 @@ def build(name):
     only = os.environ.get("DNR_ONLY", "").split()  # to try out one of them
     if not only or "pdf" in only:
         cxx = script(WORK / "cc" / (name + "++"), f'exec "{z}" c++ -target {t.zig} "$@"')
-        rust, crate, oxide = office.build(name, t, z, WORK, checkout, cargo)
+        rust, crate, oxide = office.build(name, t, z, WORK, checkout, cargo, unpack)
         terms = [(f"office_oxide {office.OXIDE}, under the MIT licence", office.REPO, [oxide / "LICENSE-MIT"]),
-                 *crates(crate, RUST_OWN.get(t.rust, t.rust), "")]
+                 *crates(crate, RUST_OWN.get(t.rust, t.rust), ""), *grammars.terms(WORK)]
         print(pdf.build(name, t.zig, z, cc, cxx, WORK, dst, checkout, licences, run, rust, terms), flush=True)
     for tool, make in (("fd", lambda o: build_fd(name, t, o, z)), ("tmsu", lambda o: build_tmsu(name, t, o, cc)),
                        ("exiftool", lambda o: build_exiftool(name, t, o, z)),

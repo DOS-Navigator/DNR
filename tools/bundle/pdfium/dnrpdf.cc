@@ -51,6 +51,9 @@
 //   music PATH and others        plays songs, see ../office/src/music.rs. "music-cover PATH" is
 //                                like picture. One engine does this all the time and others show
 //                                documents, so the music goes on.
+//   code-open NAME TEXT and others
+//                                colours and names in a program, see ../office/src/code.rs. They
+//                                have nothing to do with the document either.
 //   sheets, widths, cells, cell, look, copy, sum, edge
 //                                of a workbook, see ../office/src/lib.rs
 //
@@ -1394,7 +1397,7 @@ bool answer(const string& line) {
   string first = line.substr(0, line.find('\t'));
   if (first == "office") return do_office(line);
   if (first == "picture" || first == "music-cover") return do_picture(line);
-  if (first.compare(0, 5, "music") == 0) return ask_office(line, &out);
+  if (first.compare(0, 5, "music") == 0 || first.compare(0, 5, "code-") == 0) return ask_office(line, &out);
   if (picture && first != "open" && first != "new") return ask_office(line, &out);
   for (const char* v : kOffice)
     if (first == v) return sheets ? ask_office(line, &out) : fail("this is not a workbook");
