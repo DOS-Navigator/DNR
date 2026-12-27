@@ -2092,6 +2092,9 @@ begin
   end;
 end;
 
+var
+  ShiftMs: QWord = 0;                 { when a key was read }
+
 procedure UnixPumpInput;
 var
   B, B2: Byte;
@@ -2105,6 +2108,7 @@ begin
   while (UnixInLen > 0) and (KeyCount < EventQueueCap - 2) and (MouseCount < EventQueueCap - 2) do
   begin
     B := UnixInBuf[0];
+    ShiftMs := PlatGetTickMs;
 
     if B = 27 then { ESC or escape sequence }
     begin
@@ -2253,6 +2257,8 @@ begin
       end;
     end;
   end;
+  { nothing tells when Ctrl or Alt is let go }
+  if (CurShiftState <> 0) and (KeyCount = 0) and (PlatGetTickMs - ShiftMs >= 400) then CurShiftState := 0;
 end;
 
 procedure PlatInitEvents;
