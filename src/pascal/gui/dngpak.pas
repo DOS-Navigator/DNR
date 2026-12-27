@@ -286,6 +286,14 @@ begin
       Wipe(JoinPath(Base, L[I].Name));
 end;
 
+{ Makes room where a damaged copy is. Another dn may do the same at this moment, and have put a whole one
+  there since it was looked at, which must not be deleted: so it is moved first, and looked at again. }
+procedure SetAside(const Dir, Old: AnsiString);
+begin
+  if not DirExists_(Dir) or Whole(Dir) or not Rename_(Dir, Old, False) then Exit;
+  if not (Whole(Old) and Rename_(Old, Dir, False)) then Wipe(Old);
+end;
+
 function Unpack(P: TPak; const Base: AnsiString; out Dir, Why: AnsiString): Boolean;
 var
   Name, T: AnsiString;
@@ -302,7 +310,7 @@ begin
   Wipe(T);
   if not MakeDir(T) then begin Why := LastErr; Exit end;
   if not WriteOut(P, T, Why) then begin Wipe(T); Exit end;
-  if DirExists_(Dir) and not Whole(Dir) then Wipe(Dir);
+  SetAside(Dir, T + '.old');
   Tries := 0;
   while not Rename_(T, Dir, False) do
   begin
@@ -313,6 +321,7 @@ begin
     if Whole(Dir) then begin Wipe(T); Break end;
     if Tries > 15 then begin Wipe(T); Exit end;
     Sleep(200);
+    SetAside(Dir, T + '.old');
   end;
   Why := '';
   DropOld(P, Base, Name);
