@@ -422,8 +422,10 @@ impl Pulse {
             // and none plays faster than time goes: what is ahead of that is not known to the device yet
             let most = self.heard.0 + self.heard.1.elapsed().as_secs_f64() * 1.1 * self.rate;
             let (was, is) = (self.now(), (sent as f64 - waiting).clamp(0.0, most));
-            let back = was - is > self.rate / 20.0;
-            self.running = running && !self.paused && !back;
+            // all has left the queue: the device plays the rest, but goes on to tell of a rest when it is silence
+            let last = left <= 0 && sent == self.sent && !self.held;
+            let back = was - is > if last { 0.0 } else { self.rate / 20.0 };
+            self.running = last || running && !back;
             self.heard = (if back { was } else { is }, Instant::now());
         }
     }
