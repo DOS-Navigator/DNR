@@ -1,13 +1,15 @@
 {/////////////////////////////////////////////////////////////////////////
 //
-//  DOS Navigator Revived (DNR) - PDF documents in the terminal interface
+//  DOS Navigator Revived (DNR) - PDF, Word and PowerPoint in the terminal interface
 //
 //  F3 on a PDF reads it, F4 shows its pages as a list where they are marked,
 //  moved, turned and deleted like files in a panel. A terminal shows no
 //  pictures, so reading is about the text: in lines as long as the window, or
 //  where it stands on the page (F8). The work is done by TPdfDoc in dngpdf; the
 //  GUI uses it in the same way and has the same keys, so whatever changes here
-//  should change in dngpages.inc too.
+//  should change in dngpages.inc too. Pages that were made of a Word or
+//  PowerPoint file are read and copied, not changed. Excel files are shown by
+//  SHEETVW.PAS.
 //
 //  What was said about U8On and U8Off in TAGMETA.PAS is true here as well.
 //
@@ -17,7 +19,7 @@ unit PdfView;
 
 interface
 
-{ F3 or F4 on a PDF. False: it is to be shown like any other file }
+{ F3 or F4 on a PDF or an Office file. False: it is to be shown like any other file }
 function  CM_Pdf(AFP: Pointer; const Name: ShortString; Edit: Boolean): Boolean;
 { The files that are chosen in the panel, in one new document }
 procedure CM_PdfJoin(AFP: Pointer);
@@ -28,7 +30,7 @@ implementation
 uses
   { the views come last: both worlds have a TEvent and a TRect }
   SysUtils, dngfs, dngwin, dngtext, dngtool, dngjob, dngmail, dngpdf, Objects, Advance, DnHelp, Drivers, Views, Dialogs, DnApp,
-  DnMessages, Commands, FlPanelX, Drives, DnPlat, DnUtil, TagMeta, MailView;
+  DnMessages, Commands, FlPanelX, Drives, DnPlat, DnUtil, TagMeta, MailView, SheetVw;
 
 const
   hsPdfFind = 154;
@@ -109,6 +111,8 @@ type
     procedure MarkPages(On_: Boolean);
     procedure MovePages;
     procedure CopyOut;
+    procedure AsPdf;
+    function  NoEdit: Boolean;
     procedure Undo(Again: Boolean);
     function  AskFile(const ATitle, AButton: ShortString; const Was: AnsiString; Own: Boolean; out F: AnsiString): Boolean;
     function  SaveAs(Copy_: Boolean): Boolean;
@@ -228,6 +232,8 @@ begin
   Ready := True;
   SetLength(Mark, Pd.Pages);
   Heads := Pd.Outline;
+  { F4 asks for what is not possible here, but reading is }
+  if Pd.Office and Over then begin Over := False; NoEdit end;
 end;
 
 { ---- the text of the pages ---- }
@@ -695,6 +701,10 @@ begin
   if (I > High(Txt)) or not Txt[I].Have then Exit;
   T := ''; L := 0;
   while (L <= High(Txt[I].Lay.Lines)) and (Length(T) < W) do begin T := T + ' ' + Trim(Txt[I].Lay.Lines[L].Text); Inc(L) end;
+  { without the frames of tables: U+2500 to U+257F }
+  L := 1;
+  while L <= Length(T) - 2 do
+    if (T[L] = #$E2) and (T[L + 1] in [#$94, #$95]) then begin Delete(T, L, 2); T[L] := ' ' end else Inc(L);
   T := OneLine(T);
   while Pos('  ', T) > 0 do T := StringReplace(T, '  ', ' ', [rfReplaceAll]);
   T := Trim(T);
@@ -835,8 +845,16 @@ begin
   if Length(L) = 1 then Result := T8('page ', 'страница ') + IntToStr(L[0]) else Result := IntToStr(Length(L)) + T8(' pages', ' стр.');
 end;
 
+{ Tells why, and is always False }
+function TPdfView.NoEdit: Boolean;
+begin
+  Say(T8('Office files can be read here, but not changed', 'Файлы Office здесь можно читать, но не менять'));
+  Result := False;
+end;
+
 function TPdfView.MayEdit: Boolean;
 begin
+  if Pd.Office then Exit(NoEdit);
   Result := Pd.MayEdit;
   if not Result then Say(T8('The author of this document does not allow changes', 'Автор документа запретил изменения'), True);
 end;
@@ -1016,16 +1034,31 @@ var
   F, X: AnsiString;
 begin
   L := Chosen_;
-  if (L = nil) or not MayEdit then Exit;
+  if (L = nil) or not (Pd.Office or MayEdit) then Exit;
   F := PageList(L);
   if Length(F) > 24 then F := IntToStr(Length(L));
   if Length(L) = 1 then F := ' page ' + F else F := ' pages ' + F;
   if Pd.Path = '' then F := 'Pages' + F
-  else F := Copy(NameOf(Pd.Path), 1, Length(NameOf(Pd.Path)) - 4 * Ord(IsPdf(Pd.Path))) + F;
+  else F := ChangeFileExt(NameOf(Pd.Path), '') + F;
   F := Free_(JoinPath(Other, F + '.pdf'));
   if not AskFile(Tr('Copy ', 'Копировать: ') + ToDos(PagesText(L)), Tr('~T~o a new file', '~В~ новый файл'), F, False, X) then Exit;
   if Pd.Extract(L, X) then Say(T8('Copied ', 'Скопировано: ') + PagesText(L) + T8(' to ', ' в ') + NameOf(X))
   else Say(T8('Not written: ', 'Не записано: ') + Pd.Err, True);
+end;
+
+{ All pages of an Office file, as a PDF }
+procedure TPdfView.AsPdf;
+var
+  L: TPages;
+  X: AnsiString;
+  I: Integer;
+begin
+  L := nil;
+  SetLength(L, Pd.Pages);
+  for I := 0 to High(L) do L[I] := I + 1;
+  if not AskFile(Tr('Save as a PDF', 'Сохранить как PDF'), Tr('~F~ile', '~Ф~айл'),
+                 Free_(JoinPath(ParentOf(Pd.Path), ChangeFileExt(NameOf(Pd.Path), '.pdf'))), False, X) then Exit;
+  if Pd.Extract(L, X) then Say(T8('Saved ', 'Сохранён ') + NameOf(X)) else Say(T8('Not saved: ', 'Не сохранено: ') + Pd.Err, True);
 end;
 
 function TPdfView.SaveAs(Copy_: Boolean): Boolean;
@@ -1168,7 +1201,7 @@ begin
           Exit;
         end;
     end;
-  if K = kkF2 then begin if M = kmShift then SaveAs(False) else Save; Exit end;
+  if K = kkF2 then begin if Pd.Office then AsPdf else if M = kmShift then SaveAs(False) else Save; Exit end;
   if (K = kkF4) and (M = 0) then
   begin
     if not Over then begin Over := True; Cur := At_.Page end
@@ -1341,6 +1374,7 @@ begin
     if Pd.Poll(What, Good, R) then
     begin
       New_ := True;
+      if Good and (Pd.Sheets > 0) then begin Good := False; R := T8('this is a workbook', 'это книга Excel') end;
       if not Good then begin Problem := R; Leave end
       else if Pd.NeedPass then NeedPw := True
       else Opened;
@@ -1348,7 +1382,7 @@ begin
   end
   else if Pd.Gone then
   begin
-    Problem := T8('The PDF reader stopped. The file may be damaged.', 'Чтение PDF прервано. Возможно, файл повреждён.');
+    Problem := T8('The reader stopped. The file may be damaged.', 'Чтение прервано. Возможно, файл повреждён.');
     if Pd.Modified then Problem := T8('The PDF reader stopped, and your changes are lost.', 'Чтение PDF прервано, изменения потеряны.');
     Leave;
   end
@@ -1362,6 +1396,7 @@ begin
   U8Off;
   I := hcPdfRead;
   if Over then I := hcPdfPages;
+  if Pd.Office then if Over then I := hcOfficePages else I := hcOfficeRead;
   if I <> HelpCtx then begin HelpCtx := I; New_ := True end;
   if New_ then DrawView;
   if NeedPw then
@@ -1396,6 +1431,7 @@ begin
     if S <> '' then Other := FullPath(FromPanel(S), '');
     if not DirExists_(Other) then Other := Dir;
     Pd := TPdfDoc.Create;
+    WordPicture := T8('Picture', 'Рисунок'); WordNotes := T8('Notes', 'Заметки');
   end;
   U8Off;
 end;
@@ -1430,16 +1466,18 @@ end;
 
 function CM_Pdf(AFP: Pointer; const Name: ShortString; Edit: Boolean): Boolean;
 var
+  Kind: TDocKind;
   P: PFilePanelRoot absolute AFP;
   W: PPdfDlg;
   S: ShortString;
 begin
   Result := False;
-  U8On; Result := PdfHere and IsPdf(FromPanel(Name)); U8Off;
+  U8On; Kind := DocKind(FromPanel(Name)); Result := PdfHere and (Kind <> dkOther); U8Off;
   if not Result then Exit;
   { a program that was chosen for these files comes first }
   if Edit then begin if ExecExtFile('DN.EDT', Name, dlLoadingEditor) then Exit end
   else if ExecExtFile('DN.VWR', Name, dlLoadingViewer) then Exit;
+  if Kind = dkSheets then Exit(CM_Sheet(AFP, Name));
   W := New_(P);
   U8On;
   W^.View^.Over := Edit;

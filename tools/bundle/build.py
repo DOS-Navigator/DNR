@@ -14,7 +14,8 @@ ELinks    Built from source, without scripting. Its licence rules out OpenSSL, s
           elinks/ has the code to use Mbed TLS instead. It needs no other library.
 
 Himalaya  Built from source, with the parts that dn uses.
-PDFium    A library that is linked into dn, see pdf.py.
+PDFium    A library that is linked into dn, see pdf.py. It holds office_oxide too,
+          for Word, Excel and PowerPoint files, see office.py.
 
 Zig is the C compiler and linker for every target, so no SDK or sysroot is needed.
 Everything downloaded is pinned by SHA-256 or commit. ZIG and GO can name programs
@@ -36,6 +37,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import office
 import pdf
 
 HERE = Path(__file__).resolve().parent
@@ -306,30 +308,8 @@ RUST_DLLTOOL = """for a; do
     esac
 done
 exec "%s" dlltool "$@\""""
-# 32-bit Windows: Rust wants names without a leading underscore, and Zig always adds one. So each function gets an object
-# of its own here, with everything Windows needs to find it.
-RUST_DLLTOOL32 = r"""while [ $# -gt 0 ]; do
-    case "$1" in
-    -d) def=$2; shift ;;
-    -D) dll=$2; shift ;;
-    -l) lib=$2; shift ;;
-    esac
-    shift
-done
-t=$(mktemp -d) || exit 1
-n=0
-for f in $(grep -v "^EXPORTS" "$def"); do
-    case "$f" in *@*) echo "dlltool: $f is not a plain name" >&2; exit 1 ;; esac
-    n=$((n + 1))
-    printf '%%s\n' '.section .idata$2,"dw"' '.rva Llist' '.long 0, 0' '.rva Ldll' ".rva __imp_$f" \
-        '.section .idata$4,"dw"' 'Llist: .rva Lname' '.long 0' \
-        '.section .idata$5,"dw"' ".globl __imp_$f" "__imp_$f: .rva Lname" '.long 0' \
-        '.section .idata$6,"dw"' '.p2align 1' 'Lname: .short 0' ".asciz \"$f\"" \
-        '.section .idata$7,"dw"' "Ldll: .asciz \"$dll\"" > "$t/$n.s"
-    "%s" cc -target x86-windows-gnu -c "$t/$n.s" -o "$t/$n.o" || exit 1
-done
-rm -f "$lib" && "%s" ar rcs "$lib" "$t"/*.o
-s=$?; rm -r "$t"; exit $s"""
+# 32-bit Windows: Rust wants names without a leading underscore, and Zig always adds one
+RUST_DLLTOOL32 = """exec "%s" "%s" "$@\""""
 # Rust's start file for 32-bit Windows tells libgcc where the tables for unwinding are. The programs here end at a panic
 # instead, and Zig has no libgcc.
 NO_UNWIND = "void __register_frame_info(const void *a, void *b) {}\nvoid *__deregister_frame_info(const void *a) { return 0; }\n"
@@ -338,8 +318,8 @@ RUST_OWN = {"x86_64-pc-windows-msvc": "x86_64-pc-windows-gnu", "i686-pc-windows-
             "arm-unknown-linux-musleabihf": "armv7-unknown-linux-musleabihf"}
 
 
-def cargo(name, t, src, what, zigexe, *options):
-    """Builds the program what and returns where it is"""
+def cargo(name, t, src, what, zigexe, *options, flags="", result=None):
+    """Builds the program what, or the library result, and returns where it is"""
     rust = RUST_OWN.get(t.rust, t.rust)
     run(["rustup", "target", "add", rust], cwd=src)
     cc = script(WORK / "cc" / (name + "-rust"), RUST_CC % (zigexe, t.zig))
@@ -352,7 +332,7 @@ def cargo(name, t, src, what, zigexe, *options):
         env[var + "_RUSTFLAGS"] = "-C link-self-contained=no -C target-feature=+crt-static"
     elif "windows" in rust:
         lib = script(WORK / "cc" / (name + "-dlltool"),
-                     RUST_DLLTOOL32 % (zigexe, zigexe) if "i686" in rust else RUST_DLLTOOL % zigexe)
+                     RUST_DLLTOOL32 % (sys.executable, HERE / "coff.py") if "i686" in rust else RUST_DLLTOOL % zigexe)
         env[var + "_RUSTFLAGS"] = f"-C link-self-contained=no -C dlltool={lib}"
         if "i686" in rust:
             c = WORK / "cc/no-unwind.c"
@@ -360,9 +340,11 @@ def cargo(name, t, src, what, zigexe, *options):
             env[var + "_RUSTFLAGS"] += f" -C link-arg={c}"
     elif "apple" in rust:
         env[var + "_RUSTFLAGS"] = f"-C link-arg=-F{mac_stubs()}"
+    if flags:  # those that Rust still calls unstable
+        env.update({var + "_RUSTFLAGS": (env.get(var + "_RUSTFLAGS", "") + " " + flags).strip(), "RUSTC_BOOTSTRAP": "1"})
     run(["cargo", "build", "--release", "--locked", "--no-default-features", *options, "--target", rust], cwd=src, env=env,
         log=WORK / f"{what}-{name}.log")
-    return WORK / f"{what}-{name}" / rust / "release" / (what + t.exe)
+    return WORK / f"{what}-{name}" / rust / "release" / (result or what + t.exe)
 
 
 # ---- fd
@@ -799,7 +781,10 @@ def build(name):
     only = os.environ.get("DNR_ONLY", "").split()  # to try out one of them
     if not only or "pdf" in only:
         cxx = script(WORK / "cc" / (name + "++"), f'exec "{z}" c++ -target {t.zig} "$@"')
-        print(pdf.build(name, t.zig, z, cc, cxx, WORK, dst, checkout, licences, run), flush=True)
+        rust, crate, oxide = office.build(name, t, z, WORK, checkout, cargo)
+        terms = [(f"office_oxide {office.OXIDE}, under the MIT licence", office.REPO, [oxide / "LICENSE-MIT"]),
+                 *crates(crate, RUST_OWN.get(t.rust, t.rust), "")]
+        print(pdf.build(name, t.zig, z, cc, cxx, WORK, dst, checkout, licences, run, rust, terms), flush=True)
     for tool, make in (("fd", lambda o: build_fd(name, t, o, z)), ("tmsu", lambda o: build_tmsu(name, t, o, cc)),
                        ("exiftool", lambda o: build_exiftool(name, t, o, z)),
                        ("elinks", lambda o: build_elinks(name, t, o, z)),

@@ -679,6 +679,14 @@ const
     ('F8', 'Delete pages'), ('Ctrl+Left  Right', 'Turn pages'),
     ('Ctrl+Z  Ctrl+Y', 'Undo, redo'), ('F2', 'Save'),
     ('Shift+F2', 'Save under another name'), ('Esc', 'Back to reading'));
+  Book: array[0..12] of array[0..1] of AnsiString = (
+    ('Tab  Shift+Tab', 'Next or previous sheet'), ('Alt+F1', 'List of sheets'),
+    ('Ctrl+L', 'Go to a cell, B12 or B2:D9'), ('Ctrl+Up  Down', 'To the end of the filled cells'),
+    ('Ctrl+Home  End', 'First or last cell'), ('Shift+Up  Down', 'Choose cells, and see their sum'),
+    ('Ctrl+A', 'Choose the whole sheet'), ('Ctrl+C', 'Copy the chosen cells'),
+    ('Enter', 'Follow the link of the cell'), ('F7  Shift+F7', 'Find, find next'),
+    ('F8', 'White paper, or the colours of dn'), ('Ctrl+=  Ctrl+-', 'Larger or smaller'),
+    ('Esc', 'Close'));
 var
   R: TRect;
   G, I, X, Y, CW, Cols, ColN, H_, YTop, MaxY, Need: Integer;
@@ -730,10 +738,20 @@ var
     N: Integer;
   begin
     Fit_(High(Paper) + 1);
-    Title('In PDF documents');
+    Title('In PDF, Word and PowerPoint files');
     for N := 0 to High(Paper) do
       if Paper[N][0] = '' then begin Inc(Y, D(8)); Title('Their pages') end
       else Row(StringReplace(KeyName(Paper[N][0]), '  Ctrl+', KeyName('  Ctrl+'), []), Paper[N][1]);
+    Inc(Y, D(14));
+  end;
+
+  procedure Book_;
+  var
+    N: Integer;
+  begin
+    Fit_(Length(Book));
+    Title('In Excel files');
+    for N := 0 to High(Book) do Row(StringReplace(KeyName(Book[N][0]), '  Ctrl+', KeyName('  Ctrl+'), []), Book[N][1]);
     Inc(Y, D(14));
   end;
 
@@ -756,6 +774,7 @@ begin
   { what belongs to the screen one is on comes first }
   if Screen in [scMail, scWrite] then Mail_;
   if Screen = scPdf then Paper_;
+  if Screen = scSheet then Book_;
   Title('Moving around');
   for I := 0 to High(Basic) do Row(Basic[I][0], Basic[I][1]);
   Inc(Y, D(14));
@@ -772,6 +791,7 @@ begin
   end;
   if not (Screen in [scMail, scWrite]) then Mail_;
   if Screen <> scPdf then Paper_;
+  if Screen <> scSheet then Book_;
   if Y > MaxY then MaxY := Y;
   { never scroll past the end }
   if (HelpTop > 0) and (MaxY < R.Y + R.H - D(60)) then Dec(HelpTop);
