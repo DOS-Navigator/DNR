@@ -67,6 +67,8 @@
 #ifdef __FreeBSD__
 #include <cpuid.h>
 #include <elf.h>
+#include <errno.h>
+#include <pthread.h>
 #endif
 #ifdef _WIN32
 #include <windows.h>
@@ -1531,6 +1533,30 @@ extern const char* __progname;
 void _init_tls(void);
 extern const Elf64_Rela __rela_iplt_start[] __attribute__((weak, visibility("hidden")));
 extern const Elf64_Rela __rela_iplt_end[] __attribute__((weak, visibility("hidden")));
+
+// The C library alone has only stand-ins for the functions of threads. This one says that it
+// failed, and Rust then ends the program. There is one thread here, so a table is enough.
+static const void* key_values[64];
+static int keys = 1;  // Rust cannot use 0
+
+int pthread_key_create(pthread_key_t* key, void (*)(void*)) {
+  if (keys == 64) return EAGAIN;
+  *key = keys++;
+  return 0;
+}
+int pthread_key_delete(pthread_key_t key) {
+  if (key <= 0 || key >= keys) return EINVAL;
+  key_values[key] = nullptr;
+  return 0;
+}
+int pthread_setspecific(pthread_key_t key, const void* value) {
+  if (key <= 0 || key >= keys) return EINVAL;
+  key_values[key] = value;
+  return 0;
+}
+void* pthread_getspecific(pthread_key_t key) {
+  return key > 0 && key < keys ? const_cast<void*>(key_values[key]) : nullptr;
+}
 
 void dnr_pdf_start(int argc, char** argv) {
   environ = argv + argc + 1;
