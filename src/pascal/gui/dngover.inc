@@ -107,7 +107,7 @@ begin
     DrawTop;
     if NHits > 0 then Dec(NHits);
   end;
-  if not (Ov in [ovMenu, ovPlaces, ovBoxes]) then
+  if not (Ov in [ovMenu, ovPlaces, ovBoxes, ovHeads]) then
     if T.Dark then C.Fill(0, 0, C.W, C.H, WithAlpha(T.Bg, 150)) else C.Fill(0, 0, C.W, C.H, WithAlpha(T.Text, 95));
   Hit(RectOf(0, 0, C.W, C.H), hkOutside, 0, 0);
   if (Ov = ovMenu) and (MenuX < 0) then DrawTop;
@@ -127,6 +127,7 @@ begin
     ovMeta: DrawMeta;
     ovBoxes: DrawBoxes;
     ovAccount: DrawAccount;
+    ovHeads: DrawHeads;
   end;
 end;
 
@@ -333,14 +334,14 @@ begin
   Txt(faSans, fsS + 0.5, R.X + D(22), Y, FitText(faSans, (fsS + 0.5) * S, PrHint, R.W - D(44), fitMiddle), T.Dim);
   F := faSans;
   if PrKind = prShell then F := faMono;
-  FieldIn(RectOf(R.X + D(20), Y + D(10), R.W - D(40), D(36)), Inp, '', F, True, PrKind = prMailPw);
+  FieldIn(RectOf(R.X + D(20), Y + D(10), R.W - D(40), D(36)), Inp, '', F, True, PrKind in [prMailPw, prPdfPw, prPdfAddPw]);
   if PrErr <> '' then
   begin
     C.Icon(icWarn, R.X + D(20), R.Y + R.H - D(44), D(16), T.Bad);
     Txt(faSans, fsS + 0.5, R.X + D(42), R.Y + R.H - D(31),
         FitText(faSans, (fsS + 0.5) * S, PrErr, R.W - D(260), fitEnd), T.Bad);
   end
-  else if PrKind in [prCopy, prMove, prGoto, prAttach] then
+  else if PrKind in [prCopy, prMove, prGoto, prAttach, prPdfAdd] then
     Txt(faSans, fsS + 0.5, R.X + D(22), R.Y + R.H - D(31), 'Tab completes the name', T.Dim)
   else if (PrKind = prShell) and (ShHist <> nil) then
     Txt(faSans, fsS + 0.5, R.X + D(22), R.Y + R.H - D(31), 'Up recalls earlier commands', T.Dim);
@@ -500,6 +501,9 @@ begin
         else if not Exists(Dst) then Bad('There is no such file.')
         else begin Push(Dr.Files, Dst); DrTouched := True end;
       end;
+    prPdfPw..prPdfUnmark: begin PdPrompt(X, Nm); if Nm <> '' then Bad(Nm) end;
+    prPicSize, prPicSave: begin PxPrompt(X, Nm); if Nm <> '' then Bad(Nm) end;
+    prLine: begin LinePrompt(X, Nm); if Nm <> '' then Bad(Nm) end;
     prWebFind: begin WbFind := X; WbMatch := WbTop - 1; WebSearch end;
     prMeta:
       begin
@@ -575,6 +579,8 @@ begin
         if Ml.Accounts = nil then CloseMail else MailOpen(0);
       end;
     cfDraft: if B = 0 then SendDraft(True) else if B = 1 then CloseWrite;
+    cfPdfClose..cfPdfOver: PdConfirm(CfKind, B);
+    cfPicLeave..cfPicThere: PxConfirm(CfKind, B);
     cfQuitMail: if B = 0 then Quit := True;
     cfQuitJob: if B = 0 then begin if Job <> nil then Job.Cancel; Quit := True end;
   end;
@@ -662,6 +668,48 @@ const
     ('F7', 'Find'), ('F8', 'Delete to trash'),
     ('Ctrl+D', 'Add or remove a star'), ('Ctrl+U', 'Mark as unread or read'),
     ('Ctrl+Up  Down', 'Previous or next message'), ('F9', 'Send'));
+  Paper: array[0..25] of array[0..1] of AnsiString = (
+    ('Left  Right', 'Previous or next page'), ('Ctrl+L', 'Go to page'),
+    ('Alt+F1', 'Table of contents'), ('Tab', 'Next link'),
+    ('Enter', 'Follow the link'), ('Alt+Left  Right', 'Back and forward'),
+    ('Ctrl+=  Ctrl+-', 'Larger or smaller'), ('Ctrl+0', 'Fit the width, or the page'),
+    ('F7  Shift+F7', 'Find, find next'), ('Ctrl+C', 'Copy the chosen text, or the page'),
+    ('F8', 'Dark or white paper'), ('F4', 'Edit pages, and back'),
+    ('', ''), ('Space', 'Mark the page'),
+    ('Num +  Num -', 'Mark or unmark 1-3, 7'), ('Ctrl+A', 'Mark all pages'),
+    ('F5', 'Copy pages to a new file'), ('Shift+F5', 'Add pages from a file'),
+    ('Ctrl+V', 'Add the copied files'), ('F6', 'Move pages'),
+    ('F8', 'Delete pages'), ('Ctrl+Left  Right', 'Turn pages'),
+    ('Ctrl+Z  Ctrl+Y', 'Undo, redo'), ('F2', 'Save'),
+    ('Shift+F2', 'Save under another name'), ('Esc', 'Back to reading'));
+  Book: array[0..12] of array[0..1] of AnsiString = (
+    ('Tab  Shift+Tab', 'Next or previous sheet'), ('Alt+F1', 'List of sheets'),
+    ('Ctrl+L', 'Go to a cell, B12 or B2:D9'), ('Ctrl+Up  Down', 'To the end of the filled cells'),
+    ('Ctrl+Home  End', 'First or last cell'), ('Shift+Up  Down', 'Choose cells, and see their sum'),
+    ('Ctrl+A', 'Choose the whole sheet'), ('Ctrl+C', 'Copy the chosen cells'),
+    ('Enter', 'Follow the link of the cell'), ('F7  Shift+F7', 'Find, find next'),
+    ('F8', 'White paper, or the colours of dn'), ('Ctrl+=  Ctrl+-', 'Larger or smaller'),
+    ('Esc', 'Close'));
+  Pics: array[0..12] of array[0..1] of AnsiString = (
+    ('Left  Right', 'Previous or next picture'), ('Home  End', 'First or last picture'),
+    ('Ctrl+=  Ctrl+-', 'Larger or smaller'), ('Ctrl+0', 'Fit the window'),
+    ('Ctrl+1', 'True size'), ('Up  Down', 'Move a large one, also sideways'),
+    ('F4', 'Cut out, size, light, grey'), ('Ctrl+Left  Right', 'Turn it'),
+    ('Ctrl+Z  Ctrl+Y', 'Undo, redo'), ('F2', 'Save'),
+    ('Shift+F2', 'Save under another name'), ('F8', 'White, black or plain background'),
+    ('Enter', 'Stop or play a moving one'));
+  Prog: array[0..9] of array[0..1] of AnsiString = (
+    ('Ctrl+L', 'Go to a line, 120 or 120:5'), ('Alt+F1', 'What is defined in a program'),
+    ('F7  Shift+F7', 'Find, find next'), ('Ctrl+Z  Ctrl+Y', 'Undo, redo'),
+    ('Alt+Up', 'Choose the next larger piece'), ('Alt+Down', 'And back to the smaller one'),
+    ('Ctrl+/', 'Lines into a comment, and back'), ('Tab  Shift+Tab', 'Move chosen lines right, left'),
+    ('F2', 'Save'), ('Esc', 'Close'));
+  Songs: array[0..9] of array[0..1] of AnsiString = (
+    ('Space', 'Play or pause'), ('Enter', 'Play the chosen song'),
+    ('Ctrl+Left  Right', 'Previous or next song'), ('Left  Right', 'Back or ahead 10 seconds'),
+    ('+  -', 'Louder or quieter'), ('F8', 'In order, repeat, mixed'),
+    ('Esc', 'Back; the music goes on'), ('F3', 'On a song: play its folder'),
+    ('Ctrl+F11', 'The player, from the panels'), ('Shift+F11  Alt+F11', 'Play or pause, next song'));
 var
   R: TRect;
   G, I, X, Y, CW, Cols, ColN, H_, YTop, MaxY, Need: Integer;
@@ -708,6 +756,58 @@ var
     Inc(Y, D(14));
   end;
 
+  procedure Paper_;
+  var
+    N: Integer;
+  begin
+    Fit_(High(Paper) + 1);
+    Title('In PDF, Word and PowerPoint files');
+    for N := 0 to High(Paper) do
+      if Paper[N][0] = '' then begin Inc(Y, D(8)); Title('Their pages') end
+      else Row(StringReplace(KeyName(Paper[N][0]), '  Ctrl+', KeyName('  Ctrl+'), []), Paper[N][1]);
+    Inc(Y, D(14));
+  end;
+
+  procedure Book_;
+  var
+    N: Integer;
+  begin
+    Fit_(Length(Book));
+    Title('In Excel files');
+    for N := 0 to High(Book) do Row(StringReplace(KeyName(Book[N][0]), '  Ctrl+', KeyName('  Ctrl+'), []), Book[N][1]);
+    Inc(Y, D(14));
+  end;
+
+  procedure Pics_;
+  var
+    N: Integer;
+  begin
+    Fit_(Length(Pics));
+    Title('In pictures');
+    for N := 0 to High(Pics) do Row(StringReplace(KeyName(Pics[N][0]), '  Ctrl+', KeyName('  Ctrl+'), []), Pics[N][1]);
+    Inc(Y, D(14));
+  end;
+
+  procedure Prog_;
+  var
+    N: Integer;
+  begin
+    Fit_(Length(Prog));
+    Title('In text and programs');
+    for N := 0 to High(Prog) do Row(StringReplace(KeyName(Prog[N][0]), '  Ctrl+', KeyName('  Ctrl+'), []), Prog[N][1]);
+    Inc(Y, D(14));
+  end;
+
+  procedure Songs_;
+  var
+    N: Integer;
+  begin
+    Fit_(Length(Songs));
+    Title('In music');
+    for N := 0 to High(Songs) do Row(KeyName(Songs[N][0]), Songs[N][1]);
+    Inc(Y, D(14));
+  end;
+
 begin
   R := Sheet(D(1120), D(760), 0.5);
   C.Icon(icKey, R.X + D(24), R.Y + D(20), D(24), T.Text);
@@ -726,6 +826,11 @@ begin
   Y := YTop + D(22) - HelpTop * D(20);
   { what belongs to the screen one is on comes first }
   if Screen in [scMail, scWrite] then Mail_;
+  if Screen = scPdf then Paper_;
+  if Screen = scSheet then Book_;
+  if Screen = scPics then Pics_;
+  if Screen = scMusic then Songs_;
+  if Screen in [scView, scEdit] then Prog_;
   Title('Moving around');
   for I := 0 to High(Basic) do Row(Basic[I][0], Basic[I][1]);
   Inc(Y, D(14));
@@ -741,6 +846,11 @@ begin
     Inc(Y, D(14));
   end;
   if not (Screen in [scMail, scWrite]) then Mail_;
+  if Screen <> scPdf then Paper_;
+  if Screen <> scSheet then Book_;
+  if Screen <> scPics then Pics_;
+  if Screen <> scMusic then Songs_;
+  if not (Screen in [scView, scEdit]) then Prog_;
   if Y > MaxY then MaxY := Y;
   { never scroll past the end }
   if (HelpTop > 0) and (MaxY < R.Y + R.H - D(60)) then Dec(HelpTop);
@@ -1116,11 +1226,12 @@ begin
               if DrBusy then begin DrBusy := False; DrErr := 'Not sent: the server needs the password.' end
               else if Ml.Boxes = nil then CloseMail;
             end;
+            if PrKind = prPdfPw then ClosePdf;
           end;
         kkEnter:
           if (NHits > 0) and (Btn = 1) and MouseUsed then begin Btn := 0; OverlayKey(kkEsc, 0) end
           else AcceptPrompt;
-        kkTab: if PrKind in [prCopy, prMove, prGoto, prAttach] then Complete(Inp, P[Act].Path, PrKind = prAttach);
+        kkTab: if PrKind in [prCopy, prMove, prGoto, prAttach, prPdfAdd] then Complete(Inp, P[Act].Path, PrKind in [prAttach, prPdfAdd]);
         kkUp, kkDown:
           if (PrKind = prShell) and (ShHist <> nil) then
           begin
@@ -1131,7 +1242,7 @@ begin
           end;
       else
         { a password is not for the clipboard }
-        if (PrKind = prMailPw) and (M and kmCtrl <> 0) and (K in [Ord('C'), Ord('X')]) then Exit;
+        if (PrKind in [prMailPw, prPdfPw, prPdfAddPw]) and (M and kmCtrl <> 0) and (K in [Ord('C'), Ord('X')]) then Exit;
         Result := InputKey(Inp, K, M, @ClipGet, @ClipPut);
         PrErr := '';
       end;
@@ -1217,6 +1328,7 @@ begin
     ovMeta: Result := MetaKey(K, M);
     ovBoxes: Result := BoxesKey(K, M);
     ovAccount: Result := AccountKey(K, M);
+    ovHeads: Result := HeadsKey(K, M);
     ovErrors:
       if K in [kkEsc, kkEnter, kkSpace, Ord('C')] then Ov := ovNone
       else ListKey(K, Length(Errs) - ListRows + 1);

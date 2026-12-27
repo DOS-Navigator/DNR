@@ -426,6 +426,10 @@ CONST
   cmLoadXlatTable   = 12182;
   cmAdvancePortSetup= 12183;
   cmNavyLinkSetup   = 12184;
+    cmCodeList        = 12185;  { Tree-sitter }
+    cmPickMore        = 12186;
+    cmPickLess        = 12187;
+    cmComment         = 12188;
 
   cmCopyUnselect = 10001;
   cmRereadDir    = 10004;
@@ -585,8 +589,10 @@ CONST
   cmWebPage         = 11113;  { ELinks }
   cmMail            = 11114;  { Himalaya }
   cmMailFiles       = 11115;
+  cmPdfJoin         = 11116;  { PDFium }
+  cmMusic           = 11117;  { Symphonia }
   { 11120..11124 belong to the dialogs in TAGMETA.PAS }
-  { Keys of MAILVIEW.PAS that can be clicked in the bottom line }
+  { Keys of MAILVIEW.PAS, PDFVIEW.PAS, SHEETVW.PAS, PICVIEW.PAS and MUSVIEW.PAS that can be clicked in the bottom line }
   cmMailKeys        = 11130;
   cmMailF2          = 11132;
   cmMailF4          = 11134;
@@ -603,7 +609,20 @@ CONST
   cmMailAll         = 11148;
   cmMailEsc         = 11149;
   cmMailEnter       = 11150;
-  cmMailLast        = 11150;
+  cmPdfGo           = 11151;
+  cmPdfTurn         = 11152;
+  cmPdfUndo         = 11153;
+  cmPdfAdd          = 11154;
+  cmSheetCopy       = 11155;
+  cmSheetNext       = 11156;
+  cmPicNext         = 11157;
+  cmPicPrev         = 11158;
+  cmPicBigger       = 11159;
+  cmPicSmaller      = 11160;
+  cmMusPlay         = 11161;
+  cmMusNext         = 11162;
+  cmMusPrev         = 11163;
+  cmMailLast        = 11163;
 
   {  Additional Commands   }
   cmRunAmin         = 11202;

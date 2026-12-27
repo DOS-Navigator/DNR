@@ -455,7 +455,9 @@ type
     procedure SetCurrent(P: PView; Mode: SelectMode);
   private
     LockFlag: Byte;
-    EndState: Word;
+  public
+    EndState: Word;                      { a window over all others looks whether dn ends }
+  private
     function At(Index: Integer): PView;
     procedure DrawSubViews(P, Bottom: PView);
     function FirstMatch(AState: Word; AOptions: Word): PView;

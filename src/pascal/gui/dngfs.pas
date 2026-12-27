@@ -81,6 +81,10 @@ function  CloseF(F: TFile_): Boolean;
 function  LoadBytes(const P: AnsiString; Max: Int64; out S: RawByteString): Boolean;
 { Writes beside the target, then replaces it, so a failed save loses nothing. }
 function  SaveBytes(const P: AnsiString; const S: RawByteString): Boolean;
+{ The two halves of it, for a file that something else writes: a name beside P for the
+  new version, and putting that in the place of P (Dst: P, or what the link P leads to) }
+function  NewVersion(const P: AnsiString; out Dst: AnsiString): AnsiString;
+function  PutInPlace(const T, Dst: AnsiString): Boolean;
 
 function  Space(const P: AnsiString; out Free, Total: Int64): Boolean;
 function  Places: TPlaces;
@@ -1257,17 +1261,12 @@ begin
   CloseF(F);
 end;
 
-function SaveBytes(const P: AnsiString; const S: RawByteString): Boolean;
-var
-  T, Dst: AnsiString;
-  F: TFile_;
-  Old: Boolean;
+function NewVersion(const P: AnsiString; out Dst: AnsiString): AnsiString;
 {$IFDEF UNIX}
-  St: BaseUnix.Stat;
+var
   L: AnsiString;
   Hops: Integer;
 {$ENDIF}
-  Keep: {$IFDEF MSWINDOWS}DWORD{$ELSE}LongInt{$ENDIF};
 begin
   Dst := P;
 {$IFDEF UNIX}
@@ -1279,12 +1278,19 @@ begin
     Dst := FullPath(L, ParentOf(Dst));
   end;
 {$ENDIF}
-  T := Dst + '.dnr-new';
-  if Exists(T) then RemoveFile(T);
-  F := OpenNew(T);
-  if F = NoFile then Exit(False);
-  Result := (S = '') or WriteF(F, @S[1], Length(S));
-  Result := CloseF(F) and Result;
+  Result := Dst + '.dnr-new';
+  if Exists(Result) then RemoveFile(Result);
+end;
+
+function PutInPlace(const T, Dst: AnsiString): Boolean;
+var
+  Old: Boolean;
+{$IFDEF UNIX}
+  St: BaseUnix.Stat;
+{$ENDIF}
+  Keep: {$IFDEF MSWINDOWS}DWORD{$ELSE}LongInt{$ENDIF};
+begin
+  Result := True;
   Old := Exists(Dst);
 {$IFDEF UNIX}
   if Result and Old and (fpStat(PChar(Dst), St) = 0) then fpChmod(PChar(T), St.st_mode and &7777);
@@ -1296,6 +1302,21 @@ begin
     else Result := Rename_(T, Dst, False);
 {$ENDIF}
   if not Result then begin Keep := ErrCode; RemoveFile(T); ErrCode := Keep end;
+end;
+
+function SaveBytes(const P: AnsiString; const S: RawByteString): Boolean;
+var
+  T, Dst: AnsiString;
+  F: TFile_;
+  Keep: {$IFDEF MSWINDOWS}DWORD{$ELSE}LongInt{$ENDIF};
+begin
+  T := NewVersion(P, Dst);
+  F := OpenNew(T);
+  if F = NoFile then Exit(False);
+  Result := (S = '') or WriteF(F, @S[1], Length(S));
+  Result := CloseF(F) and Result;
+  if Result then Exit(PutInPlace(T, Dst));
+  Keep := ErrCode; RemoveFile(T); ErrCode := Keep;
 end;
 
 function LowerU(const S: AnsiString): AnsiString;
@@ -1421,9 +1442,10 @@ const
     (K: kVideo; X: ' mp4 mkv avi mov webm wmv mpg mpeg m4v flv '),
     (K: kCode; X: ' pas pp inc lpr dpr c h cc cpp hpp cs java kt js mjs ts tsx jsx py rb go rs swift php ' +
                   'lua pl sh bash zsh ps1 bat cmd asm nasm s sql html htm css scss xml json yaml yml toml ini cfg ' +
-                  'conf mk cmake gradle def rc vue m r jl ex hs ml scad '),
+                  'conf mk cmake gradle def rc vue m r jl ex hs ml scad ' +
+                  'zig nix dart kts cxx hh hxx csx pyw rake gemspec psm1 psd1 mjsx cts mts jsonc svelte el patch diff dockerfile '),
     (K: kExe; X: ' exe com msi dll so dylib app appimage scr sys '),
-    (K: kDoc; X: ' pdf doc docx odt rtf xls xlsx ods csv ppt pptx odp epub ')
+    (K: kDoc; X: ' pdf doc docx docm dot dotx dotm odt rtf xls xlsx xlsm xlsb xlt xltx xltm ods csv ppt pptx pptm pps ppsx ppsm pot potx potm odp epub ')
   );
 var
   E: AnsiString;

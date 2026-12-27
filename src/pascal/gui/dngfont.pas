@@ -76,6 +76,8 @@ function  FontAt(Idx: Integer): TFont;
 function  FaceFont(Face: TFace): TFont;
 function  GetGlyph(FontIdx, G: Integer; SizePx: Single; Sub: Integer): PGlyphBmp;
 
+{ Where a font is in this program: 0 sans, 1 semibold, 2 mono, 3 for more languages }
+procedure FontBytes(I: Integer; out P: Pointer; out Size: LongInt);
 { Copyright notices and licence text of the embedded fonts }
 function FontLicence: AnsiString;
 
@@ -88,6 +90,16 @@ uses SysUtils;
 function FontLicence: AnsiString;
 begin
   SetString(Result, PAnsiChar(@Font_Licence), SizeOf(Font_Licence));
+end;
+
+procedure FontBytes(I: Integer; out P: Pointer; out Size: LongInt);
+begin
+  case I of
+    0: begin P := @Font_Sans[0]; Size := Font_Sans_Size end;
+    1: begin P := @Font_Semi[0]; Size := Font_Semi_Size end;
+    2: begin P := @Font_Mono[0]; Size := Font_Mono_Size end;
+  else begin P := @Font_Fallback[0]; Size := Font_Fallback_Size end;
+  end;
 end;
 
 function Floor0(V: Single): Integer; inline;

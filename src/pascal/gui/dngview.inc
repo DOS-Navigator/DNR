@@ -52,6 +52,10 @@ begin
         tkString: F := T.Exe;
         tkNumber: F := T.Archive;
         tkComment: F := T.Dim;
+        tkType: F := T.Code;
+        tkFunc: F := T.Media;
+        tkProp: F := T.Image;
+        tkTitle: F := T.Folder;
       end;
     C0 := Col; J := I;
     { one run: same colour, no tab }
@@ -79,8 +83,11 @@ var
   Sp, None_: TSpans;
   Blk, Wr: Boolean;
   Ext, Num: AnsiString;
+  Known: TCode;
 begin
   LH := D(20);
+  Known := CodeOf(DC);
+  if (Known <> nil) and not Known.Known then Known := nil;
   Cell := MonoCell(fs * S);
   Gut := 0;
   if Nums then
@@ -104,7 +111,7 @@ begin
   Blk := False;
   K := TopLine - 400;
   if K < 0 then K := 0;
-  if DC.Kind = kCode then
+  if (DC.Kind = kCode) and (Known = nil) then
     for L := K to TopLine - 1 do if (L < DC.Count) and (Length(DC.Lines[L]) < 2000) then
       Highlight(DC.Lines[L], DC.Kind, Ext, Blk);
   DC.SelRange(X0, Y0, X1, Y1);
@@ -116,7 +123,8 @@ begin
   while (Row < VRows + 1) and (L < DC.Count) do
   begin
     Sp := None_;
-    if (DC.Kind = kCode) and (Length(DC.Lines[L]) < 2000) then Sp := Highlight(DC.Lines[L], DC.Kind, Ext, Blk);
+    if (Known <> nil) and Known.Colours(L, Sp) then
+    else if (DC.Kind = kCode) and (Length(DC.Lines[L]) < 2000) then Sp := Highlight(DC.Lines[L], DC.Kind, Ext, Blk);
     Rows_ := 1;
     if Wr then
     begin
@@ -214,6 +222,7 @@ begin
   VTop := 0; VSub := 0; VLeft := 0; LCX := -1; LCY := -1;
   FindStr := '';
   Hex := Doc.IsBinary;
+  CodeNew;
   Screen := scView;
   if Edit then
   begin
@@ -230,7 +239,7 @@ var
 begin
   N := '';
   if Doc <> nil then N := NameOf(Doc.Path);
-  FreeAndNil(Doc);
+  FreeAndNil(Doc); FreeAndNil(CdDoc);
   Screen := scPanels;
   Ov := ovNone;
   Load(Act, P[Act].Path, N);
@@ -265,6 +274,9 @@ begin
   if Msg <> '' then DrawShell(R.Y + R.H + D(1));
   if Hex then
     BarCells(['Esc', 'F2', 'F4', 'F6', 'F7', 'Shift+F7', 'F8'], ['Close', '', 'Text', '', 'Find', 'Find next', ''])
+  else if (CdDoc <> nil) and CdDoc.Known then
+    BarCells(['Esc', 'F2', 'F4', 'F6', 'F7', 'Alt+F1', 'F8'],
+             ['Close', 'Wrap lines', 'Hex', 'Edit', 'Find', 'Definitions', 'Encoding'])
   else
     BarCells(['Esc', 'F2', 'F4', 'F6', 'F7', 'Shift+F7', 'F8'],
              ['Close', 'Wrap lines', 'Hex', 'Edit', 'Find', 'Find next', 'Encoding']);
@@ -321,6 +333,7 @@ function TApp.ViewKey(K: Word; M: Byte): Boolean;
 begin
   Result := True;
   if (K = Ord('F')) and (M = kmCtrl) then begin K := kkF7; M := 0 end;
+  if not Hex and CodeKey(K, M) then Exit;
   case K of
     kkEsc, kkF3, kkF10: CloseDoc;
     kkUp: ScrollText(-1);
@@ -356,15 +369,7 @@ begin
   begin
     Msg := '';
     if Hex then Hex := False;
-    if (Doc.CY < VTop) or (Doc.CY >= VTop + VRows) then VTop := Doc.CY - VRows div 3;
-    if VTop < 0 then VTop := 0;
-    VSub := 0;
-    if not Wrap then
-    begin
-      if ColOf(Doc.Lines[Doc.CY], Doc.CX) > VLeft + VCols then
-        VLeft := ColOf(Doc.Lines[Doc.CY], Doc.CX) - VCols + 8;
-      if ColOf(Doc.Lines[Doc.CY], Doc.AX) < VLeft then VLeft := ColOf(Doc.Lines[Doc.CY], Doc.AX);
-    end;
+    SeeCaret;
   end
   else Say('"' + FindStr + '" was not found');
 end;
@@ -401,8 +406,12 @@ begin
   DrawTextArea(R, Doc, VTop, VLeft, True, True);
   DrawTrack(R.X + R.W - D(10), R.Y + D(8), R.H - D(16), VTop, VRows, Doc.Count, True);
   if Msg <> '' then DrawShell(R.Y + R.H + D(1));
-  BarCells(['Esc', 'F2', 'Ctrl+Z', 'Ctrl+Y', 'F7', 'Shift+F7'],
-           ['Close', 'Save', 'Undo', 'Redo', 'Find', 'Find next']);
+  if (CdDoc <> nil) and CdDoc.Known then
+    BarCells(['Esc', 'F2', 'Ctrl+Z', 'Ctrl+Y', 'F7', 'Ctrl+L', 'Alt+F1', 'Ctrl+/'],
+             ['Close', 'Save', 'Undo', 'Redo', 'Find', 'Go to line', 'Definitions', 'Comment'])
+  else
+    BarCells(['Esc', 'F2', 'Ctrl+Z', 'Ctrl+Y', 'F7', 'Shift+F7', 'Ctrl+L'],
+             ['Close', 'Save', 'Undo', 'Redo', 'Find', 'Find next', 'Go to line']);
 end;
 
 procedure TApp.SaveDoc(Force: Boolean);
@@ -420,6 +429,7 @@ begin
   if (K = Ord('F')) and (M = kmCtrl) then begin K := kkF7; M := 0 end;
   if ((K = Ord('S')) and (M = kmCtrl)) then K := kkF2;
   if (K <> kkF2) and not MsgBad then Msg := '';
+  if CodeKey(K, M) then Exit;
   case K of
     kkEsc, kkF10:
       if Doc.Modified then
@@ -629,10 +639,13 @@ begin
     PvPath := F; PvTime := E^.Time;
     FreeAndNil(PvDoc);
     PvList := nil;
+    FreeAndNil(PvBook); FreeAndNil(PvPdf); PvPic := Default(TPdfPic); PvPages := 0; PvPdfAt := 0; PvSay := '';
+    if not E^.IsDir and (IsPaper(F) or IsPicture(F)) and PdfHere then PvPdfAt := NowMs;
     if E^.IsDir then ListDir(F, PvList)
     else begin
       PvDoc := TDoc.Create;
       if not PvDoc.Load(F, 65536) then FreeAndNil(PvDoc);
+      CodePreview;
       PvAsk := 0;
       if (F <> PvMetaOf) or (E^.Time <> PvMetaTime) then
       begin
@@ -653,6 +666,9 @@ begin
     if N > 0 then L := L + ', ' + HumanSize(Sum) + ' in files';
   end
   else L := HumanSize(E^.Size);
+  if PvPages > 0 then L := L + ', ' + Plural(PvPages, 'page', 'pages');
+  if PvSay <> '' then L := L + ', ' + PvSay;
+  if PvBook <> nil then L := L + ', ' + Plural(Length(PvBook.S), 'sheet', 'sheets');
   if E^.Time <> 0 then L := L + ', changed ' + FormatDateTime('d mmm yyyy hh:nn', E^.Time);
   Txt(faSans, fsS + 0.5, R.X + D(42), R.Y + D(47), FitText(faSans, (fsS + 0.5) * S, L, R.W - D(56), fitEnd), T.Dim, True);
   C.Fill(R.X + D(12), R.Y + D(60), R.W - D(24), D(1), T.Line);
@@ -681,6 +697,8 @@ begin
     Txt(faSans, fs, R.X + D(16), Body.Y + D(26), 'This file cannot be read', T.Dim);
     Exit;
   end;
+  if PvBook <> nil then begin DrawPvBook(Body); Exit end;
+  if (PvPic.Pix <> nil) or (PvPdfAt <> 0) or (PvPdf <> nil) then begin DrawPvPdf(Body); Exit end;
   if PvDoc.Raw = '' then Txt(faSans, fs, R.X + D(16), Body.Y + D(26), 'This file is empty', T.Dim)
   else if PvDoc.IsBinary then
   begin

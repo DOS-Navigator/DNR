@@ -236,7 +236,8 @@ MENU dlgEditorMenu
       MenuItem '~R~eplace...', 'Ctrl-F7', kbCtrlF7, cmReplace, hcedSearch,
       MenuItem '~S~earch again', 'Shift-F7', kbShiftF7, cmContSearch, hcedSearch,
       MenuItem 'Re~v~ersed search', 'Alt-F7', kbAltF7, cmReverseSearch, hcedSearch,
-      MenuItem '~G~o to line number...', 'Alt-G', kbAltG, cmGotoLineNumber, hcedSearch,
+      MenuItem '~G~o to line number...', 'Ctrl-L', kbNoKey, cmGotoLineNumber, hcedSearch,
+      MenuItem '~D~efinitions...', 'Alt-F1', kbNoKey, cmCodeList, hcedSearch,
     END
  SubMenu '~P~aragraph', hcedParagraph,
       MenuItem '~J~ustify', 'Alt-J', kbAltJ, cmFJustify, hcedParagraph,
@@ -258,6 +259,10 @@ MENU dlgEditorMenu
       MenuLine
       MenuItem '~S~ort', 'Alt-T', kbAltT, cmSortBlock, hcedParagraph,
       MenuItem 'Calc~u~late sum', 'Alt-Ins', kbAltIns, cmCalcBlock, hcedParagraph,
+      MenuLine
+      MenuItem '~L~arger piece', 'Alt-Up', kbNoKey, cmPickMore, hcedParagraph,
+      MenuItem 'S~m~aller piece', 'Alt-Down', kbNoKey, cmPickLess, hcedParagraph,
+      MenuItem 'Co~m~ment on/off', 'Ctrl-/', kbNoKey, cmComment, hcedParagraph,
     END
  SubMenu '~M~isc', 0,
       MenuItem 'Insert ~d~ate   ', 'Ctrl Q D', kbNoKey, cmInsertDate, hcedParagraph,
@@ -374,6 +379,7 @@ MENU dlgMainMenu
     MenuItem 'Ta~g~s...', 'F12', kbF12, cmFileTags, hcFileMenu,
     MenuItem 'Find ~b~y tag...', 'Alt-F12', kbAltF12, cmFindTag, hcFileMenu,
     MenuItem 'Metadata (EX~I~F)...', 'Shift-F12', kbShiftF12, cmMetadata, hcFileMenu,
+    MenuItem '~J~oin into one PDF', '', kbNoKey, cmPdfJoin, hcFileMenu,
     MenuItem 'UU E~n~code...', 'Ctrl-F7', kbCtrlF7, cmUUEncodeFile, hcFileMenu,
     MenuItem '~U~U Decode...', 'Ctrl-F8', kbCtrlF8, cmUUDecodeFile, hcFileMenu,
     MenuItem 'Unpack diskette images','Ctrl-I',kbCtrlI, cmUnpDiskImg, hcFileMenu,
@@ -397,7 +403,7 @@ MENU dlgMainMenu
     MenuItem 'ASCII Ta~b~le', 'Ctrl-B', kbCtrlB, cmASCIITable, hcUtilMenu,
     MenuItem '~P~hone Book', 'Shift-F3', kbShiftF3, cmPhoneBook, hcUtilMenu,
     MenuItem '~O~pen spreadsheet', 'Shift-F11', kbShiftF11, cmSheetLoad, hcUtilMenu,
-    MenuItem 'C~D~ Player', 'Ctrl-F11', kbCtrlF11, cmPlayCD, hcUtilMenu,
+    MenuItem 'Musi~c~', 'Ctrl-F11', kbCtrlF11, cmMusic, hcUtilMenu,
     MenuLine
     MenuItem 'Ma~i~l', 'F11', kbF11, cmMail, hcUtilMenu,
     MenuItem 'Send files by mail...', '', kbNoKey, cmMailFiles, hcUtilMenu,
@@ -1035,6 +1041,98 @@ STATUSLINE
      StatusItem '~F5~ Attach', kbNoKey, cmMailF5,
      StatusItem '~F9~ Send', kbNoKey, cmMailF9,
      StatusItem '~Esc~ Close', kbNoKey, cmMailEsc,
+
+  StatusDef hcPdfRead, hcPdfRead,
+     StatusItem '~F1~ Help', kbF1, cmHelp,
+     StatusItem '~F2~ Save', kbNoKey, cmMailF2,
+     StatusItem '~F4~ Pages', kbNoKey, cmMailF4,
+     StatusItem '~F7~ Find', kbNoKey, cmMailF7,
+     StatusItem '~F8~ Layout', kbNoKey, cmMailF8,
+     StatusItem '~Ctrl-L~ Go to', kbNoKey, cmPdfGo,
+     StatusItem '~Esc~ Close', kbNoKey, cmMailEsc,
+     StatusItem '+~L~ Go to page', kbNoKey, cmPdfGo,
+     StatusItem '-~F1~ Contents', kbNoKey, cmMailBoxes,
+     StatusItem '-~X~ Quit', kbAltX, cmQuit,
+
+  StatusDef hcPdfPages, hcPdfPages,
+     StatusItem '~F1~ Help', kbF1, cmHelp,
+     StatusItem '~F2~ Save', kbNoKey, cmMailF2,
+     StatusItem '~F5~ Copy out', kbNoKey, cmMailF5,
+     StatusItem '~F6~ Move', kbNoKey, cmMailF6,
+     StatusItem '~F8~ Delete', kbNoKey, cmMailF8,
+     StatusItem '~Ctrl-Right~ Turn', kbNoKey, cmPdfTurn,
+     StatusItem '~Ctrl-Z~ Undo', kbNoKey, cmPdfUndo,
+     StatusItem '~Esc~ Read', kbNoKey, cmMailEsc,
+     StatusItem '+~A~ Mark all', kbNoKey, cmMailAll,
+     StatusItem '+~L~ Go to page', kbNoKey, cmPdfGo,
+     StatusItem '+~Z~ Undo', kbNoKey, cmPdfUndo,
+     StatusItem '-~F1~ Contents', kbNoKey, cmMailBoxes,
+     StatusItem '-~X~ Quit', kbAltX, cmQuit,
+
+  StatusDef hcOfficeRead, hcOfficeRead,
+     StatusItem '~F1~ Help', kbF1, cmHelp,
+     StatusItem '~F2~ As PDF', kbNoKey, cmMailF2,
+     StatusItem '~F4~ Pages', kbNoKey, cmMailF4,
+     StatusItem '~F7~ Find', kbNoKey, cmMailF7,
+     StatusItem '~F8~ Layout', kbNoKey, cmMailF8,
+     StatusItem '~Ctrl-L~ Go to', kbNoKey, cmPdfGo,
+     StatusItem '~Esc~ Close', kbNoKey, cmMailEsc,
+     StatusItem '+~L~ Go to page', kbNoKey, cmPdfGo,
+     StatusItem '-~F1~ Contents', kbNoKey, cmMailBoxes,
+     StatusItem '-~X~ Quit', kbAltX, cmQuit,
+
+  StatusDef hcOfficePages, hcOfficePages,
+     StatusItem '~F1~ Help', kbF1, cmHelp,
+     StatusItem '~F2~ Save as PDF', kbNoKey, cmMailF2,
+     StatusItem '~F5~ Copy out', kbNoKey, cmMailF5,
+     StatusItem '~Ctrl-A~ Mark all', kbNoKey, cmMailAll,
+     StatusItem '~Esc~ Read', kbNoKey, cmMailEsc,
+     StatusItem '+~A~ Mark all', kbNoKey, cmMailAll,
+     StatusItem '+~L~ Go to page', kbNoKey, cmPdfGo,
+     StatusItem '-~F1~ Contents', kbNoKey, cmMailBoxes,
+     StatusItem '-~X~ Quit', kbAltX, cmQuit,
+
+  StatusDef hcSheet, hcSheet,
+     StatusItem '~F1~ Help', kbF1, cmHelp,
+     StatusItem '~Tab~ Next sheet', kbNoKey, cmSheetNext,
+     StatusItem '~F7~ Find', kbNoKey, cmMailF7,
+     StatusItem '~F8~ Columns', kbNoKey, cmMailF8,
+     StatusItem '~Ctrl-L~ Go to', kbNoKey, cmPdfGo,
+     StatusItem '~Ctrl-C~ Copy', kbNoKey, cmSheetCopy,
+     StatusItem '~Esc~ Close', kbNoKey, cmMailEsc,
+     StatusItem '+~A~ Choose all', kbNoKey, cmMailAll,
+     StatusItem '+~C~ Copy', kbNoKey, cmSheetCopy,
+     StatusItem '+~L~ Go to', kbNoKey, cmPdfGo,
+     StatusItem '-~F1~ Sheets', kbNoKey, cmMailBoxes,
+     StatusItem '-~X~ Quit', kbAltX, cmQuit,
+
+  StatusDef hcPicture, hcPicture,
+     StatusItem '~F1~ Help', kbF1, cmHelp,
+     StatusItem '~F2~ Save', kbNoKey, cmMailF2,
+     StatusItem '~F4~ Change', kbNoKey, cmMailF4,
+     StatusItem '~F8~ Background', kbNoKey, cmMailF8,
+     StatusItem '~PgUp~ Previous', kbNoKey, cmPicPrev,
+     StatusItem '~PgDn~ Next', kbNoKey, cmPicNext,
+     StatusItem '~+~ Larger', kbNoKey, cmPicBigger,
+     StatusItem '~-~ Smaller', kbNoKey, cmPicSmaller,
+     StatusItem '~Esc~ Close', kbNoKey, cmMailEsc,
+     StatusItem '+~Z~ Undo', kbNoKey, cmPdfUndo,
+     StatusItem '+~Right~ Turn', kbNoKey, cmPdfTurn,
+     StatusItem '-~X~ Quit', kbAltX, cmQuit,
+
+  StatusDef hcMusic, hcMusic,
+     StatusItem '~F1~ Help', kbF1, cmHelp,
+     StatusItem '~Space~ Play', kbNoKey, cmMusPlay,
+     StatusItem '^~Left~ Back', kbNoKey, cmMusPrev,
+     StatusItem '^~Right~ Next', kbNoKey, cmMusNext,
+     StatusItem '~F8~ Order', kbNoKey, cmMailF8,
+     StatusItem '~Esc~ Close', kbNoKey, cmMailEsc,
+     StatusItem '~Enter~ This song', kbNoKey, cmMailEnter,
+     StatusItem '~+~ Louder', kbNoKey, cmPicBigger,
+     StatusItem '~-~ Quieter', kbNoKey, cmPicSmaller,
+     StatusItem '+~Left~ Previous song', kbNoKey, cmMusPrev,
+     StatusItem '+~Right~ Next song', kbNoKey, cmMusNext,
+     StatusItem '-~X~ Quit', kbAltX, cmQuit,
 
   StatusDef 0, $FFFF,
      StatusItem '~F1~ Help', kbF1, cmHelp,
@@ -2544,7 +2642,11 @@ EDITOR COMMANDS
     COMMAND       cmReplace,      0,             0,     ^Q^A,     #0#0
     COMMAND       cmMoveBlockStart, 0,           0,     ^Q^B,     #0#0
     COMMAND       cmMoveBlockEnd, 0,             0,     ^Q^K,     #0#0
-    COMMAND       cmContSearch,   0,             0,     ^L#0,     #0#0
+    COMMAND       cmGotoLineNumber, kbAltG,      0,     ^L#0,     #0#0
+    COMMAND       cmCodeList,     kbAltF1,       0,     #0#0,     #0#0
+    COMMAND       cmPickMore,     $9800,         0,     #0#0,     #0#0
+    COMMAND       cmPickLess,     $A000,         0,     #0#0,     #0#0
+    COMMAND       cmComment,      kbCtrlSlash,   0,     #0#0,     #0#0
     COMMAND       cmBlockRead,    0,             0,     ^K^R,     #0#0
     COMMAND       cmBlockWrite,   0,             0,     ^K^W,     #0#0
     COMMAND       cmSwitchIns,    kbIns,         0,     ^V,       #0#0

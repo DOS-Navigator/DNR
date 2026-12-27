@@ -8,7 +8,7 @@
 
 DNR compiles directly from pure portable Free Pascal into **standalone monolithic single-binary executables** for modern operating systems and CPU architectures — with **zero proprietary tools, zero external runtime libraries (no ncurses, no libc requirement on Linux), zero NASM, and zero external `.DLG`/`.LNG`/`.HLP` files required at runtime**.
 
-One file is two programs: `dn` is the classic terminal interface and `dn --gui` opens a window. File search, tags and metadata are built in, so nothing has to be installed beside it.
+One file is two programs: `dn` is the classic terminal interface and `dn --gui` opens a window. File search, tags, metadata, web pages, mail, PDF documents and Office files are built in, so nothing has to be installed beside it.
 
 ![The graphical interface, Night Watch theme](docs/images/gui-night-watch.png)
 
@@ -23,6 +23,11 @@ One file is two programs: `dn` is the classic terminal interface and `dn --gui` 
 - **Search, tags and metadata** in both interfaces, with fd, TMSU and ExifTool built in, see [below](#search-tags-and-metadata).
 - **Web pages** as text in both interfaces, with ELinks built in, see [below](#web-pages).
 - **Mail** in both interfaces: read, search, answer and send with files, with Himalaya built in, see [below](#mail).
+- **PDF documents** in both interfaces: read them, and join, move, turn, delete and copy out pages, with PDFium built in, see [below](#pdf-documents).
+- **Word, Excel and PowerPoint files** in both interfaces, new and old formats, without Office, see [below](#word-excel-and-powerpoint).
+- **Pictures** in both interfaces: look at them, cut, resize, turn and correct them, also in a terminal, see [below](#pictures).
+- **An editor for programs** in both interfaces: it knows about 40 languages, lists what a file defines, and chooses or comments whole pieces, see [below](#programs).
+- **Music** in both interfaces: it plays the songs of a folder, one after the other without a gap, and goes on while you work, see [below](#music).
 - **Cross-Platform & Architecture-Agnostic (`src/pascal/DNPLAT.PAS`)**:
   - **Windows** (`x86_64` / `i386` / `aarch64`): native Win32/Win64 Console API (`WriteConsoleOutputW` with Unicode CP437/CP866 glyph rendering, `ReadConsoleInputA` keyboard + mouse + wheel + resize, 64-bit `GetDiskFreeSpaceExA`, Win32 clipboard).
   - **Unix / Linux / macOS / FreeBSD** (`x86_64` / `aarch64` / any FPC target): raw `termios` VT100/xterm/kitty keyboard & SGR 1006 mouse + wheel + resize (`SIGWINCH` / `TIOCGWINSZ`), UTF-8 ANSI SGR alternate-screen differential renderer with zero `ncurses` dependency. On Linux, FPC produces a **statically linked ELF binary** (`ldd`: `not a dynamic executable`).
@@ -184,6 +189,119 @@ A program can only be started from a file, so `dn` unpacks these three, ELinks a
 - **Connections** are always encrypted and certificates are always checked. Nothing is sent to a server that fails the check.
 - **Messages with a web page inside** are shown as text by ELinks. Pictures and trackers on the web are not loaded, and links open only when you follow them.
 - The terminal shows the letters of its code page: CP437, or CP866 with `DNLNG=RUS`. Others appear as `?` there, and are kept as they are when you answer. The window shows them.
+
+### PDF documents
+
+![A PDF in the reader](docs/images/gui-pdf.png)
+
+**F3** on a PDF opens it for reading and **F4** opens its pages for editing, in the terminal and in the window. [PDFium](https://pdfium.googlesource.com/pdfium/), the engine of Chrome, is linked into `dn` itself, so nothing is unpacked for it. The keys are the same in both interfaces, and F1 lists them:
+
+| | Key |
+| :--- | :--- |
+| Turn pages, go to a page | Left and Right, Ctrl+L |
+| Contents, find | Alt+F1, F7 |
+| Links, and back | Tab and Enter, Alt+Left |
+| Copy the text | Ctrl+C |
+| All pages, and back to reading | F4, Enter |
+| Mark pages | Space, Shift+arrows |
+| Copy pages into a new file, add a file, move pages | F5, Shift+F5, F6 |
+| Turn or delete pages | Ctrl+Left and Ctrl+Right, F8 |
+| Undo, redo | Ctrl+Z, Ctrl+Y |
+| Save, save as | F2, Shift+F2 |
+
+"Join into one PDF" in the File menu makes one document of the PDFs and the JPEG and PNG pictures chosen in the panel.
+
+- The **window** shows the pages as they are printed. The **terminal** shows their text, and F8 switches between lines that fit the screen and every word where it stands on the page. Scanned pages have no text, so they need the window.
+- **Nothing changes until you save.** The document is written beside the old one first and then takes its place. `dn` asks before it saves a signed document, because that breaks the signature, and before it overwrites changes of another program.
+- Protected documents ask for their password. When the author does not allow changes, `dn` does not change pages or copy them out.
+- Text and pictures on a page cannot be edited, and forms cannot be filled in. Scripts inside a document never run.
+
+### Word, Excel and PowerPoint
+
+![A workbook in the reader](docs/images/gui-excel.png)
+
+**F3** reads Word (`.docx`, `.doc`), Excel (`.xlsx`, `.xlsb`, `.xls`) and PowerPoint (`.pptx`, `.ppt`) files, their macro and template variants too, in the terminal and in the window. [office_oxide](https://github.com/yfedoseev/office_oxide) is linked into `dn` itself, so neither Office nor anything else has to be installed.
+
+Word and PowerPoint files become pages and have the keys of [PDF documents](#pdf-documents). F2 saves them as a PDF. A workbook shows its sheets:
+
+| | Key |
+| :--- | :--- |
+| Next or previous sheet, list of sheets | Tab, Shift+Tab, Alt+F1 |
+| Go to a cell, a range or a sheet, like `B12` or `B2:D9` | Ctrl+L |
+| To the end of the filled cells | Ctrl+arrows |
+| Choose cells, and see their sum | Shift+arrows, Ctrl+A |
+| Copy the chosen cells | Ctrl+C |
+| Find in all sheets | F7, Shift+F7 |
+| Follow a link | Enter |
+
+- These files can be **read, not changed**.
+- The pages look much like in Office, but lines and pages may break at other places. Charts, diagrams and shapes show their words, and pictures in the formats EMF, WMF and TIFF show their names. An old `.doc` shows few of its fonts and styles, with its pictures at the end.
+- A sheet shows the text, colours and results that the file holds. Nothing is calculated. A formula that was saved without a result shows itself, and dates are always written like 2026-12-27.
+- Files protected by a password cannot be opened, and neither can RTF and OpenDocument files.
+
+### Pictures
+
+![Cutting out a part of a picture](docs/images/gui-picture.png)
+
+**F3** shows a picture and **F4** changes it, in the terminal and in the window. A terminal shows two pixels in each character cell, in as many colours as it has: 16 million, 256 or 16. The formats are PNG, JPEG, GIF, WebP, TIFF, BMP, ICO, SVG, TGA, PNM, QOI, DDS and HDR, read by [image](https://github.com/image-rs/image) and [resvg](https://github.com/linebender/resvg), which are linked into `dn` itself.
+
+| | Key |
+| :--- | :--- |
+| Previous or next picture of the folder | Left, Right, Space |
+| Larger, smaller, fit, true size | +, -, 0, 1 |
+| Cut out a part, size, light and colour, grey, mirror | F4 |
+| Turn | Ctrl+Left, Ctrl+Right |
+| Undo, redo | Ctrl+Z, Ctrl+Y |
+| Save, save under another name or in another format | F2, Shift+F2 |
+| Background | F8 |
+
+- The file changes only when you save. The date, place and camera in a JPEG, PNG or WebP photo stay in it, and a photo that was held upright is saved upright.
+- `dn` writes PNG, JPEG, WebP without loss, GIF, TIFF, BMP, ICO, TGA, PNM and QOI, with 8 bits for each colour. Before anything would be lost, such as the other pages of a TIFF, it asks. A moving picture can be saved only as GIF.
+- An SVG is drawn sharp at any size, and saved as pixels when it is changed. It cannot load other files.
+- AVIF, HEIC, JPEG XL and the raw files of cameras are not read.
+
+### Music
+
+![The music player](docs/images/gui-music.png)
+
+**F3** on a song plays it and then the others of its folder, or only the marked ones. **Ctrl+F11** opens the player from any panel. The music goes on when you close it, and the terminal and the window show what is playing at the bottom. The formats are MP3, AAC, FLAC, ALAC, Ogg Vorbis, Opus, WAV, AIFF and CAF, also inside MP4 and Matroska files, and playlists in M3U and PLS. [Symphonia](https://github.com/pdeljanov/Symphonia) decodes them. It is linked into `dn` itself, so no codecs have to be installed.
+
+| | Key |
+| :--- | :--- |
+| Play or pause | Space |
+| Play the chosen song | Enter |
+| Previous, next song | Ctrl+Left, Ctrl+Right |
+| Ten seconds back, ahead | Left, Right |
+| Louder, quieter | +, - |
+| In order, repeat all, repeat this song, mixed | F8 |
+| Close, and the music goes on | Esc |
+
+- Songs follow each other without a gap, as on the album.
+- The sound goes to waveOut on Windows, Audio Queue on macOS, PulseAudio or PipeWire on Linux, and `/dev/dsp` on FreeBSD. A Linux without one of these sound servers stays silent, and `dn` says so.
+- Sound with more than two channels is mixed down to two. AAC of the kind HE-AAC, which some radio stations use, is not played.
+- Playing never changes a file. Titles and names are shown as they are written in it.
+- The fonts inside \dn\ have Latin, Greek and Cyrillic letters. Others, like Arabic and Chinese, appear as \?\ on the pages. The terminal shows the letters of its code page, as with mail.
+
+### Programs
+
+![The editor](docs/images/gui-editor.png)
+
+**F4** opens a file in the editor and **F3** in the viewer. Both colour it by what the text means and not by its look alone, because [Tree-sitter](https://tree-sitter.github.io) reads it as a program, again after each key and only where it changed. It is linked into `dn` itself, with the grammars of C, C++, C#, Java, Kotlin, Swift, Go, Rust, Zig, Dart, Pascal, assembler, Python, Ruby, Lua, R, PHP, JavaScript, TypeScript, Shell, PowerShell, Batch, SQL, Emacs Lisp, Nix, HTML, CSS, XML, JSON, YAML, TOML, INI, Markdown, Makefile, CMake, Dockerfile and patches.
+
+| | Key |
+| :--- | :--- |
+| What the file defines: functions, classes, headings; type to find one | Alt+F1 |
+| Go to a line, or to a line and column as in `120:5` | Ctrl+L |
+| Choose the piece around the cursor, then the next larger one | Alt+Up |
+| Back to the smaller piece | Alt+Down |
+| Make the chosen lines a comment, and back | Ctrl+/ |
+
+- The name of a file says what language it is, or its first line in a script without a name ending.
+- Code inside a Markdown or HTML file, and scripts and styles in a page, have the colours of their own language.
+- A text of more than 6 MB is shown without this. Typing never waits for the colours.
+- Perl, Scala and Haskell are not among the languages. The window still colours a few others, such as Perl, in a simple way.
+- The editor in the terminal shows a text in the letters of one code page, so words in UTF-8 that are not English look wrong there. The one in the window shows them right.
+
 ---
 
 ## Automated Verification
@@ -195,7 +313,7 @@ python3 tests/test_gui_cli.py dist/dn-linux-x86_64       # behaviour, needs no d
 python3 tests/test_gui_window.py dist/dn-linux-x86_64    # a real window
 ```
 
-They also drive the terminal interface in a pseudo-terminal, which on Windows needs `pywinpty`. Tests of searching, tags, metadata, web pages and mail are skipped when `dn` was built without those programs. The mail tests use servers on your own computer, need `openssl` for a certificate, and run against a real IMAP server where Dovecot is installed.
+They also drive the terminal interface in a pseudo-terminal, which on Windows needs `pywinpty`. Tests of searching, tags, metadata, web pages, mail, PDF documents, Office files, pictures, music and programs are skipped when `dn` was built without those programs. The mail tests use servers on your own computer, need `openssl` for a certificate, and run against a real IMAP server where Dovecot is installed. The music tests write what is heard to a file and compare it, and play to a PulseAudio server without loudspeakers where `pulseaudio` is installed.
 
 The TUI is verified headlessly in real pseudo-terminals using [`tools/surfaces/dn_surface.py`](tools/surfaces/dn_surface.py) (powered by `surfacekit.py`):
 
