@@ -130,7 +130,7 @@ var FBuf: FRec;
 
 begin
  inherited Init;
- BaseName := DelSpaces(FExpand(FileName));
+ BaseName := FExpand(FileName);
  OpenMode(stOpenRead);
  if BaseFile.Status <> stOk then begin BaseFile.Done;Fail;end;
  BaseFile.Read(Date, 32);

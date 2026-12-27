@@ -1628,6 +1628,7 @@ CTRL_F12 = "\x1b[24;5~"
 SHIFT_F2, SHIFT_F4 = "\x1b[1;2Q", "\x1b[1;2S"
 F2, F3, F4, F5, F7 = "\x1bOQ", "\x1bOR", "\x1bOS", "\x1b[15~", "\x1b[18~"
 F8, F9, F11, CTRL_RIGHT, ALT_F1 = "\x1b[19~", "\x1b[20~", "\x1b[23~", "\x1b[1;5C", "\x1b[1;3P"
+F10 = "\x1b[21~"
 END, HOME, DOWN, DEL, INS = "\x1b[F", "\x1b[H", "\x1b[B", "\x1b[3~", "\x1b[2~"
 
 
@@ -1826,6 +1827,81 @@ class TuiFileDialog(Tui):
         s.until(lambda: s.shows("log.csv") and not s.shows("chart south.txt"))
         s.send("\x1b")
         self.opened(s, "charlie;1")
+        self.assertTrue(s.close())
+
+
+class TuiSpaces(Tui):
+    """Files and folders with spaces in their names, or with a mix of cases."""
+
+    SIZES = (("..", "2,967"), ("lower", "333"), ("Mixed", "777"), ("two words", "1,234"), ("UPPER", "555"))
+
+    def on(self, s, n):
+        """The cursor on row n; the first one is the way up."""
+        s.send(HOME)
+        for _ in range(n):
+            s.send(DOWN)
+
+    def folders(self):
+        for name, size in (("lower", 333), ("Mixed", 777), ("two words", 234), ("two words/in side", 1000),
+                           ("UPPER", 555)):
+            (self.t / name).mkdir()
+            (self.t / name / "f.bin").write_bytes(b"x" * size)
+
+    def size(self, s, row, name, size, key=""):
+        def shown():
+            self.on(s, row)         # again, as keys are lost while folders are being scanned
+            if key:
+                s.send(key)
+            return re.search(re.escape(name) + " +" + size + r" +\d\d-", str(s.screen))
+        s.until(shown)
+
+    def sizes(self, s, key=""):
+        for i, (name, size) in enumerate(self.SIZES):
+            self.size(s, i, name, size, key)
+
+    def test_databases(self):
+        field = struct.pack("<11sc4xBB14x", b"TOWN", b"C", 10, 0)
+        head = struct.pack("<B3BIHH20x", 3, 126, 12, 26, 1, 65, 11)
+        for name in ("north sea.dbf", os.path.join("two words", "north.dbf")):
+            with self.subTest(name):
+                f = self.t / name
+                f.parent.mkdir(exist_ok=True)
+                f.write_bytes(head + field + b"\r" + b" Bergen    \x1a")
+                s = Terminal(self.exe, self.t, f.parent)
+                self.addCleanup(s.close)
+                s.until(lambda: s.shows("F10", "dbf"))
+                s.drain(0.5)
+                self.on(s, 1)
+                for key in (F10, "f", "v", "d"):
+                    s.send(key)
+                # in a long path, the title has no room for the end of the name
+                s.until(lambda: s.shows(name[:12], "TOWN", "Bergen", "1/1"))
+                self.assertTrue(s.close())
+                f.unlink()
+
+    def test_count_the_length_of_folders(self):
+        self.folders()
+        if WIN:
+            import _winapi
+            _winapi.CreateJunction(str(self.t), str(self.t / "two words" / "back"))
+        else:
+            (self.t / "two words" / "back").symlink_to(self.t)
+        s = self.start()
+        self.sizes(s, "\x1bg")
+        self.assertTrue(s.close())
+
+    def test_panel_with_the_length_of_folders(self):
+        self.folders()
+        s = self.start()
+        s.send("\x1bs")
+        s.until("Panel Options")
+        s.send("\x1by")
+        s.send("\r")
+        self.sizes(s)
+        self.on(s, 3)
+        s.send("\r")
+        s.until(lambda: s.shows("IN SIDE"))
+        self.size(s, 1, "in side", "1,000")
         self.assertTrue(s.close())
 
 

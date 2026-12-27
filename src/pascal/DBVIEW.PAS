@@ -276,7 +276,7 @@ begin
   EventMask := $FFFF;
   SearchString := nil;
   HelpCtx := hcDBView;
-  Buf := nil; FileName := NewStr(DelSpaces(FExpand(FName)));
+  Buf := nil; FileName := NewStr(FExpand(FName));
   if Failed then Fail;
   if isValid then TempFile := '';
 end;
@@ -838,7 +838,7 @@ constructor TDBWindow.Init;
  var R: TRect;
 begin
  DeskTop^.GetExtent(R);
- FName := DelSpaces(FExpand(FName));
+ FName := FExpand(FName);
  TWindow.Init(R, FName, 0);
  GetExtent(R); R.Grow(-1, -1);
  P := New(PDBViewer, Init(R, FName));
