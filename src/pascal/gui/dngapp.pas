@@ -15,6 +15,7 @@
 //  dngsheets.inc Excel workbooks
 //  dngpics.inc   pictures
 //  dngmusic.inc  the music player
+//  dngcodes.inc  program text: its colours, definitions, pieces, comments
 //  dngmbox.inc   mail
 //
 /////////////////////////////////////////////////////////////////////////}
@@ -37,7 +38,7 @@ function RunGui(const A: TStrings_): Integer;
 
 implementation
 
-uses Math, SysUtils, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob, dngtool, dngpdf, dngsheet, dngpic, dngmus, dngmail;
+uses Math, SysUtils, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob, dngtool, dngpdf, dngsheet, dngpic, dngmus, dngmail, dngcode;
 
 type
   TSort = (soName, soExt, soSize, soTime);
@@ -68,7 +69,7 @@ type
              prFilter, prFindText, prShell, prMeta, prWeb, prWebFind, prMailFind, prMailText,
              prMailPw, prAttach,
              prPdfPw, prPdfGo, prPdfFind, prPdfAdd, prPdfAddPw, prPdfOut, prPdfSave, prPdfMove, prPdfMark, prPdfUnmark,
-             prPicSize, prPicSave);
+             prPicSize, prPicSave, prLine);
   TConfirm = (cfTrash, cfDelete, cfCloseEdit, cfQuitJob, cfOverwrite, cfTagDb, cfStrip,
               cfMailErase, cfMailOff, cfDraft, cfQuitMail, cfPdfClose, cfPdfSigned, cfPdfStale, cfPdfOver,
               cfPicLeave, cfPicOver, cfPicThere);
@@ -273,6 +274,13 @@ type
     MsFall: array[0..MusBands - 1] of Integer; { the bars, which fall slowly }
     PvSay: AnsiString;                 { about the picture in the preview }
 
+    CdDoc, PvCd: TCode;                   { what is known of the text of Doc, and of the one in the preview }
+    PvCdAt: QWord;
+    CdAsked, CdPicking: Boolean;       { the list opens, a larger piece is chosen when it is known }
+    CdPicks: array of record AX, AY, CX, CY: Integer end;   { the smaller ones }
+    CdPickRev: Integer;
+    HdAll: TPdfHeads;                  { PdHeads has those of them that fit what was typed }
+
     { geometry helpers }
     function  D(V: Single): Integer;
     function  R_(V: Single): Single;
@@ -450,6 +458,23 @@ type
     procedure PdLeaveNow;
     procedure OpenHeads;
     procedure DrawHeads;
+    function  HeadsFind: Boolean;
+    { program text }
+    function  CodeOf(DC: TDoc): TCode;
+    procedure CodeNew;
+    procedure CodePreview;
+    function  CodeBusy: Boolean;
+    procedure CodeTick;
+    procedure CodeUnknown;
+    procedure CodeHeads;
+    procedure FillHeads;
+    function  CodeKey(K: Word; M: Byte): Boolean;
+    procedure SeeCaret;
+    procedure GoLine(Line, Col: Integer);
+    procedure LinePrompt(const X: AnsiString; out Why: AnsiString);
+    procedure PickMore;
+    procedure PickLess;
+    procedure Comment;
     function  HeadsKey(K: Word; M: Byte): Boolean;
     function  PdKey(K: Word; M: Byte): Boolean;
     function  PagesKey(K: Word; M: Byte): Boolean;
@@ -1086,6 +1111,7 @@ begin
 end;
 
 {$I dngview.inc}
+{$I dngcodes.inc}
 {$I dngmeta.inc}
 {$I dngweb.inc}
 {$I dngpages.inc}
@@ -1917,6 +1943,7 @@ begin
     ovFind: begin InputInsert(Inp, Str); Exit end;
     ovTags: begin InputInsert(Inp, Str); PrErr := ''; ListTop := 0; FillTags(''); Exit end;
     ovByTag: begin InputInsert(Inp, Str); PrErr := ''; TgShow := False; FillSug; Exit end;
+    ovHeads: if HeadsFind then begin InputInsert(Inp, Str); FillHeads; Exit end;
     ovMeta: begin InputInsert(Inp, Str); List := 0; ListTop := 0; FillMeta; Exit end;
     ovAccount:
       begin
@@ -2267,7 +2294,7 @@ begin
   Result := ((Job <> nil) and (Job.State <> jsAsk)) or FindOn or (Sh <> nil) or
             (Lanes[tlTmsu].Q <> nil) or (Lanes[tlExif].Q <> nil) or (PvAsk <> 0) or (WbProc <> nil) or
             ((Pd <> nil) and (not Pd.Idle or PdReady and ((PdMiss <> pwNone) or (PdLeftOver > 0) or PdSelAsk))) or
-            (PvPdfAt <> 0) or ((PvPdf <> nil) and (PvBook = nil)) or ((Mu <> nil) and not Mu.Settled) or (MsNew <> nil) or ((Pict <> nil) and Pict.Busy) or
+            CodeBusy or (PvPdfAt <> 0) or ((PvPdf <> nil) and (PvBook = nil)) or ((Mu <> nil) and not Mu.Settled) or (MsNew <> nil) or ((Pict <> nil) and Pict.Busy) or
             ((Ml <> nil) and (Ml.Busy or (MlStart and (Ov = ovNone) and (Screen = scMail))));
 end;
 
@@ -2281,6 +2308,7 @@ begin
   if (PvPdfAt <> 0) or (PvPdf <> nil) then PvPdfTick;
   if Pict <> nil then PxTick;
   if Mu <> nil then MusicTick;
+  CodeTick;
   if Ml <> nil then MailTick;
   LaneTick;
 end;
@@ -2304,6 +2332,25 @@ begin
     else if Fade and (NowMs - MsgAt >= 5000) then begin Msg := ''; Dirty := True end;
     Tick;
   end;
+end;
+
+{ The colours on the screen, as "code=3 word:begin func:Go" }
+function CodeDump(Code: TCode; DC: TDoc; Top, Rows_: Integer): AnsiString;
+const
+  TN: array[TTok] of AnsiString = ('text', 'comment', 'string', 'number', 'word', 'type', 'func', 'prop', 'title');
+var
+  L, I: Integer;
+  Sp: TSpans;
+begin
+  Result := '';
+  if (Code = nil) or not Code.Known then Exit;
+  Result := #10'language=' + Code.Language;
+  for L := Top to Top + Rows_ - 1 do
+    if (L < DC.Count) and Code.Colours(L, Sp) and (Sp <> nil) then
+    begin
+      Result := Result + #10'code=' + IntToStr(L + 1);
+      for I := 0 to High(Sp) do Result := Result + ' ' + TN[Sp[I].T] + ':' + Copy(DC.Lines[L], Sp[I].P, Sp[I].L);
+    end;
 end;
 
 function TApp.Dump: AnsiString;
@@ -2358,7 +2405,8 @@ begin
   if Ov = ovErrors then for I := 0 to High(Errs) do Result := Result + #10'problem=' + Errs[I];
   if (Screen in [scView, scEdit]) and (Doc <> nil) then
     Result := Result + #10'file=' + Doc.Path + #10'line=' + IntToStr(Doc.CY + 1) + #10'modified=' +
-      IntToStr(Ord(Doc.Modified)) + #10'top=' + IntToStr(VTop + 1);
+      IntToStr(Ord(Doc.Modified)) + #10'top=' + IntToStr(VTop + 1) + #10'column=' + IntToStr(Doc.CX + 1) + #10'picked=' + StringReplace(Doc.SelText, LineEnding, '|', [rfReplaceAll]) + CodeDump(CdDoc, Doc, VTop, VRows);
+  if Preview and (Screen = scPanels) and (PvDoc <> nil) then Result := Result + CodeDump(PvCd, PvDoc, 0, VRows);
   if Screen = scOutput then
   begin
     Result := Result + #10'running=' + IntToStr(Ord(Sh <> nil));
@@ -2409,6 +2457,7 @@ begin
     for I := 0 to High(PdHeads) do
     begin
       Result := Result + #10'choice=' + PdHeads[I].Title + ' ' + IntToStr(PdHeads[I].Page);
+      if PdHeads[I].Note <> '' then Result := Result + ' ' + PdHeads[I].Note;
       if I = List then Result := Result + ' [here]';
     end;
   if PvBook <> nil then Result := Result + #10'sheetpreview=' + PvBook.S[PvBook.Cur].Name;
@@ -2608,7 +2657,7 @@ begin
   end;
   Ml.Free;
   Bk.Free; Pd.Free; Pict.Free;
-  PvBook.Free; PvPdf.Free;
+  PvBook.Free; PvPdf.Free; PvCd.Free; CdDoc.Free;
   Win.Free;
 end;
 

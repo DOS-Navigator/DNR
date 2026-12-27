@@ -266,7 +266,7 @@ begin
     VK_MULTIPLY: Result := kkStar;
     VK_NUMPAD0..VK_NUMPAD9: Result := Ord('0') + V - VK_NUMPAD0;
     $BA: Result := Ord(';'); $BB: Result := Ord('='); $BC: Result := Ord(',');
-    $BD: Result := Ord('-'); $BE: Result := Ord('.'); $BF: Result := Ord('/');
+    $BD: Result := Ord('-'); $BE: Result := Ord('.'); $BF, VK_DIVIDE: Result := Ord('/');
     $C0: Result := Ord('`'); $DB: Result := Ord('['); $DC: Result := Ord('\');
     $DD: Result := Ord(']'); $DE: Result := Ord('''');
   else Result := 0;

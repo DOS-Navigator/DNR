@@ -503,6 +503,7 @@ begin
       end;
     prPdfPw..prPdfUnmark: begin PdPrompt(X, Nm); if Nm <> '' then Bad(Nm) end;
     prPicSize, prPicSave: begin PxPrompt(X, Nm); if Nm <> '' then Bad(Nm) end;
+    prLine: begin LinePrompt(X, Nm); if Nm <> '' then Bad(Nm) end;
     prWebFind: begin WbFind := X; WbMatch := WbTop - 1; WebSearch end;
     prMeta:
       begin
@@ -697,6 +698,12 @@ const
     ('Ctrl+Z  Ctrl+Y', 'Undo, redo'), ('F2', 'Save'),
     ('Shift+F2', 'Save under another name'), ('F8', 'White, black or plain background'),
     ('Enter', 'Stop or play a moving one'));
+  Prog: array[0..9] of array[0..1] of AnsiString = (
+    ('Ctrl+L', 'Go to a line, 120 or 120:5'), ('Alt+F1', 'What is defined in a program'),
+    ('F7  Shift+F7', 'Find, find next'), ('Ctrl+Z  Ctrl+Y', 'Undo, redo'),
+    ('Alt+Up', 'Choose the next larger piece'), ('Alt+Down', 'And back to the smaller one'),
+    ('Ctrl+/', 'Lines into a comment, and back'), ('Tab  Shift+Tab', 'Move chosen lines right, left'),
+    ('F2', 'Save'), ('Esc', 'Close'));
   Songs: array[0..9] of array[0..1] of AnsiString = (
     ('Space', 'Play or pause'), ('Enter', 'Play the chosen song'),
     ('Ctrl+Left  Right', 'Previous or next song'), ('Left  Right', 'Back or ahead 10 seconds'),
@@ -781,6 +788,16 @@ var
     Inc(Y, D(14));
   end;
 
+  procedure Prog_;
+  var
+    N: Integer;
+  begin
+    Fit_(Length(Prog));
+    Title('In text and programs');
+    for N := 0 to High(Prog) do Row(StringReplace(KeyName(Prog[N][0]), '  Ctrl+', KeyName('  Ctrl+'), []), Prog[N][1]);
+    Inc(Y, D(14));
+  end;
+
   procedure Songs_;
   var
     N: Integer;
@@ -813,6 +830,7 @@ begin
   if Screen = scSheet then Book_;
   if Screen = scPics then Pics_;
   if Screen = scMusic then Songs_;
+  if Screen in [scView, scEdit] then Prog_;
   Title('Moving around');
   for I := 0 to High(Basic) do Row(Basic[I][0], Basic[I][1]);
   Inc(Y, D(14));
@@ -832,6 +850,7 @@ begin
   if Screen <> scSheet then Book_;
   if Screen <> scPics then Pics_;
   if Screen <> scMusic then Songs_;
+  if not (Screen in [scView, scEdit]) then Prog_;
   if Y > MaxY then MaxY := Y;
   { never scroll past the end }
   if (HelpTop > 0) and (MaxY < R.Y + R.H - D(60)) then Dec(HelpTop);

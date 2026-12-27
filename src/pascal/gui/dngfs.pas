@@ -1442,7 +1442,8 @@ const
     (K: kVideo; X: ' mp4 mkv avi mov webm wmv mpg mpeg m4v flv '),
     (K: kCode; X: ' pas pp inc lpr dpr c h cc cpp hpp cs java kt js mjs ts tsx jsx py rb go rs swift php ' +
                   'lua pl sh bash zsh ps1 bat cmd asm nasm s sql html htm css scss xml json yaml yml toml ini cfg ' +
-                  'conf mk cmake gradle def rc vue m r jl ex hs ml scad '),
+                  'conf mk cmake gradle def rc vue m r jl ex hs ml scad ' +
+                  'zig nix dart kts cxx hh hxx csx pyw rake gemspec psm1 psd1 mjsx cts mts jsonc svelte el patch diff dockerfile '),
     (K: kExe; X: ' exe com msi dll so dylib app appimage scr sys '),
     (K: kDoc; X: ' pdf doc docx docm dot dotx dotm odt rtf xls xlsx xlsm xlsb xlt xltx xltm ods csv ppt pptx pptm pps ppsx ppsm pot potx potm odp epub ')
   );

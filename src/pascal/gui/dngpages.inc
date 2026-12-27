@@ -1027,15 +1027,23 @@ var
 begin
   W_ := D(460);
   if W_ > C.W - D(30) then W_ := C.W - D(30);
-  ListRows := (C.H - D(150)) div D(28);
+  ListRows := (C.H - D(150) - D(44) * Ord(HeadsFind)) div D(28);
   if Length(PdHeads) < ListRows then ListRows := Length(PdHeads);
+  { it keeps a place to say that nothing was found }
+  if ListRows < 1 then ListRows := 1;
   if ListTop + ListRows <= List then ListTop := List - ListRows + 1;
-  H_ := ListRows * D(28) + D(12);
+  H_ := ListRows * D(28) + D(12) + D(44) * Ord(HeadsFind);
   X := D(22); Y := D(52);
   C.Shadow(X, Y, W_, H_, R_(10), D(24), D(6), 45 + 60 * Ord(T.Dark));
   C.Round(X, Y, W_, H_, R_(10), T.Raised);
   C.Frame(X, Y, W_, H_, R_(10), S, T.Line);
   Hit(RectOf(X, Y, W_, H_), hkText, 0, 0);
+  if HeadsFind then
+  begin
+    FieldIn(RectOf(X + D(8), Y + D(8), W_ - D(16), D(36)), Inp, 'Find a name', faSans, True, False);
+    Inc(Y, D(44));
+    if PdHeads = nil then Txt(faSans, fs, X + D(18), Y + D(25), 'No name has this in it', T.Dim);
+  end;
   Inc(Y, D(6));
   for N := 0 to ListRows - 1 do
   begin
@@ -1051,14 +1059,25 @@ begin
     L := '';
     if Screen = scPics then L := KeyName(PicChanges[I][1])
     else if PdHeads[I].Page > 0 then L := IntToStr(PdHeads[I].Page);
-    if PdHeads[I].Level = 0 then
+    if PdHeads[I].Note <> '' then
+    begin
+      TxtR(faSans, fsS + 0.5, Q.X + Q.W - D(64), Y + D(19), PdHeads[I].Note, Sub);
+      Txt(faSans, fs, Q.X + In_, Y + D(19), FitText(faSans, fs * S, PdHeads[I].Title, Q.W - In_ - D(76) - TW(faSans, fsS + 0.5, PdHeads[I].Note), fitEnd), Fg);
+    end
+    else if PdHeads[I].Level = 0 then
       Txt(faSemi, fs, Q.X + In_, Y + D(19), FitText(faSemi, fs * S, PdHeads[I].Title, Q.W - In_ - D(60), fitEnd), Fg)
     else Txt(faSans, fs, Q.X + In_, Y + D(19), FitText(faSans, fs * S, PdHeads[I].Title, Q.W - In_ - D(60), fitEnd), Fg);
     TxtR(faSans, fsS + 0.5, Q.X + Q.W - D(14), Y + D(19), L, Sub, True);
     Hit(Q, hkPlace, I, 0);
     Inc(Y, D(28));
   end;
-  DrawTrack(X + W_ - D(7), D(60), H_ - D(16), ListTop, ListRows, Length(PdHeads), True);
+  DrawTrack(X + W_ - D(7), Y - ListRows * D(28) + D(2), ListRows * D(28) - D(4), ListTop, ListRows, Length(PdHeads), True);
+end;
+
+{ Has the list a line to find a name in it? The names in a program may be thousands }
+function TApp.HeadsFind: Boolean;
+begin
+  Result := Screen in [scView, scEdit];
 end;
 
 procedure TApp.OpenHeads;
@@ -1073,8 +1092,17 @@ begin
 end;
 
 function TApp.HeadsKey(K: Word; M: Byte): Boolean;
+var
+  X: AnsiString;
 begin
   Result := True;
+  if HeadsFind and not (K in [kkEsc, kkEnter]) and (K <> kkF1) and not ListKey(K, Length(PdHeads)) then
+  begin
+    X := Inp.Text;
+    Result := InputKey(Inp, K, M, @ClipGet, @ClipPut);
+    if X <> Inp.Text then FillHeads;
+    Exit;
+  end;
   case K of
     kkEsc: Ov := ovNone;
     kkF1: if M = kmAlt then Ov := ovNone;
@@ -1085,11 +1113,12 @@ begin
       begin
         Ov := ovNone;
         if Screen = scSheet then begin Bk.ToSheet(List); GdMoved := True; Exit end;
+        if HeadsFind then begin if PdHeads <> nil then GoLine(PdHeads[List].Page, 1); Exit end;
         if Screen = scPics then begin PxPick(List); Exit end;
         if PdHeads[List].Page < 1 then begin Say('This line leads nowhere'); Exit end;
         if PdOver then PdCur := PdHeads[List].Page - 1 else PdGo(PdHeads[List].Page, 0, True);
       end;
-  else ListKey(K, Length(PdHeads));
+  else if not HeadsFind then ListKey(K, Length(PdHeads));
   end;
 end;
 

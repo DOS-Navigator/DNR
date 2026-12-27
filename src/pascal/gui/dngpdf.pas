@@ -31,7 +31,7 @@ type
   TPdfBoxes = array of TPdfBox;
   TPdfLink = record R: TPdfBox; Page: Integer; Y: Single; Url: AnsiString end;   { Page 0: to Url }
   TPdfLinks = array of TPdfLink;
-  TPdfHead = record Level, Page: Integer; Title: AnsiString end;
+  TPdfHead = record Level, Page: Integer; Title, Note: AnsiString end;
   TPdfHeads = array of TPdfHead;
   TPdfSize = record W, H: Single end;
   TPages = array of Integer;
