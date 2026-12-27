@@ -38,7 +38,7 @@ type
   TDocKind = (dkOther, dkPdf, dkText, dkSheets, dkSlides);
 
   { What a request is about, given back with its answer }
-  TPdfWhat = (pwNone, pwOpen, pwRender, pwThumb, pwText, pwLinks, pwFind, pwSelect);
+  TPdfWhat = (pwNone, pwOpen, pwRender, pwThumb, pwText, pwLinks, pwFind, pwSelect, pwPicture);
 
   TPdfDoc = class
   private
@@ -93,6 +93,8 @@ function  PdfHere: Boolean;
 procedure PdfEngine;
 function  PdfLicence: RawByteString;
 
+{ A name as the C library of the engine can open it }
+function  Plain_(const F: AnsiString): AnsiString;
 function  IsPdf(const Path: AnsiString): Boolean;
 { What the name of a file says about it }
 function  DocKind(const Path: AnsiString): TDocKind;

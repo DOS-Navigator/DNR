@@ -1049,7 +1049,8 @@ begin
     if In_ > 6 then In_ := 6;
     In_ := D(12) + In_ * D(16);
     L := '';
-    if PdHeads[I].Page > 0 then L := IntToStr(PdHeads[I].Page);
+    if Screen = scPics then L := KeyName(PicChanges[I][1])
+    else if PdHeads[I].Page > 0 then L := IntToStr(PdHeads[I].Page);
     if PdHeads[I].Level = 0 then
       Txt(faSemi, fs, Q.X + In_, Y + D(19), FitText(faSemi, fs * S, PdHeads[I].Title, Q.W - In_ - D(60), fitEnd), Fg)
     else Txt(faSans, fs, Q.X + In_, Y + D(19), FitText(faSans, fs * S, PdHeads[I].Title, Q.W - In_ - D(60), fitEnd), Fg);
@@ -1077,12 +1078,14 @@ begin
   case K of
     kkEsc: Ov := ovNone;
     kkF1: if M = kmAlt then Ov := ovNone;
+    kkF4: if Screen = scPics then Ov := ovNone;
     kkHome: begin List := 0; ListTop := 0 end;
     kkEnd: begin List := High(PdHeads) - 1; ListKey(kkDown, Length(PdHeads)) end;
     kkEnter:
       begin
         Ov := ovNone;
         if Screen = scSheet then begin Bk.ToSheet(List); GdMoved := True; Exit end;
+        if Screen = scPics then begin PxPick(List); Exit end;
         if PdHeads[List].Page < 1 then begin Say('This line leads nowhere'); Exit end;
         if PdOver then PdCur := PdHeads[List].Page - 1 else PdGo(PdHeads[List].Page, 0, True);
       end;
@@ -1468,6 +1471,8 @@ var
   R: RawByteString;
   At_, I, Z: Integer;
   L: AnsiString;
+  F: TPicture;
+  G1: TColor;
 begin
   { moving quickly through files should not start an engine for each of them }
   if PvPdfAt <> 0 then
@@ -1475,12 +1480,27 @@ begin
     if NowMs - PvPdfAt < 160 then Exit;
     PvPdfAt := 0;
     PvPdf := TPdfDoc.Create;
-    PvPdf.Open(PvPath);
+    if IsPicture(PvPath) then PvPdf.Post(pwPicture, ['picture', Plain_(PvPath)]) else PvPdf.Open(PvPath);
     Exit;
   end;
   if PvBook <> nil then Exit;
   if not PvPdf.Poll(W_, Good, R) then Exit;
   Dirty := True;
+  if Good and (W_ = pwPicture) then
+  begin
+    { no larger than it is }
+    F := TPicture.Create;
+    F.Facts(R);
+    F.SetView(C.W div 2, C.H * 4 div 5);
+    F.Ready := True;
+    F.Whole(I, Z);
+    PvSay := F.About;
+    F.Free;
+    PxSquares(T.PanelOff, G1);
+    PvPdf.Post(pwRender, ['view', '0', IntToStr(I), IntToStr(Z), '0', '0', IntToStr(I), IntToStr(Z), IntToHex(T.PanelOff and $FFFFFF, 6),
+                          IntToHex(G1 and $FFFFFF, 6), IntToStr(D(10)), '0']);
+    Exit;
+  end;
   if Good and (W_ = pwOpen) and (PvPdf.Sheets > 0) then
   begin
     { the engine stays for as long as its cells are shown }
@@ -1520,10 +1540,12 @@ var
   Q: TRect;
   F: Double;
   Low: Integer;
+  L: AnsiString;
 begin
   if PvPic.Pix = nil then
   begin
-    Txt(faSans, fs, R.X + D(14), R.Y + D(26), 'Reading the document', T.Dim);
+    if IsPicture(PvPath) then L := 'Reading the picture' else L := 'Reading the document';
+    Txt(faSans, fs, R.X + D(14), R.Y + D(26), L, T.Dim);
     Exit;
   end;
   { what the metadata say stands below the page }

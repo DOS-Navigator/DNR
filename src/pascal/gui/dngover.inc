@@ -502,6 +502,7 @@ begin
         else begin Push(Dr.Files, Dst); DrTouched := True end;
       end;
     prPdfPw..prPdfUnmark: begin PdPrompt(X, Nm); if Nm <> '' then Bad(Nm) end;
+    prPicSize, prPicSave: begin PxPrompt(X, Nm); if Nm <> '' then Bad(Nm) end;
     prWebFind: begin WbFind := X; WbMatch := WbTop - 1; WebSearch end;
     prMeta:
       begin
@@ -578,6 +579,7 @@ begin
       end;
     cfDraft: if B = 0 then SendDraft(True) else if B = 1 then CloseWrite;
     cfPdfClose..cfPdfOver: PdConfirm(CfKind, B);
+    cfPicLeave..cfPicThere: PxConfirm(CfKind, B);
     cfQuitMail: if B = 0 then Quit := True;
     cfQuitJob: if B = 0 then begin if Job <> nil then Job.Cancel; Quit := True end;
   end;
@@ -687,6 +689,14 @@ const
     ('Enter', 'Follow the link of the cell'), ('F7  Shift+F7', 'Find, find next'),
     ('F8', 'White paper, or the colours of dn'), ('Ctrl+=  Ctrl+-', 'Larger or smaller'),
     ('Esc', 'Close'));
+  Pics: array[0..12] of array[0..1] of AnsiString = (
+    ('Left  Right', 'Previous or next picture'), ('Home  End', 'First or last picture'),
+    ('Ctrl+=  Ctrl+-', 'Larger or smaller'), ('Ctrl+0', 'Fit the window'),
+    ('Ctrl+1', 'True size'), ('Up  Down', 'Move a large one, also sideways'),
+    ('F4', 'Cut out, size, light, grey'), ('Ctrl+Left  Right', 'Turn it'),
+    ('Ctrl+Z  Ctrl+Y', 'Undo, redo'), ('F2', 'Save'),
+    ('Shift+F2', 'Save under another name'), ('F8', 'White, black or plain background'),
+    ('Enter', 'Stop or play a moving one'));
 var
   R: TRect;
   G, I, X, Y, CW, Cols, ColN, H_, YTop, MaxY, Need: Integer;
@@ -755,6 +765,16 @@ var
     Inc(Y, D(14));
   end;
 
+  procedure Pics_;
+  var
+    N: Integer;
+  begin
+    Fit_(Length(Pics));
+    Title('In pictures');
+    for N := 0 to High(Pics) do Row(StringReplace(KeyName(Pics[N][0]), '  Ctrl+', KeyName('  Ctrl+'), []), Pics[N][1]);
+    Inc(Y, D(14));
+  end;
+
 begin
   R := Sheet(D(1120), D(760), 0.5);
   C.Icon(icKey, R.X + D(24), R.Y + D(20), D(24), T.Text);
@@ -775,6 +795,7 @@ begin
   if Screen in [scMail, scWrite] then Mail_;
   if Screen = scPdf then Paper_;
   if Screen = scSheet then Book_;
+  if Screen = scPics then Pics_;
   Title('Moving around');
   for I := 0 to High(Basic) do Row(Basic[I][0], Basic[I][1]);
   Inc(Y, D(14));
@@ -792,6 +813,7 @@ begin
   if not (Screen in [scMail, scWrite]) then Mail_;
   if Screen <> scPdf then Paper_;
   if Screen <> scSheet then Book_;
+  if Screen <> scPics then Pics_;
   if Y > MaxY then MaxY := Y;
   { never scroll past the end }
   if (HelpTop > 0) and (MaxY < R.Y + R.H - D(60)) then Dec(HelpTop);
