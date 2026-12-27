@@ -2402,7 +2402,7 @@ begin
     if Preview and (PvMetaOf = PvPath) and (PvMeta[I].Value <> '') then
       Result := Result + #10'peek=' + PvMeta[I].Title + '=' + PvMeta[I].Value;
   if (Ov = ovPalette) and (Pal <> nil) then Result := Result + #10'pick=' + Cmds[Pal[List].Cmd].Title;
-  if Ov = ovFind then Result := Result + #10'found=' + IntToStr(Length(Found));
+  if Ov = ovFind then Result := Result + #10'found=' + IntToStr(Length(Found)) + #10'why=' + FindWhy;
   if Ov = ovErrors then for I := 0 to High(Errs) do Result := Result + #10'problem=' + Errs[I];
   if (Screen in [scView, scEdit]) and (Doc <> nil) then
     Result := Result + #10'file=' + Doc.Path + #10'line=' + IntToStr(Doc.CY + 1) + #10'modified=' +

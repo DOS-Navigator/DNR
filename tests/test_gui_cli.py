@@ -274,6 +274,17 @@ class Unpacking(Tools):
         (self.tmp / "file").write_text("not a folder")
         self.search(self.tmp / "file")
 
+    @unittest.skipUnless(WIN, "only Windows keeps others out of an open file")
+    def test_waits_for_a_virus_scanner(self):
+        """It may still read what was just unpacked, and the program cannot be started meanwhile."""
+        import _winapi
+        self.search()
+        h = _winapi.CreateFile(str(self.cached("fd") / "fd.exe"), _winapi.GENERIC_READ, 0, 0, _winapi.OPEN_EXISTING, 0, 0)
+        t = threading.Timer(1, _winapi.CloseHandle, [h])
+        t.start()
+        self.addCleanup(t.join)
+        self.search()
+
     @unittest.skipIf(WIN, "Unix permissions")
     def test_others_cannot_write_there(self):
         self.search()
@@ -1862,7 +1873,8 @@ class TuiSpaces(Tui):
                 self.on(s, 1)
                 for key in (F10, "f", "v", "d"):
                     s.send(key)
-                s.until(lambda: s.shows(name, "TOWN", "Bergen", "1/1"))
+                # in a long path, the title has no room for the end of the name
+                s.until(lambda: s.shows(name[:12], "TOWN", "Bergen", "1/1"))
                 self.assertTrue(s.close())
                 f.unlink()
 
