@@ -1,5 +1,5 @@
-"""Word, Excel and PowerPoint files and pictures for the document engine of dn: office_oxide, image, resvg and office/src
-in one static library, which pdf.py puts into libdnrpdf.a. build.py calls build().
+"""Word, Excel and PowerPoint files, pictures and music for the document engine of dn: office_oxide,
+image, resvg, Symphonia and office/src in one static library, which pdf.py puts into libdnrpdf.a. build.py calls build().
 """
 from pathlib import Path
 
