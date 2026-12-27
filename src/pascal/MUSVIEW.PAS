@@ -625,12 +625,12 @@ begin
             if E.Double then Mu.Play(Cur);
           end;
         end
-        else if (Q.X < LW) and (Q.Y = Rows - 2) and (Mu.Long > 0) then
+        else if (Q.X < LW) and (Q.Y = Rows - 2) then
         begin
           { the time: see Low_ }
           X0 := 2 + Length(TimeText(Mu.Pos));
           W := LW - 5 - Length(TimeText(Mu.Pos)) - Length(TimeText(Mu.Long));
-          if (Q.X >= X0) and (Q.X < X0 + W) then Mu.SeekTo((Q.X - X0) / W * Mu.Long);
+          if (Mu.Long > 0) and (Q.X >= X0) and (Q.X < X0 + W) then Mu.SeekTo((Q.X - X0) / W * Mu.Long);
         end
         else if (Q.X < LW) and (Q.Y = Rows - 1) then Mu.NextOrder
         else if Q.X < LW then Mu.Toggle;

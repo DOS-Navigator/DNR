@@ -2419,7 +2419,7 @@ class SongEngine(Songs):
             self.assertAlmostEqual((sum(v * v for v in got) / len(got)) ** 0.5, 0.354, delta=0.03, msg=name)
 
     def test_no_gap(self):
-        one, two = songs.tones(1.3, 44100), songs.tones(0.9, 44100, 550, 330)
+        one, two = songs.tones(6, 44100), songs.tones(0.9, 44100, 550, 330)
         with Engine() as e:
             self.state(e, "music", self.put("a.flac", songs.flac(one)))
             self.assertEqual(self.state(e, "music-next", self.put("b.wav", songs.wav(two)))["next"], "1")
@@ -2432,10 +2432,10 @@ class SongEngine(Songs):
 
     def test_another_rate(self):
         with Engine() as e:
-            self.state(e, "music", self.put("a.wav", songs.wav(songs.tones(0.5))))
+            self.state(e, "music", self.put("a.wav", songs.wav(songs.tones(6))))
             self.state(e, "music-next", self.put("b.wav", songs.wav(songs.tones(0.5, 32000), 32000)))
             self.assertEqual(self.end(e)["rate"], "32000")
-        self.assertEqual(len(self.heard()), 44100 + 32000)
+        self.assertEqual(len(self.heard()), 12 * 44100 + 32000)
 
     def test_look(self):
         with Engine() as e:
@@ -2626,6 +2626,7 @@ class TuiSongs(InTerminal, Songs):
     def test_mouse(self):
         self.album(words=False)
         s = self.open_(F3, "Music - 3 of 3", name="3")
+        s.until(lambda: re.search(r"0:0\d .* 0:20 +\u2502", str(s.screen)))
         s.send("\x1b[<0;20;25M\x1b[<0;20;25m")
         s.until(lambda: re.search(r"0:0[5-9] .* 0:20", str(s.screen)))
         s.send("\x1b[<0;60;3M\x1b[<0;60;3m\x1b[<0;60;3M\x1b[<0;60;3m")
