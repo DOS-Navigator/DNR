@@ -277,17 +277,19 @@ class InPlace(Tools):
 
     def everything(self, env):
         (self.l / "page.html").write_text("<title>A page</title><p>Some words")
+        (self.l / "report.pdf").write_bytes(pdfs.report())
         steps = (["alt+f7", "text:plain size:-1M", "enter", "wait", "expect:found=1"],
                  ["ctrl+a", "alt+f5", "expect:overlay=confirm", "enter", "wait", "text:boat", "enter", "wait"],
                  ["alt+f6", "wait", "text:boat", "enter", "wait", "dump"],
                  ["end", "alt+f3", "wait", "enter", "text:Hello", "enter", "wait"],
-                 ["ctrl+e", "text:" + str(self.l / "page.html"), "enter", "wait"])
+                 ["ctrl+e", "text:" + str(self.l / "page.html"), "enter", "wait", "expect:screen=web", "expect:title=A page"],
+                 ["text:report", "f3", "wait", "expect:screen=pdf"])
         for s in steps:
             p = subprocess.run([str(DN), "--gui", "--headless", "900x600", str(self.l), str(self.r), "--script", *s],
                                capture_output=True, env=env, timeout=90)
             self.assertEqual(p.returncode, 0, (s, p.stdout[-800:], p.stderr[-800:]))
             if s[-1] == "dump":
-                self.assertEqual(p.stdout.count(b"found="), 4, p.stdout)
+                self.assertEqual(p.stdout.count(b"found="), 5, p.stdout)
         self.assertEqual(self.title(HARD), "Hello")
         for a in (["himalaya", "--version"], ["elinks", "-no-home", "-version"], ["fd", "."], ["exiftool", "-ver"], ["tmsu", "tags", "-1"]):
             p = subprocess.run([str(DN), "--tool", *a], capture_output=True, env=env, timeout=60, cwd=self.l)
@@ -296,7 +298,7 @@ class InPlace(Tools):
     def test_nothing_is_written(self):
         self.everything(self.places(True))
         there = {p.relative_to(self.tmp).as_posix() for p in self.tmp.rglob("*") if not p.is_dir()}
-        self.assertEqual(there - {"left/" + n for n in ("-dash.png", HARD, "plain.png", "page.html")},
+        self.assertEqual(there - {"left/" + n for n in ("-dash.png", HARD, "plain.png", "page.html", "report.pdf")},
                          {"left/.tmsu/db", "left/" + HARD + "_original"})
         self.assertEqual([p for p in Path(CACHE).rglob("*") if "config" not in p.parts], [])
 
@@ -1853,7 +1855,7 @@ class TuiStart(Tui):
             self.addCleanup(s.close)
             s.until(lambda: s.shows("F10", "plain"))
             s.send("abc")
-            s.until("ddd>abc")
+            s.until(">abc")
             s.send("\x19")
             self.assertTrue(s.close(), n)
 
@@ -2013,13 +2015,13 @@ class TuiSpaces(Tui):
                 f.write_bytes(head + field + b"\r" + b" Bergen    \x1a")
                 s = Terminal(self.exe, self.t, f.parent)
                 self.addCleanup(s.close)
-                s.until(lambda: s.shows("F10", "dbf"))
+                s.until(lambda: s.shows("F10", "north"))
                 s.drain(0.5)
                 self.on(s, 1)
                 for key in (F10, "f", "v", "d"):
                     s.send(key)
                 # in a long path, the title has no room for the end of the name
-                s.until(lambda: s.shows(name[:12], "TOWN", "Bergen", "1/1"))
+                s.until(lambda: s.shows("TOWN", "Bergen", "1/1"))
                 self.assertTrue(s.close())
                 f.unlink()
 

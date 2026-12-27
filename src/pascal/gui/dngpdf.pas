@@ -451,7 +451,7 @@ begin
     Pr := TProc.Create;
     Pr.Talk := True;
     if not PdfHere then Err := 'this dn was built without its PDF reader'
-    else if not Pr.Start(ExePath, Lst_([PdfArg]), HomeDir, '') then Err := 'the PDF reader could not be started: ' + LastErr;
+    else if not Pr.Start(ExePath, Lst_([PdfArg]), RunDir, '') then Err := 'the PDF reader could not be started: ' + LastErr;
     Gone := Err <> '';
   end;
   if Gone then

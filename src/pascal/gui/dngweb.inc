@@ -46,7 +46,7 @@ begin
   if Cols < 20 then Cols := 20;
   WbCols := Cols;
   WbProc := TProc.Create;
-  if not ToolStart(WbProc, tlWeb, WebReadArgs(Url, Cols), HomeDir) then
+  if not ToolStart(WbProc, tlWeb, WebReadArgs(Url, Cols), RunDir) then
   begin WebStop; WbErr := 'ELinks could not be started'; Wb := Default(TWebPage) end;
   Dirty := True;
 end;

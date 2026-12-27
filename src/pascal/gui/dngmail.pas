@@ -925,7 +925,7 @@ begin
   FreeAndNil(Listing);
   if ToolPath(tlMail) = '' then begin Known := True; Exit end;
   Listing := TProc.Create;
-  if not ToolStart(Listing, tlMail, Lst_(['--json', 'account', 'list']), HomeDir) then
+  if not ToolStart(Listing, tlMail, Lst_(['--json', 'account', 'list']), RunDir) then
   begin FreeAndNil(Listing); Known := True end;
 end;
 
@@ -1141,7 +1141,7 @@ begin
     if not SessionArgs(ParentOf(Q[0].Arg), A) then Exit;
     for I := 0 to High(Q[0].Argv) do Add_(A, Q[0].Argv[I]);
     Build := TProc.Create;
-    if not ToolStart(Build, tlMail, A, HomeDir) then begin FreeAndNil(Build); Fail('Himalaya could not be started') end;
+    if not ToolStart(Build, tlMail, A, RunDir) then begin FreeAndNil(Build); Fail('Himalaya could not be started') end;
     Exit;
   end;
   if not Build.Done then Exit;
@@ -1168,7 +1168,7 @@ begin
   Proc := TProc.Create;
   Proc.Talk := True;
   if Password <> '' then begin Proc.EnvName := PasswordEnv; Proc.EnvValue := Password end;
-  if not ToolStart(Proc, tlMail, A, HomeDir) then
+  if not ToolStart(Proc, tlMail, A, RunDir) then
   begin
     FreeAndNil(Proc);
     if ToolPath(tlMail) = '' then Fail(ToolMissing(tlMail)) else Fail('Himalaya could not be started');
@@ -1749,7 +1749,7 @@ begin
   { the text was decoded already, whatever the page says about itself }
   Insert('set document.codepage.assume = "utf-8"', A, 0); Insert('-eval', A, 0);
   Insert('set document.codepage.force_assumed = 1', A, 0); Insert('-eval', A, 0);
-  if not ToolStart(Lay, tlWeb, A, HomeDir, CleanText(Msg.Html)) then
+  if not ToolStart(Lay, tlWeb, A, RunDir, CleanText(Msg.Html)) then
   begin
     EndLay;
     Page := TextPage(Msg.Text, Cols);

@@ -89,6 +89,8 @@ function  PutInPlace(const T, Dst: AnsiString): Boolean;
 function  Space(const P: AnsiString; out Free, Total: Int64): Boolean;
 function  Places: TPlaces;
 function  HomeDir: AnsiString;
+{ A folder for programs to run in. It is not that of a panel, which could not be deleted then }
+function  RunDir: AnsiString;
 function  ConfigDir: AnsiString;
 function  OpenWithSystem(const P: AnsiString): Boolean;
 function  NowMs: QWord;
@@ -1155,6 +1157,12 @@ begin
     if Name[I] = '.' then Exit(LowerU(Copy(Name, I + 1, MaxInt)))
     else if Name[I] = Sep then Break;
   Result := '';
+end;
+
+function RunDir: AnsiString;
+begin
+  Result := HomeDir;
+  if not DirExists_(Result) then Result := {$IFDEF MSWINDOWS}FullPath('\', ''){$ELSE}'/'{$ENDIF};
 end;
 
 function FullPath(const P, Base: AnsiString): AnsiString;
