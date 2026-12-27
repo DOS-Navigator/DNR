@@ -119,7 +119,7 @@ int main(int c, char **v) { std::string s(v[0]); std::puts(s.c_str()); return (i
 
 def runtime(work, cxx, flags, run):
     """Zig builds its libraries when it links. With a cache of its own they are easy to find."""
-    done = work / "libraries"
+    done = work / ("libraries" + "".join(flags))
     if not done.exists():
         shutil.rmtree(work / "cache", ignore_errors=True)
         (work / "start.cc").write_text(START)
@@ -198,7 +198,7 @@ def build(name, zig_target, zig, cc, cxx, work, out, checkout, licences, run, ot
         (here / f"data_{k}.cc").write_text(DATA % (k, k, k, k))
         run([cxx, "-c", "-O2", "-g0", "-std=c++23", "-Wno-everything", here / f"data_{k}.cc", "-o", here / f"data_{k}.o"])
         objs.append(here / f"data_{k}.o")
-    libs = runtime(here, cxx, ["-static"] if linux else ["-lgdi32"] if win else [], run)
+    libs = runtime(here, cxx, ["-static"] if linux else [f"-l{x}" for x in "gdi32 ws2_32 ole32 version userenv crypt32 bcrypt".split()] if win else [], run)
     lib = out / "libdnrpdf.a"
     if win:
         # Free Pascal's own linker reads only simple objects

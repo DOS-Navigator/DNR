@@ -84,7 +84,7 @@ TARGETS = {
 }
 
 # The parts of Perl's library that ExifTool can reach
-PERL_LIB = """AutoLoader.pm B.pm Carp.pm Carp Compress Config.pm Config_heavy.pl Cwd.pm Data Digest Digest.pm
+PERL_LIB = """AutoLoader.pm B.pm Carp.pm Carp Compress Config.pm Config_git.pl Config_heavy.pl Cwd.pm Data Digest Digest.pm
 Encode Encode.pm Errno.pm Exporter Exporter.pm Fcntl.pm File/Basename.pm File/Copy.pm File/Find.pm File/Glob.pm File/GlobMapper.pm File/Path.pm
 File/Spec File/Spec.pm File/Temp.pm File/stat.pm FileHandle.pm IO IO.pm List Math MIME POSIX.pm PerlIO PerlIO.pm Scalar
 SelectSaver.pm Storable.pm Sub Symbol.pm Tie Time UNIVERSAL.pm Unicode/Normalize.pm XSLoader.pm _charnames.pm attributes.pm
@@ -419,9 +419,17 @@ def build_windows_perl(name, t, zigexe, host):
     flags = ["-DWIN32", *(["-DWIN64"] if x64 else []), "-DPERL_STATIC_SYMS", "-DPERL_TEXTMODE_SCRIPTS", "-DUSE_PERLIO",
              "-D__USE_MINGW_ANSI_STDIO", "-DWIN32_NO_REGISTRY", "-DNO_LOCALE", "-D_WIN32_WINNT=0x0601", "-fwrapv", "-fno-strict-aliasing", "-mms-bitfields",
              "-fno-sanitize=all", "-O2", "-w"]
+    include = ["-I", src / "win32/include", "-I", src / "win32", "-I", src]
+
+    def main():
+        c, o = src / "dnr_perlmain.c", src / "dnr_perlmain.o"
+        c.write_text(perl_main(host, ("Win32CORE", "Win32", "Win32API::File")))
+        run([cc, "-c", *flags, *include, c, "-o", o])
+        return src, static_lib(cc, zigexe, src / "libdnrperl.a", [], [], [o])
+
     done = src / ".complete"
     if done.exists() and done.read_text().splitlines() == flags:
-        return src
+        return main()
     shutil.rmtree(src, ignore_errors=True)
     unpack(f"perl-{PERL}.tar.xz", src)
     for f in ("uudmap.h", "bitcount.h", "mg_data.h", "git_version.h"):
@@ -429,6 +437,12 @@ def build_windows_perl(name, t, zigexe, host):
     f = src / "win32/win32.h"
     f.chmod(0o644)
     f.write_text(re.sub(r"__declspec\(dll(im|ex)port\)", "", f.read_text()))   # nothing is in a DLL here
+    f = src / "win32/win32.c"
+    text = f.read_text("latin-1")
+    if text.count("    InitCommonControls();\n") != 1:
+        sys.exit("win32.c changed")
+    f.chmod(0o644)
+    f.write_text(text.replace("    InitCommonControls();\n", ""), "latin-1")   # for windows, which are not opened here
     shutil.copy2(src / "win32/win32iop.h", src / "win32/Win32iop.h")    # as it is called there, too
     # the description of the system: for its own config.h, and for Config.pm
     perl = [host / "perl", f"-I{src / 'win32'}", f"-I{host / 'lib'}"]
@@ -448,7 +462,6 @@ def build_windows_perl(name, t, zigexe, host):
     objs = fresh(src / "objs")
     (objs / "ext").mkdir()
     jobs = [(src / f, objs / (Path(f).stem + ".o"), ["-DPERL_CORE"], src) for f in WINDOWS_PERL]
-    include = ["-I", src / "win32/include", "-I", src / "win32", "-I", src]
     # the modules, as C files that the host made of them
     config = (host / "config.sh").read_text()
     mods = re.search(r"(?m)^fullpath_static_ext='([^']*)'", config)[1].split()
@@ -473,12 +486,9 @@ def build_windows_perl(name, t, zigexe, host):
         jobs.append((c, objs / "ext" / (Path(d).name + ".o"), [f'-DVERSION="{version}"', f'-DXS_VERSION="{version}"'], src / d))
     with ThreadPoolExecutor() as pool:
         list(pool.map(lambda j: run([cc, "-c", *flags, *j[2], *include, j[0], "-o", j[1]], cwd=j[3]), jobs))
-    c = src / "dnr_perlmain.c"
-    c.write_text(perl_main(host, ("Win32CORE", "Win32", "Win32API::File")))
-    run([cc, "-c", *flags, *include, c, "-o", objs / "dnr_perlmain.o"])
     run([zigexe, "ar", "rcs", src / "libperl.a", *sorted(objs.rglob("*.o"))])
     done.write_text("\n".join(flags))
-    return src
+    return main()
 
 
 def copy_perl_lib(src, dst):
@@ -534,8 +544,8 @@ def build_exiftool(name, t, zigexe):
     lib = fresh(WORK / f"exiftool-{name}")
     copy_perl_lib(host, lib)
     if win:
-        perl = build_windows_perl(name, t, zigexe, host)
-        libs = [perl / "libperl.a"]
+        perl, mine = build_windows_perl(name, t, zigexe, host)
+        libs = [mine, perl / "libperl.a"]
         more = {f: perl / f"lib/{f}" for f in ("Config.pm", "Config_heavy.pl")}
         more.update({"Win32.pm": perl / "cpan/Win32/Win32.pm", "Win32API/File.pm": perl / "cpan/Win32API-File/File.pm",
                      "Win32API/File/cFile.pc": perl / "cpan/Win32API-File/cFile.pc", "Win32/API.pm": HERE / "perl/API.pm"})

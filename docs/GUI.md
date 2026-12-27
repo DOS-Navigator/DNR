@@ -232,6 +232,8 @@ PDFium is a library inside the binary, made by `tools/bundle/pdf.py`. A damaged 
 
 fd, ExifTool, ELinks, Himalaya and the tags are in this library, too. `dn --tool fd ...` behaves like the program fd, and that is what both interfaces start. No program is written to the disk for it. ExifTool is written in Perl, which is linked in and takes its modules from the memory of `dn`. The licence of ELinks does not let it become a part of `dn`, so it is a WebAssembly file, the same on every system, and `dn` interprets it: `tools/bundle/office/src/wasi.rs` gives it files, the network, encryption and the terminal.
 
+On Windows two copies called `dn --spare` wait in the background while `dn` is open, and end with it. A tool then starts at once, also on a computer where the virus scanner reads the whole of `dn` each time it is started.
+
 Each platform only has to show a pixel buffer and report events, so everything above that layer is the same code on every system. X11 is spoken directly over its socket, which keeps the Linux binary static.
 
 `--headless` runs the real application without a display. The tests use it, and so do the screenshots on this page:

@@ -127,6 +127,11 @@ begin
   Gui := Pos('gui', LowerCase(NameOf(ExePath))) > 0;      { a copy or link called dn-gui }
   Hidden := False; GuiOnly := False;
   G := nil; Script := nil; Paths := nil;
+  if (A <> nil) and (A[0] = SpareArg) then
+  begin
+    A := SpareWait;
+    if A = nil then Halt(0);
+  end;
   I := 0;
   while I <= High(A) do
   begin
@@ -188,9 +193,8 @@ begin
     if S <> '' then Fail(S);
 {$IFDEF MSWINDOWS}
     if not Hidden then LeaveConsole;
-{$ELSE}
-    if Hidden then ;
 {$ENDIF}
+    if not Hidden then ToolWarm;
     Halt(RunGui(G));
   end;
 
@@ -210,6 +214,7 @@ begin
       StartFile[StartFiles] := Name;
     end;
   end;
+  ToolWarm;
   U8Off;
 end;
 

@@ -75,6 +75,12 @@ const
   DNR_TMSU, DNR_EXIFTOOL, DNR_FD, DNR_ELINKS and DNR_HIMALAYA name another one. }
 function  ToolPath(T: TTool): AnsiString;
 function  ToolMissing(T: TTool): AnsiString;
+{ Gets ready for the next one, where starting takes long. Returns at once. }
+procedure ToolWarm;
+const
+  SpareArg = '--spare';                  { dn starts itself with this }
+{ Waits until something is wanted, and says what: PdfArg, or ToolArg and more }
+function  SpareWait: TStrings_;
 { Starts a tool in Dir. False only when it cannot be started at all. Not for ExifTool: Input. }
 function  ToolStart(P: TProc; T: TTool; const Argv: TStrings_; const Dir: AnsiString; const Input: RawByteString = ''): Boolean;
 { Runs to the end. The caller frees the result. }
@@ -311,60 +317,261 @@ begin
   Result := Result + StringOfChar(WideChar('\'), N * 2) + '"';
 end;
 
-{ A program that was just unpacked may still be open in a virus scanner, and Windows does not start it meanwhile }
-function Launch(const Exe, Line, Dir: UnicodeString; Inherit: Boolean; Flags: DWORD; const SI: TStartupInfoW;
-                out PI: TProcessInformation): Boolean;
+{ --- a copy of dn in reserve ---
+
+  Where a company watches its computers, Windows reads all of a program that has no
+  signature each time it is started, which takes a third of a second for dn. So two
+  copies of dn wait in the background with SpareArg, and become what is asked for. They are
+  made in a thread, as starting them is what takes the time. It must not use strings or the
+  heap, because Free Pascal does not know about it. They wait in the folder of Windows, as a
+  folder that a program is in cannot be renamed or deleted.
+
+  Each is made in a job that ends with dn. Else Windows would leave a copy behind, suspended
+  for good, when dn ends while it is being made. A copy that got work is free of that. }
+
+type
+  TStartupInfoEx = record SI: TStartupInfoW; List: Pointer end;
+  TSpare = record Proc, HIn, HOut, HErr, Job: THandle end;
+  TJobLimits = record
+    Time1, Time2: Int64;
+    Flags: DWORD;
+    MinSet, MaxSet: PtrUInt;
+    Active: DWORD;
+    Affinity: PtrUInt;
+    Priority, Scheduling: DWORD;
+    Counts: array[0..5] of Int64;
+    Memory: array[0..3] of PtrUInt;
+  end;
+
+function InitializeProcThreadAttributeList(L: Pointer; N, Flags: DWORD; var Size: PtrUInt): BOOL; stdcall; external 'kernel32.dll';
+function UpdateProcThreadAttribute(L: Pointer; Flags: DWORD; What: PtrUInt; V: Pointer; Size: PtrUInt; Old, OldSize: Pointer): BOOL;
+  stdcall; external 'kernel32.dll';
+function SetInformationJobObject(J: THandle; What: DWORD; P: Pointer; Size: DWORD): BOOL; stdcall; external 'kernel32.dll';
+
+{ Whether what is in this job ends when nobody has a handle of it any more }
+function JobEnds(J: THandle; Yes: Boolean): Boolean;
+const
+  LIMITS = 9; KILL_ON_CLOSE = $2000;
 var
-  Tries: Integer;
-  E: DWORD;
+  L: TJobLimits;
 begin
-  Tries := 0;
-  repeat
-    Result := CreateProcessW(PWideChar(Exe), PWideChar(Line), nil, nil, Inherit, Flags, nil, PWideChar(Dir), SI, PI);
-    if Result then Exit;
-    E := GetLastError;
-    Inc(Tries);
-    if (Tries > 60) or ((E <> ERROR_SHARING_VIOLATION) and (E <> ERROR_LOCK_VIOLATION)) then Exit;
-    SysUtils.Sleep(50);
-  until False;
+  FillChar(L, SizeOf(L), 0);
+  if Yes then L.Flags := KILL_ON_CLOSE;
+  Result := SetInformationJobObject(J, LIMITS, @L, SizeOf(L));
+end;
+
+{ Starts Line with these three handles, and it gets no others. With a Job it is in that from the start,
+  which needs Windows 10 }
+function StartWith(Exe, Line, Dir: PWideChar; Flags: DWORD; RIn, WOut, WErr, Job: THandle; out PI: TProcessInformation): Boolean;
+const
+  HANDLE_LIST = $20002; JOB_LIST = $2000D; EXTENDED = $80000;
+var
+  X: TStartupInfoEx;
+  H: array[0..2] of THandle;
+  B: array[0..31] of Pointer;
+  N: PtrUInt;
+begin
+  FillChar(X, SizeOf(X), 0);
+  X.SI.cb := SizeOf(X);
+  X.SI.dwFlags := STARTF_USESTDHANDLES;
+  X.SI.hStdInput := RIn; X.SI.hStdOutput := WOut; X.SI.hStdError := WErr;
+  H[0] := RIn; H[1] := WOut; H[2] := WErr;
+  N := SizeOf(B);
+  X.List := @B;
+  if not InitializeProcThreadAttributeList(X.List, 1 + Ord(Job <> 0), 0, N) or
+     not UpdateProcThreadAttribute(X.List, 0, HANDLE_LIST, @H, SizeOf(H), nil, nil) or
+     (Job <> 0) and not UpdateProcThreadAttribute(X.List, 0, JOB_LIST, @Job, SizeOf(Job), nil, nil) then Exit(False);
+  Result := CreateProcessW(Exe, Line, nil, nil, True, Flags or EXTENDED, nil, Dir, X.SI, PI);
+end;
+
+{ Three pipes. Only the ends of the child can be handed on. }
+function Pipes(out RIn, WIn, ROut, WOut, RErr, WErr: THandle; Room: DWORD): Boolean;
+begin
+  RIn := 0; WIn := 0; ROut := 0; WOut := 0; RErr := 0; WErr := 0;
+  Result := CreatePipe(RIn, WIn, nil, Room) and CreatePipe(ROut, WOut, nil, 65536) and CreatePipe(RErr, WErr, nil, 65536) and
+            SetHandleInformation(RIn, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) and
+            SetHandleInformation(WOut, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) and
+            SetHandleInformation(WErr, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+end;
+
+procedure Shut(var H: THandle);
+begin
+  if H <> 0 then CloseHandle(H);
+  H := 0;
+end;
+
+const
+  SpareRoom = 65536;
+  spNone = 0; spComing = 1; spReady = 2; spTaken = 3; spNever = 4;
+
+var
+  Spares: array[0..1] of TSpare;
+  SpareIs: array[0..1] of LongInt;
+  SpareLine: array[0..1] of UnicodeString;     { Windows may write into it }
+  SpareExe: UnicodeString;
+  SpareDir: array[0..MAX_PATH] of WideChar;
+
+function MakeSpare(P: Pointer): DWORD; stdcall;
+var
+  K: PtrUInt;
+  RIn, WOut, WErr: THandle;
+  PI: TProcessInformation;
+begin
+  K := PtrUInt(P);
+  Result := 0;
+  with Spares[K] do
+  begin
+    Job := CreateJobObjectW(nil, nil);
+    if Pipes(RIn, HIn, HOut, WOut, HErr, WErr, SpareRoom) and (Job <> 0) and JobEnds(Job, True) and
+       StartWith(PWideChar(SpareExe), PWideChar(SpareLine[K]), @SpareDir, CREATE_NO_WINDOW, RIn, WOut, WErr, Job, PI) then
+    begin
+      CloseHandle(PI.hThread);
+      Proc := PI.hProcess;
+      Result := 1;
+    end;
+    Shut(RIn); Shut(WOut); Shut(WErr);
+    if Result = 0 then begin Shut(HIn); Shut(HOut); Shut(HErr); Shut(Job) end;
+  end;
+  if Result = 1 then InterlockedExchange(SpareIs[K], spReady) else InterlockedExchange(SpareIs[K], spNever);
+end;
+
+procedure ToolWarm;
+var
+  K: PtrUInt;
+  H: THandle;
+  Id: DWORD;
+begin
+  if not PdfHere then Exit;
+  if SpareExe = '' then
+  begin
+    GetWindowsDirectoryW(@SpareDir, MAX_PATH);
+    SpareExe := UTF8Decode(ExePath);
+  end;
+  for K := 0 to High(Spares) do
+    if InterlockedCompareExchange(SpareIs[K], spComing, spNone) = spNone then
+    begin
+      SpareLine[K] := Quote(SpareExe) + ' ' + SpareArg;
+      UniqueString(SpareLine[K]);
+      H := CreateThread(nil, 65536, @MakeSpare, Pointer(K), 0, Id);
+      if H = 0 then InterlockedExchange(SpareIs[K], spNone) else CloseHandle(H);
+    end;
+end;
+
+{ Tells a waiting copy what to be: the length, then texts that end with #0 }
+function TakeSpare(const Argv: TStrings_; const Dir, EnvName, EnvValue: AnsiString; const Input: RawByteString; out S: TSpare): Boolean;
+var
+  K, I: Integer;
+  M: RawByteString;
+  L: LongWord;
+  N: DWORD;
+  Here: array[0..32767] of WideChar;
+
+  { byte by byte, as + would change the code page of what it joins }
+  procedure Put(const X: RawByteString);
+  var
+    Z: Integer;
+  begin
+    Z := Length(M);
+    SetLength(M, Z + Length(X) + 1);
+    if X <> '' then Move(X[1], M[Z + 1], Length(X));
+    M[Length(M)] := #0;
+  end;
+
+begin
+  Result := False;
+  M := '';
+  if Dir <> '' then Put(Dir)
+  else begin
+    if GetCurrentDirectoryW(Length(Here), @Here) = 0 then Exit;
+    Put(UTF8Encode(UnicodeString(PWideChar(@Here))));
+  end;
+  Put(EnvName); Put(EnvValue);
+  for I := 0 to High(Argv) do Put(Argv[I]);
+  L := Length(M);
+  SetLength(M, L + 4 + LongWord(Length(Input)));
+  Move(M[1], M[5], L);
+  Move(L, M[1], 4);
+  if Input <> '' then Move(Input[1], M[L + 5], Length(Input));
+  { more would have to wait until it is read }
+  if Length(M) > SpareRoom - 4096 then Exit;
+  for K := 0 to High(Spares) do
+    if InterlockedCompareExchange(SpareIs[K], spTaken, spReady) = spReady then
+    begin
+      S := Spares[K];
+      InterlockedExchange(SpareIs[K], spNone);
+      N := 0;
+      Result := (WaitForSingleObject(S.Proc, 0) = WAIT_TIMEOUT) and JobEnds(S.Job, False) and
+                WriteFile(S.HIn, M[1], Length(M), N, nil) and (N = DWORD(Length(M)));
+      if Result then Break;
+      Shut(S.HIn); Shut(S.HOut); Shut(S.HErr); Shut(S.Proc); Shut(S.Job);
+    end;
+  ToolWarm;
+end;
+
+function SpareWait: TStrings_;
+var
+  H: THandle;
+  L: LongWord;
+  M: RawByteString;
+  I, K: Integer;
+  T: TStrings_;
+
+  function Get(P: Pointer; Size: DWORD): Boolean;
+  var
+    N: DWORD;
+  begin
+    while Size > 0 do
+    begin
+      N := 0;
+      if not ReadFile(H, P^, Size, N, nil) or (N = 0) then Exit(False);
+      Inc(PByte(P), N);
+      Dec(Size, N);
+    end;
+    Result := True;
+  end;
+
+begin
+  Result := nil;
+  H := GetStdHandle(STD_INPUT_HANDLE);
+  L := 0;
+  { dn has ended when nothing comes }
+  if not Get(@L, 4) or (L < 4) or (L > SpareRoom) then Exit;
+  SetLength(M, L);
+  if not Get(@M[1], L) then Exit;
+  T := nil; K := 1;
+  for I := 1 to Length(M) do
+    if M[I] = #0 then begin Add_(T, Copy(M, K, I - K)); K := I + 1 end;
+  if Length(T) < 4 then Exit;
+  if (T[0] <> '') and not SetCurrentDirectoryW(PWideChar(UTF8Decode(T[0]))) then Exit;
+  if T[1] <> '' then SetEnvironmentVariableW(PWideChar(UTF8Decode(T[1])), PWideChar(UTF8Decode(T[2])));
+  Result := Copy(T, 3, MaxInt);
 end;
 
 function TProc.Start(const Exe: AnsiString; const Argv: TStrings_; const Dir: AnsiString;
                      const Input: RawByteString): Boolean;
 var
-  SA: TSecurityAttributes;
-  SI: TStartupInfoW;
   PI: TProcessInformation;
+  S: TSpare;
   WOut, WErr, RIn, WIn: THandle;
   L, WD, WX: UnicodeString;
   I: Integer;
   N: DWORD;
-
-  procedure Shut(var H: THandle);
-  begin
-    if H <> 0 then CloseHandle(H);
-    H := 0;
-  end;
-
 begin
   Out_ := ''; Err_ := ''; ExitCode := -1;
-  WOut := 0; WErr := 0; RIn := 0; WIn := 0;
-  FillChar(SA, SizeOf(SA), 0);
-  SA.nLength := SizeOf(SA); SA.bInheritHandle := True;
-  Result := CreatePipe(HOut, WOut, @SA, 65536) and CreatePipe(HErr, WErr, @SA, 65536);
+  if (Argv <> nil) and ((Argv[0] = ToolArg) or (Argv[0] = PdfArg)) and (Exe = ExePath) and
+     TakeSpare(Argv, Dir, EnvName, EnvValue, Input, S) then
+  begin
+    HProc := S.Proc; HIn := S.HIn; HOut := S.HOut; HErr := S.HErr; HJob := S.Job;
+    if not Talk then EndInput;
+    Running := True;
+    Exit(True);
+  end;
   { the pipe holds all of the input, so writing it never blocks }
-  if Result then Result := CreatePipe(RIn, WIn, @SA, Length(Input) + 4096);
+  Result := Pipes(RIn, WIn, HOut, WOut, HErr, WErr, Length(Input) + 4096);
   if Result then
   begin
-    SetHandleInformation(HOut, HANDLE_FLAG_INHERIT, 0);
-    SetHandleInformation(HErr, HANDLE_FLAG_INHERIT, 0);
-    SetHandleInformation(WIn, HANDLE_FLAG_INHERIT, 0);
     if Input <> '' then WriteFile(WIn, Input[1], Length(Input), N, nil);
     if not Talk then Shut(WIn);
-    FillChar(SI, SizeOf(SI), 0);
-    SI.cb := SizeOf(SI);
-    SI.dwFlags := STARTF_USESTDHANDLES;
-    SI.hStdInput := RIn; SI.hStdOutput := WOut; SI.hStdError := WErr;
     WX := UTF8Decode(Exe);
     L := Quote(WX);
     for I := 0 to High(Argv) do L := L + ' ' + Quote(UTF8Decode(Argv[I]));
@@ -372,16 +579,25 @@ begin
     WD := UTF8Decode(Dir);
     if EnvName <> '' then
       SetEnvironmentVariableW(PWideChar(UTF8Decode(EnvName)), PWideChar(UTF8Decode(EnvValue)));
-    Result := Launch(WX, L, WD, True, CREATE_NO_WINDOW or CREATE_SUSPENDED, SI, PI);
+    { launchers start the real program as a child: the job stops both. Until the program runs the job
+      also ends it with dn }
+    HJob := CreateJobObjectW(nil, nil);
+    Result := (HJob <> 0) and JobEnds(HJob, True) and
+              StartWith(PWideChar(WX), PWideChar(L), PWideChar(WD), CREATE_NO_WINDOW or CREATE_SUSPENDED, RIn, WOut, WErr, HJob, PI);
+    if not Result then
+    begin
+      UniqueString(L);
+      Result := StartWith(PWideChar(WX), PWideChar(L), PWideChar(WD), CREATE_NO_WINDOW or CREATE_SUSPENDED, RIn, WOut, WErr, 0, PI);
+      if Result and (HJob <> 0) then AssignProcessToJobObject(HJob, PI.hProcess);
+      if not Result then Shut(HJob);
+    end;
     if EnvName <> '' then SetEnvironmentVariableW(PWideChar(UTF8Decode(EnvName)), nil);
   end;
   Shut(WOut); Shut(WErr); Shut(RIn);
   if Result then HIn := WIn else Shut(WIn);
   if not Result then begin Shut(HOut); Shut(HErr); Exit end;
-  { launchers start the real program as a child: the job stops both }
-  HJob := CreateJobObjectW(nil, nil);
-  if HJob <> 0 then AssignProcessToJobObject(HJob, PI.hProcess);
   ResumeThread(PI.hThread);
+  if HJob <> 0 then JobEnds(HJob, False);
   CloseHandle(PI.hThread);
   HProc := PI.hProcess;
   Running := True;
@@ -470,6 +686,16 @@ begin
   if (HJob = 0) or not TerminateJobObject(HJob, 130) then TerminateProcess(HProc, 130);
 end;
 {$ELSE}
+procedure ToolWarm;
+begin
+  { starting a program takes no time here }
+end;
+
+function SpareWait: TStrings_;
+begin
+  Result := nil;
+end;
+
 function TProc.Start(const Exe: AnsiString; const Argv: TStrings_; const Dir: AnsiString;
                      const Input: RawByteString): Boolean;
 var
@@ -855,7 +1081,7 @@ begin
   SI.cb := SizeOf(SI);
   CIn := GetConsoleCP; COut := GetConsoleOutputCP;
   SetConsoleCP(CP_UTF8); SetConsoleOutputCP(CP_UTF8);
-  if Launch(WX, L, WD, False, 0, SI, PI) then
+  if CreateProcessW(PWideChar(WX), PWideChar(L), nil, nil, False, 0, nil, PWideChar(WD), SI, PI) then
   begin
     CloseHandle(PI.hThread);
     WaitForSingleObject(PI.hProcess, INFINITE);
@@ -1342,6 +1568,15 @@ begin
   if Url <> '' then Add_(Result, Url);
 end;
 
+{ ELinks knows \\server\share as /UNC/server/share }
+function Share(const Url: AnsiString): AnsiString;
+begin
+  Result := Url;
+{$IFDEF MSWINDOWS}
+  if StartsWith(Url, 'file:///UNC/') then Result := 'file://///' + Copy(Url, 13, MaxInt);
+{$ENDIF}
+end;
+
 function ParseWeb(const S: RawByteString): TWebPage;
 var
   I, J, N, Ln, Cur, Prev, From: Integer;
@@ -1369,7 +1604,7 @@ var
     K, C: Integer;
   begin
     if StartsWith(O, '0;') then Result.Title := Trim(Copy(O, 3, MaxInt))
-    else if StartsWith(O, '7;') then Result.Url := Copy(O, 3, MaxInt)
+    else if StartsWith(O, '7;') then Result.Url := Share(Copy(O, 3, MaxInt))
     else if StartsWith(O, '1;type=') then Result.Kind := Copy(O, 8, MaxInt)
     else if O = '1;form' then Result.Form := True
     else if StartsWith(O, '1;#') then
@@ -1383,7 +1618,7 @@ var
     else if StartsWith(O, '8;;') then
     begin
       Cut;
-      Url := Copy(O, 4, MaxInt);
+      Url := Share(Copy(O, 4, MaxInt));
       if Url = '' then begin if Cur > 0 then Prev := Cur; Cur := 0; Exit end;
       { a link that goes on in the next line is still one link }
       if (Prev > 0) and (Result.Links[Prev - 1].Url = Url) and (Result.Links[Prev - 1].Line < Ln) and

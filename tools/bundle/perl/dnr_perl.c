@@ -100,8 +100,14 @@ static void *
 dnr_pointer(pTHX_ SV *sv)
 {
 	STRLEN n;
+	char *p;
 
-	return SvPOK(sv) ? SvPV_force(sv, n) : NULL;
+	if (!SvPOK(sv)) return NULL;
+	/* ExifTool leaves it to Win32::API to end a text in UTF-16 */
+	SvPV_force(sv, n);
+	p = SvGROW(sv, n + 4);
+	p[n] = p[n + 1] = p[n + 2] = 0;
+	return p;
 }
 
 static
@@ -123,6 +129,14 @@ XS(dnr_perl_call)
 	ST(0) = sv_2mortal(newSViv(got));
 	XSRETURN(1);
 }
+#endif
+
+#ifdef WIN32
+/* The module Win32 would bring two more DLLs for these, which ExifTool never asks for */
+unsigned long __stdcall NetWkstaGetInfo(void *server, unsigned long level, void *into) { return 50; }
+unsigned long __stdcall NetApiBufferFree(void *p) { return 0; }
+int __stdcall CreateEnvironmentBlock(void *into, void *token, int inherit) { return 0; }
+int __stdcall DestroyEnvironmentBlock(void *p) { return 0; }
 #endif
 
 static void

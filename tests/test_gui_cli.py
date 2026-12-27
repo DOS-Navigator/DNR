@@ -68,12 +68,20 @@ def find_binary():
 class Case(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="dnr-test-")).resolve()
+        self.addCleanup(self.tidy)
         self.l, self.r = self.tmp / "left", self.tmp / "right"
         self.l.mkdir()
         self.r.mkdir()
 
-    def tearDown(self):
-        shutil.rmtree(self.tmp, ignore_errors=True)
+    def tidy(self):
+        """Comes after everything else. Windows deletes no program that still runs, and dn may need a moment to end"""
+        for _ in range(50):
+            shutil.rmtree(self.tmp, ignore_errors=True)
+            if not self.tmp.exists():
+                break
+            time.sleep(0.1)
+        else:
+            self.fail("still in use: " + ", ".join(str(p) for p in self.tmp.rglob("*") if p.is_file()))
 
     def gui(self, *steps, rc=0, size="1280x800", opts=()):
         """Runs a script and returns the final state as a dict of lists."""
@@ -298,6 +306,46 @@ class InPlace(Tools):
     def test_works_where_nothing_can_be_written(self):
         self.everything(self.places(False))
         self.assertFalse((self.tmp / "places").exists())
+
+    @unittest.skipUnless(os.name == "nt", "only on Windows")
+    def test_a_copy_that_waits(self):
+        """dn keeps copies of itself waiting there, as starting a large program can be slow"""
+        def ask(*texts, more=b"", size=None):
+            m = "".join(t + "\0" for t in texts).encode()
+            p = subprocess.run([str(DN), "--spare"], input=struct.pack("<I", len(m) if size is None else size) + m + more,
+                               capture_output=True, timeout=60)
+            return p.returncode, p.stdout
+        (self.l / "Gr\u00fc\u00dfe").mkdir()
+        (self.l / "Gr\u00fc\u00dfe" / "\u0436.txt").write_text("x")
+        rc, out = ask(str(self.l / "Gr\u00fc\u00dfe"), "", "", "--tool", "fd", "\u0436")
+        self.assertEqual((rc, out.decode("utf-8").strip()), (0, "\u0436.txt"))
+        rc, out = ask(str(self.l), "", "", "--tool", "elinks", "-no-home", "-force-html", "-dump", "file:///dev/stdin", more=b"<p>Some <b>words</b>")
+        self.assertEqual((rc, out.strip()), (0, b"Some words"))
+        # when dn ends, or with something that cannot be right, it just stops
+        self.assertEqual(ask(str(self.l), "", "", "--tool", "fd", size=1 << 30), (0, b""))
+        self.assertEqual(ask(str(self.tmp / "gone"), "", "", "--tool", "fd"), (0, b""))
+        self.assertEqual(subprocess.run([str(DN), "--spare"], input=b"", capture_output=True, timeout=60).returncode, 0)
+
+    @unittest.skipUnless(os.name == "nt", "only on Windows")
+    def test_no_copy_stays_behind(self):
+        """Not even when dn ends, or is ended, while it makes one"""
+        exe = self.tmp / "stay.exe"
+        shutil.copy2(DN, exe)
+        for wait in (None, 0, 0.05, 0.1, 0.2, 0.3, 0.4, 0.6, 1):
+            p = subprocess.Popen([str(exe), "--gui", "--headless", "900x600", str(self.l), "--script", "alt+f7", "text:x", "enter", "wait",
+                                  *(["quit"] if wait is None else ["alt+f7", "text:y", "enter", "wait"] * 20)],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if wait is not None:
+                time.sleep(0.4 + wait)
+                p.kill()
+            p.wait(60)
+        for _ in range(100):
+            try:
+                exe.unlink()
+                break
+            except PermissionError:
+                time.sleep(0.1)
+        self.assertFalse(exe.exists(), "a copy of dn still runs")
 
     @unittest.skipUnless(sys.platform == "linux" and shutil.which("strace"), "needs strace")
     def test_the_system_saw_no_other_file(self):
