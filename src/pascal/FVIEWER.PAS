@@ -1412,7 +1412,7 @@ procedure TFileViewer.HandleEvent;
      end else 2: S.CopyFrom(Fl^, Fl^.GetSize);
    P^.Free;
    S.Done;
-   FN := GetPath(FN); if (FN[0] > #3) and (FN[Length(FN)] = '\') then Dec(FN[0]);
+   FN := GetPath(FN); if (FN[0] > {$IFDEF UNIX}#1{$ELSE}#3{$ENDIF}) and (FN[Length(FN)] in ['\', '/']) then Dec(FN[0]);
    GlobalMessage(evCommand, cmRereadDir, @FN);
  end;
 

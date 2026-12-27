@@ -14,14 +14,17 @@ begin
     PDNApplication(Application)^.SaveDesktop(SwpDir + 'DN' + ItoS(DNNumber) + '.SWP');
 end;
 
-procedure RunShellCommand(const Cmd: String);
+procedure LeaveScreen;
 begin
   DoneSysError;
   DoneEvents;
   DoneVideo;
   DoneDOSMem;
   ClrIO;
-  PlatRunShell(Cmd);
+end;
+
+procedure ReturnToScreen;
+begin
   ClrIO;
   InitDOSMem;
   InitVideo;
@@ -35,6 +38,13 @@ begin
     GlobalMessage(evCommand, cmRereadInfo, nil);
     FlushScreenBuffer;
   end;
+end;
+
+procedure RunShellCommand(const Cmd: String);
+begin
+  LeaveScreen;
+  PlatRunShell(Cmd);
+  ReturnToScreen;
 end;
 
 procedure ExecString(S: Str128);

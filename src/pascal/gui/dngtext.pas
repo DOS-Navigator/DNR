@@ -23,7 +23,8 @@ type
 
   TEnc = (enUtf8, enDos, enLatin);
 
-  TTok = (tkText, tkWord, tkString, tkNumber, tkComment);
+  { in the order of the document engine, see dngcode.pas }
+  TTok = (tkText, tkComment, tkString, tkNumber, tkWord, tkType, tkFunc, tkProp, tkTitle);
   TSpan = record P, L: Integer; T: TTok end;      { byte range, 1-based }
   TSpans = array of TSpan;
 
@@ -49,6 +50,7 @@ type
     Size: Int64;                   { size on disk; Raw may hold only its beginning }
     Lines: TStrings_;
     Count: Integer;
+    Rev: Integer;                  { another one after each change }
     CX, CY, AX, AY: Integer;       { caret and selection anchor; X in bytes }
     Kind: TKind;
     { Reads up to Max bytes and picks an encoding. }
@@ -62,6 +64,10 @@ type
     { Another program wrote the file since we read it. }
     function  Stale: Boolean;
     procedure Insert_(const S: AnsiString; Typing: Boolean);
+    { Breaks the line that is being typed when it gets longer than this }
+    procedure WrapTyped(Cols: Integer);
+    { These lines instead of as many from Y on. The caret stays at its letter }
+    procedure Change(Y: Integer; const N: TStrings_);
     procedure DelSel;
     procedure Undo;
     procedure Redo;
@@ -392,6 +398,7 @@ begin
   end;
   CX := 0; CY := 0; AX := 0; AY := 0;
   U := nil; UPos := 0; SavedAt := 0;
+  Inc(Rev);
 end;
 
 function TDoc.Load(const P: AnsiString; Max: Int64): Boolean;
@@ -484,6 +491,7 @@ begin
   else if D < 0 then
     for I := L + NOld to Count - 1 do Lines[I + D] := Lines[I];
   Inc(Count, D);
+  Inc(Rev);
   for I := 0 to High(N) do Lines[L + I] := N[I];
 end;
 
@@ -584,6 +592,50 @@ begin
   I := Length(L[N - 1]);
   L[N - 1] := L[N - 1] + Tail;
   Replace(Y0, Y1 - Y0 + 1, L, I, Y0 + N - 1, Typing);
+end;
+
+procedure TDoc.WrapTyped(Cols: Integer);
+var
+  L: AnsiString;
+  X, Y, Cut_: Integer;
+begin
+  Y := CY; X := CX;
+  L := Lines[Y];
+  if (ColOf(L, Length(L)) <= Cols) or (Pos('>', L) = 1) then Exit;
+  Cut_ := AtCol(L, Cols) + 1;
+  if Cut_ > Length(L) then Exit;
+  while (Cut_ > 1) and (L[Cut_] <> ' ') do Dec(Cut_);
+  { a word that is longer than the line stays whole }
+  if (Cut_ <= 1) or (Trim(Copy(L, 1, Cut_)) = '') or (Cut_ = Length(L)) then Exit;
+  Move_(Cut_ - 1, Y, False);
+  Move_(Cut_, Y, True);
+  Insert_(#10, False);
+  if X < Cut_ then Move_(X, Y, False) else Move_(X - Cut_, Y + 1, False);
+end;
+
+procedure TDoc.Change(Y: Integer; const N: TStrings_);
+var
+  X0, Y0, X1, Y1, I: Integer;
+  Same: Boolean;
+
+  { where a place is after the change }
+  function Moved(X, Line: Integer): Integer;
+  begin
+    Result := X;
+    if (Line < Y) or (Line > Y + High(N)) or (X = 0) then Exit;
+    { what is put in or taken away is in the blank before the first word, or at the end }
+    Result := X + Length(N[Line - Y]) - Length(Lines[Line]);
+    if Result < 0 then Result := 0;
+    if Result > Length(N[Line - Y]) then Result := Length(N[Line - Y]);
+  end;
+
+begin
+  Same := True;
+  for I := 0 to High(N) do if N[I] <> Lines[Y + I] then Same := False;
+  if Same then Exit;
+  X0 := Moved(AX, AY); Y0 := AY; X1 := Moved(CX, CY); Y1 := CY;
+  Replace(Y, Length(N), N, X1, Y1, False);
+  AX := X0; AY := Y0;
 end;
 
 procedure TDoc.DelSel;

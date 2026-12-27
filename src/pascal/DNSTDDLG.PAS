@@ -75,10 +75,10 @@ type
   {  Record used to store directory information by TFileDialog }
 
   TSearchRec = record
-    Attr: Byte;
+    Attr: Byte;           { Directory + VolumeID: a drive }
     Time: Longint;
     Size: Longint;
-    Name: string[12];
+    Name: String;
   end;
 
 
@@ -276,126 +276,138 @@ function GetFileNameDialog(Mask, Title, Name: PathStr; Buttons, HistoryID: Word)
 
 implementation
 
-uses HistList, Advance, RStrings, Commands, Startup, DNHelp;
+uses HistList, Advance, RStrings, Commands, Startup, DNHelp, DNPlat;
 
-
-function PathValid(var Path: FNameStr): Boolean;
-var
-  ExpPath: FNameStr;
-  F: File;
-  SR: SearchRec;
-begin
-  ClrIO; ExpPath := FExpand(Path); if Abort then Exit;
-  if Length(ExpPath) <= 3 then PathValid := ValidDrive(ExpPath[1])
-  else
-  begin
-    if ExpPath[Length(ExpPath)] = '\' then Dec(ExpPath[0]);
-    FindFirst(ExpPath, Directory+Byte(SystemData.Options and ossShowHidden <> 0)*Hidden, SR);
-    PathValid := (DosError = 0) and (SR.Attr and Directory <> 0);
-  end;
-end;
-
-function ValidFileName(var FileName: FNameStr): Boolean;
-const
-  IllegalChars = ';,=+<>|"[] \';
-var
-  Dir: DirStr;
-  Name: NameStr;
-  Ext: ExtStr;
-
-{ Contains returns true if S1 contains any characters in S2 }
-{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
-function Contains(S1, S2: String): Boolean; near;
-var
-  I, J: Integer;
-  Target: Byte;
-begin
-  { Deliberately reproduces the original asm off-by-one - see this
-    port script for the full derivation. J=0 compares against
-    S2's own length byte instead of a real character, and the scan
-    never reaches S2's true last character. }
-  Contains := False;
-  if Length(S1) = 0 then Exit;
-  for I := 1 to Length(S1) do
-  begin
-    for J := 0 to Length(S2) - 1 do
-    begin
-      if J = 0 then Target := Byte(Length(S2))
-                else Target := Byte(S2[J]);
-      if Byte(S1[I]) = Target then
-      begin
-        Contains := True;
-        Exit;
-      end;
-    end;
-  end;
-end;
-{$ELSE}
-function Contains(S1, S2: String): Boolean; near; assembler;
-asm
-        PUSH    DS
-        CLD
-        LDS     SI,S1
-        LES     DI,S2
-        MOV     DX,DI
-        XOR     AH,AH
-        LODSB
-        MOV     BX,AX
-        OR      BX,BX
-        JZ      @@2
-        MOV     AL,ES:[DI]
-        XCHG    AX,CX
-@@1:    PUSH    CX
-        MOV     DI,DX
-        LODSB
-        REPNE   SCASB
-        POP     CX
-        JE      @@3
-        DEC     BX
-        JNZ     @@1
-@@2:    XOR     AL,AL
-        JMP     @@4
-@@3:    MOV     AL,1
-@@4:    POP     DS
-end;
-{$ENDIF}
-
-begin
-  ValidFileName := True;
-  FSplit(FileName, Dir, Name, Ext);
-  if not ((Dir = '') or PathValid(Dir)) or Contains(Name, IllegalChars) or
-    Contains(Dir, IllegalChars) then ValidFileName := False;
-end;
-
-function GetCurDir: DirStr;
-var
-  CurDir: DirStr;
-begin
-  GetDir(0, CurDir);
-  if Length(CurDir) > 3 then
-  begin
-    Inc(CurDir[0]);
-    CurDir[Length(CurDir)] := '\';
-  end;
-  GetCurDir := CurDir;
-end;
 
 type
   PSearchRec = ^TSearchRec;
 
-function IsWild(var S: String): Boolean;
+const
+{$IFDEF UNIX}
+  DirSep = '/';
+{$ELSE}
+  DirSep = '\';
+{$ENDIF}
+  AnyDrive = Directory + VolumeID;
+
+{ Unlike FExpand of Advance it also follows .. on a network share }
+function Expand(const Path: String): String;
 begin
-  IsWild := (Pos('?',S) > 0) or (Pos('*',S) > 0);
+  Expand := PlatExpandPath(Path);
 end;
 
-function IsDir(var S: String): Boolean;
-var
-  SR: SearchRec;
+function AddSep(const Path: String): String;
 begin
-  FindFirst(S, Directory+Byte(SystemData.Options and ossShowHidden <> 0)*Hidden, SR);
-  if DosError = 0 then
-    IsDir := SR.Attr and Directory <> 0
-  else IsDir := False;
+  if (Path <> '') and (Path[Length(Path)] in ['\', '/']) then AddSep := Path
+  else AddSep := Path + DirSep;
+end;
+
+{ The folder above Dir; the top gives itself }
+function Above(const Dir: String): String;
+begin
+  Above := AddSep(Expand(AddSep(Dir) + '..'));
+end;
+
+{ Asks for the name as it is: * and ? may be part of one on Unix }
+function PathAttr(const Path: String; var Attr: Word): Boolean;
+var
+  F: File;
+begin
+  Attr := 0;
+  Assign(F, Path);
+  Dos.GetFAttr(F, Attr);
+  PathAttr := DosError = 0;
+end;
+
+function PathExists(const Path: String): Boolean;
+var
+  Attr: Word;
+begin
+  PathExists := PathAttr(Path, Attr);
+end;
+
+function IsDir(const Path: String): Boolean;
+var
+  Attr: Word;
+begin
+  IsDir := PathAttr(Path, Attr) and (Attr and Directory <> 0);
+end;
+
+function PathValid(const Path: String): Boolean;
+begin
+{$IFNDEF UNIX}
+  if (Length(Path) <= 3) and (Copy(Path, 2, 1) = ':') then PathValid := ValidDrive(Path[1]) else
+{$ENDIF}
+  PathValid := IsDir(Path);
+end;
+
+{ Of a name without its folder }
+function ValidFileName(const Name: String): Boolean;
+var
+  I: Integer;
+begin
+  ValidFileName := False;
+  if Name = '' then Exit;
+  for I := 1 to Length(Name) do
+{$IFDEF UNIX}
+    if Name[I] = #0 then Exit;
+{$ELSE}
+    if Name[I] in [#0..#31, '<', '>', ':', '"', '|', '?', '*'] then Exit;
+{$ENDIF}
+  ValidFileName := True;
+end;
+
+{ The shape of a name in a column of W characters, cut like in the panels }
+function CutName(const S: String; W: Integer): String;
+begin
+  if Length(S) <= W then CutName := S
+  else CutName := Copy(S, 1, W - 1) + '~';
+end;
+
+{ Capitals are the same as small letters, on every system }
+function Fits(const Name, Mask: String): Boolean;
+var
+  N: String;
+
+  function Match(I, J: Integer): Boolean;
+  begin
+    Match := False;
+    while I <= Length(Mask) do
+    begin
+      if Mask[I] = '*' then
+      begin
+        while (I <= Length(Mask)) and (Mask[I] = '*') do Inc(I);
+        Match := True;
+        if I > Length(Mask) then Exit;
+        while J <= Length(N) do
+        begin
+          if Match(I, J) then Exit;
+          Inc(J);
+        end;
+        Match := False;
+        Exit;
+      end;
+      if J > Length(N) then Exit;
+      if (Mask[I] <> '?') and (UpCase(Mask[I]) <> UpCase(N[J])) then Exit;
+      Inc(I); Inc(J);
+    end;
+    Match := J > Length(N);
+  end;
+
+begin
+  N := Name;
+  Fits := True;
+  if Match(1, 1) then Exit;
+  { *.* is every file, and *. those without a dot }
+  Fits := False;
+  if (Pos('.', Name) > 0) or (Length(Name) = 255) then Exit;
+  N := Name + '.';
+  Fits := Match(1, 1);
+end;
+
+function IsWild(const S: String): Boolean;
+begin
+  IsWild := (Pos('?',S) > 0) or (Pos('*',S) > 0);
 end;
 
 { TFileInputLine }
@@ -408,39 +420,51 @@ end;
 
 procedure TFileInputLine.HandleEvent(var Event: TEvent);
 var
-  Dir: DirStr;
-  Name: NameStr;
-  Ext: ExtStr;
+  P: PSearchRec;
 begin
   TInputLine.HandleEvent(Event);
   if (Event.What = evBroadcast) and (Event.Command = cmFileFocused) and
     (State and sfSelected = 0) then
   begin
-     Dir := PSearchRec(Event.InfoPtr)^.Name + '\';
-     if Dir[1] = '[' then Dir := Dir[3] + ':';
-     if PSearchRec(Event.InfoPtr)^.Attr and Directory <> 0 then
-        Data^ := Dir +
-          PFileDialog(Owner)^.WildCard
-     else Data^ := PSearchRec(Event.InfoPtr)^.Name;
-     DrawView;
+     P := PSearchRec(Event.InfoPtr);
+     if P^.Attr and AnyDrive = AnyDrive then
+        Data^ := P^.Name[3] + ':' + PFileDialog(Owner)^.WildCard
+     else if P^.Attr and Directory <> 0 then
+        Data^ := P^.Name + DirSep + PFileDialog(Owner)^.WildCard
+     else Data^ := P^.Name;
+     { what was there may have been longer, and scrolled }
+     SelectAll(False);
   end;
 end;
 
 { TFileCollection }
 
 function TFileCollection.Compare(Key1, Key2: Pointer): Integer;
+var
+  A, B: PSearchRec;
+  U1, U2: String;
+
+  function Rank(P: PSearchRec): Integer;
+  begin
+    if P^.Attr and AnyDrive = AnyDrive then Rank := 3
+    else if P^.Attr and Directory = 0 then Rank := 1
+    else if P^.Name = '..' then Rank := 0
+    else Rank := 2;
+  end;
+
 begin
-  if PSearchRec(Key1)^.Name = PSearchRec(Key2)^.Name then Compare := 0
-  else if (PSearchRec(Key1)^.Name[1] = '[') then Compare := 1
-  else if (PSearchRec(Key2)^.Name[1] = '[') then Compare := -1
-  else if PSearchRec(Key1)^.Name = '..' then Compare := -1
-  else if PSearchRec(Key2)^.Name = '..' then Compare := 1
-  else if (PSearchRec(Key1)^.Attr and Directory <> 0) and
-     (PSearchRec(Key2)^.Attr and Directory = 0) then Compare := 1
-  else if (PSearchRec(Key2)^.Attr and Directory <> 0) and
-     (PSearchRec(Key1)^.Attr and Directory = 0) then Compare := -1
-  else if PSearchRec(Key1)^.Name > PSearchRec(Key2)^.Name then
-    Compare := 1
+  A := Key1; B := Key2;
+  if Rank(A) <> Rank(B) then
+  begin
+    if Rank(A) > Rank(B) then Compare := 1 else Compare := -1;
+    Exit;
+  end;
+  { Names that differ in capitals only stay apart. Capitals come first then,
+    and GetKey relies on that. }
+  U1 := UpStrg(A^.Name); U2 := UpStrg(B^.Name);
+  if U1 = U2 then begin U1 := A^.Name; U2 := B^.Name end;
+  if U1 = U2 then Compare := 0
+  else if U1 > U2 then Compare := 1
   else Compare := -1;
 end;
 
@@ -478,18 +502,11 @@ end;
 
 procedure TSortedListBox.HandleEvent(var Event: TEvent);
 var
-{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
-  { ShiftKeys is never referenced anywhere in this procedure - dropped
-    rather than given a substitute. }
-{$ELSE}
-  ShiftKeys: Byte absolute $40:$17;
-{$ENDIF}
-  CurString, NewString: String;
-  K: Pointer;
-  Value, OldPos, OldValue: Integer;
-  T: Boolean;
+  CurString: String;
+  OldPos, NewPos, OldValue, Value, I: Integer;
+  Ch: Char;
 
-function Equal(var S1: String; var S2: String; Count: Word): Boolean;
+function Equal(const S1, S2: String; Count: Word): Boolean;
 var
   I: Word;
 begin
@@ -500,55 +517,60 @@ begin
   Equal := True;
 end;
 
+{ Value becomes the first item that begins like S }
+function Find(S: String): Boolean;
+var
+  L: Integer;
+begin
+  Find := False;
+  if List = nil then Exit;
+  L := Length(S);
+  PSortedCollection(List)^.Search(GetKey(S), Value);
+  if Value < Range then Find := Equal(GetText(Value, 255), S, L);
+end;
+
 begin
   OldValue := Focused;
-  TListBox.HandleEvent(Event);
+  { a space can be the next letter of a name }
+  if (Event.What <> evKeyDown) or (Event.CharCode <> ' ') or (SearchPos = 0) then
+    TListBox.HandleEvent(Event);
   if OldValue <> Focused then SearchPos := 0;
-  if Event.What = evKeyDown then
+  if (Event.What = evKeyDown) and (Event.CharCode <> #0) then
   begin
-    if Event.CharCode <> #0 then
+    Ch := Event.CharCode;
+    Value := Focused;
+    if Value < Range then CurString := GetText(Value, 255)
+    else CurString := '';
+    OldPos := SearchPos;
+    if Event.KeyCode = kbBack then
     begin
+      if SearchPos = 0 then Exit;
+      if Find(Copy(CurString, 1, SearchPos - 1)) then Dec(SearchPos);
+    end
+    else if Find(Copy(CurString, 1, SearchPos) + Ch) then Inc(SearchPos)
+    else if Ch = '.' then
+    begin
+      { on to the next dot in this name }
       Value := Focused;
-      if Value < Range then CurString := GetText(Value, 255)
-      else CurString := '';
-      OldPos := SearchPos;
-      if Event.KeyCode = kbBack then
-      begin
-        if SearchPos = 0 then Exit;
-        Dec(SearchPos);
-        CurString[0] := Char(SearchPos);
-      end
-      else if (Event.CharCode = '.') then SearchPos := Pos('.',CurString)
-      else
-      begin
-        Inc(SearchPos);
-        CurString[0] := Char(SearchPos);
-        CurString[SearchPos] := Event.CharCode;
-      end;
-      K := GetKey(CurString);
-      if List <> nil then T := PSortedCollection(List)^.Search(K, Value)
-                     else Value := Range;
-      if Value < Range then
-      begin
-        if Value < Range then NewString := GetText(Value, 255)
-        else NewString := '';
-        if Equal(NewString, CurString, SearchPos) then
-        begin
-          if Value <> OldValue then
-          begin
-            FocusItem(Value);
-            { Assumes ListControl will set the cursor to the first character }
-            { of the sfFocused item }
-            SetCursor(Cursor.X+SearchPos, Cursor.Y);
-          end
-          else SetCursor(Cursor.X+(SearchPos-OldPos), Cursor.Y);
-        end
-        else SearchPos := OldPos;
-      end
-      else SearchPos := OldPos;
-      if (SearchPos <> OldPos) or (Event.CharCode in ['A'..'Z','a'..'z']) then
-        ClearEvent(Event);
+      I := SearchPos + 1;
+      while (I <= Length(CurString)) and (CurString[I] <> '.') do Inc(I);
+      if I <= Length(CurString) then SearchPos := I;
     end;
+    if SearchPos <> OldPos then
+      if Value <> OldValue then
+      begin
+        { the scroll bar reports the move, and that counts as leaving the name }
+        NewPos := SearchPos;
+        FocusItem(Value);
+        SearchPos := NewPos;
+        { Assumes ListControl will set the cursor to the first character }
+        { of the sfFocused item }
+        SetCursor(Cursor.X+SearchPos, Cursor.Y);
+      end
+      else SetCursor(Cursor.X+(SearchPos-OldPos), Cursor.Y);
+    if (SearchPos <> OldPos) or (Ch in ['A'..'Z','a'..'z']) then
+      ClearEvent(Event)
+    else if (Ch = ' ') and (OldPos > 0) then TListBox.HandleEvent(Event);
   end;
 end;
 
@@ -580,7 +602,7 @@ end;
 procedure TFileList.Select;
 var Event: TEvent;
 begin
- if List^.Count > 0
+ if (List <> nil) and (List^.Count > 0)
   then
      begin
        Event.What := evBroadcast;
@@ -600,7 +622,8 @@ end;
 procedure TFileList.FocusItem(Item: Integer);
 begin
   TSortedListBox.FocusItem(Item);
-  Message(Owner, evBroadcast, cmFileFocused, List^.At(Item));
+  if (List <> nil) and (Item < List^.Count) then
+    Message(Owner, evBroadcast, cmFileFocused, List^.At(Item));
 end;
 
 {procedure TFileList.GetData(var Rec);
@@ -609,22 +632,24 @@ end;
 }
 
 
+{ In capitals: of the names that differ in capitals only, that is the first }
 function TFileList.GetKey(var S: String): Pointer;
 const
   SR: TSearchRec = ();
 begin
   SR.Attr := 0;
-  SR.Name := S;
-  UpStr(SR.Name);
+  SR.Name := UpStrg(S);
   GetKey := @SR;
 end;
 
 function TFileList.GetText(Item: Integer; MaxLen: Integer): String;
 var
-  SR: PSearchRec;
+  S: String;
 begin
-  SR := PSearchRec(List^.At(Item));
-  GetText := SR^.Name;
+  S := PSearchRec(List^.At(Item))^.Name;
+  { MaxLen is 255 when the name is needed, and not its place on the screen }
+  if MaxLen < 255 then S := CutName(S, Size.X - 2);
+  GetText := S;
 end;
 
 procedure TFileList.HandleEvent(var Event: TEvent);
@@ -639,46 +664,70 @@ begin
   else TSortedListBox.HandleEvent(Event);
 end;
 
-procedure TFileList.ReadDirectory(AWildCard: PathStr);
-const
-  FindAttr = ReadOnly + Archive + SysFile;
+{ The files or the folders beside AWildCard }
+function ReadFolder(const AWildCard: String; Folders: Boolean): PFileCollection;
 var
   S: SearchRec;
-  P: PSearchRec;
-  FileList: PFileCollection;
+  C: PFileCollection;
   Dir: DirStr;
   Name: NameStr;
   Ext: ExtStr;
-  Event : TEvent;
-begin
-  AWildCard := FExpand(AWildCard);
-  FSplit(AWildCard, Dir, Name, Ext);
-  FileList := New(PFileCollection, Init(5, 5));
-  FindFirst(AWildCard, FindAttr+Byte(SystemData.Options and ossShowHidden <> 0)*Hidden, S);
-  P := @P;
-  while (P <> nil) and (DosError = 0) do
+  Full, Up, Hid: Boolean;
+{$IFNDEF UNIX}
+  D: Char;
+{$ENDIF}
+
+  { By name: SearchRec has other fields and longer names than that of Turbo Pascal }
+  procedure Add(const AName: String; AAttr: Byte; ATime, ASize: LongInt);
+  var
+    P: PSearchRec;
   begin
-    if (S.Attr and Directory = 0) then
+    P := nil;
+    if C^.Count < MaxCollectionSize then P := MemAlloc(SizeOf(P^));
+    if P = nil then begin Full := True; Exit end;
+    P^.Name := AName;
+    P^.Attr := AAttr;
+    P^.Time := ATime;
+    P^.Size := ASize;
+    C^.Insert(P);
+  end;
+
+begin
+  FSplit(Expand(AWildCard), Dir, Name, Ext);
+  C := New(PFileCollection, Init(50, 200));
+  Full := False;
+  Hid := SystemData.Options and ossShowHidden <> 0;
+  Up := Folders and (Above(Dir) <> Dir);
+{$IFNDEF UNIX}
+  if Folders then
+    for D := 'A' to 'Z' do
+      if ValidDrive(D) then Add('[-' + D + '-]', AnyDrive, $210000, 0);
+{$ENDIF}
+  FindFirst(Dir + x_x, ReadOnly + Archive + SysFile + Hidden + Directory, S);
+  while (DosError = 0) and not Full do
+  begin
+    if S.Name = '..' then
     begin
-      P := MemAlloc(SizeOf(P^));
-      if P <> nil then
-      begin
-        Move(S.Attr, P^, SizeOf(P^));
-        FileList^.Insert(P);
-      end;
-    end;
+      if Up then Add('..', Directory, S.Time, 0);
+      Up := False;
+    end
+    else if (S.Name <> '.') and (Hid or (S.Attr and Hidden = 0)) and
+      ((S.Attr and Directory <> 0) = Folders) then
+      if Folders then Add(S.Name, Directory, S.Time, 0)
+      else if Fits(S.Name, Name + Ext) then
+        Add(S.Name, S.Attr and not (Directory + VolumeID), S.Time, S.Size);
     FindNext(S);
   end;
-  if P = nil then Msg(dlStdDlgManyFiles, nil, mfOkButton + mfWarning);
-  NewList(FileList);
-{  if List^.Count = 0 then WriteLn('ãª');
-{  if List^.Count > 0 then
-  begin
-    Event.What := evBroadcast;
-    Event.Command := cmFileFocused;
-    Event.InfoPtr := List^.At(0);
-    Owner^.HandleEvent(Event);
-  end;  }
+  FindClose(S);
+  { a folder that cannot be read can still be left }
+  if Up then Add('..', Directory, $210000, 0);
+  if Full then Msg(dlStdDlgManyFiles, nil, mfOkButton + mfWarning);
+  ReadFolder := C;
+end;
+
+procedure TFileList.ReadDirectory(AWildCard: PathStr);
+begin
+  NewList(ReadFolder(AWildCard, False));
 end;
 
 procedure TFileList.SetData(var Rec);
@@ -692,95 +741,36 @@ end;
 function TDirectoryList.GetKey(var S: String): Pointer;
 const
   SR: TSearchRec = ();
+var
+  I: Integer;
 begin
   SR.Attr := Directory;
-  SR.Name := S;
-  UpStr(SR.Name);
+  SR.Name := UpStrg(S);
+  { a folder may be called [x], but then it comes before the drives }
+  if Copy(S, 1, 1) = '[' then
+  begin
+    PSortedCollection(List)^.Search(@SR, I);
+    if (I >= List^.Count) or
+      (UpStrg(Copy(PSearchRec(List^.At(I))^.Name, 1, Length(S))) <> SR.Name) then
+      SR.Attr := AnyDrive;
+  end;
   GetKey := @SR;
 end;
 
 function TDirectoryList.GetText(Item: Integer; MaxLen: Integer): String;
 var
-  SR: PSearchRec;
+  S: String;
 begin
-  SR := PSearchRec(List^.At(Item));
-  if SR^.Name[1] <> '[' then GetText := SR^.Name+'\'
-                        else GetText := SR^.Name;
+  with PSearchRec(List^.At(Item))^ do
+    if Attr and AnyDrive = AnyDrive then S := Name
+    else S := Name + DirSep;
+  if MaxLen < 255 then S := CutName(S, Size.X - 2);
+  GetText := S;
 end;
 
 procedure TDirectoryList.ReadDirectory(AWildCard: PathStr);
-const
-  FindAttr = ReadOnly + Archive + SysFile;
-  PrevDir  = '..';
-var
-  S: SearchRec;
-  P: PSearchRec;
-  FileList: PFileCollection;
-  Dir: DirStr;
-  Name: NameStr;
-  Ext: ExtStr;
-  Tmp: FNameStr;
-  Event: TEvent;
-  C: Char;
 begin
-  AWildCard := FExpand(AWildCard);
-  FSplit(AWildCard, Dir, Name, Ext);
-  FileList := New(PFileCollection, Init(5, 5));
-{  FindFirst(AWildCard, FindAttr, S);}
-  P := @P;
-  Tmp := Dir + x_x;
-  FindFirst(Tmp, Directory+Byte(SystemData.Options and ossShowHidden <> 0)*Hidden, S);
-  while (P <> nil) and (DosError = 0) do
-  begin
-    if (S.Attr and Directory <> 0) and (S.Name[1] <> '.') then
-    begin
-      P := MemAlloc(SizeOf(P^));
-      if P <> nil then
-      begin
-        Move(S.Attr, P^, SizeOf(P^));
-        FileList^.Insert(PObject(P));
-      end;
-    end;
-    FindNext(S);
-  end;
-  if Length(Dir) > 4 then
-  begin
-    P := MemAlloc(SizeOf(P^));
-    if P <> nil then
-    begin
-      FindFirst(Tmp, Directory+Byte(SystemData.Options and ossShowHidden <> 0)*Hidden, S);
-      FindNext(S);
-      if (DosError = 0) and (S.Name = PrevDir) then
-        Move(S.Attr, P^, SizeOf(P^))
-      else
-      begin
-        P^.Name := PrevDir;
-        P^.Size := 0;
-        P^.Time := $210000;
-        P^.Attr := Directory;
-      end;
-      FileList^.Insert(PObject(P));
-    end;
-  end;
-  for C := 'Z' downto 'A' do
-   if ValidDrive(C) then
-     begin
-       P := MemAlloc(SizeOf(P^));
-       P^.Name := '[-'+C+'-]';
-       P^.Size := 0;
-       P^.Time := $210000;
-       P^.Attr := Directory;
-       FileList^.Insert(PObject(P));
-     end;
-  if P = nil then Msg(dlStdDlgManyFiles, nil, mfOkButton + mfWarning);
-  NewList(FileList);
-{  if List^.Count > 0 then
-  begin
-    Event.What := evBroadcast;
-    Event.Command := cmFileFocused;
-    Event.InfoPtr := List^.At(0);
-    Owner^.HandleEvent(Event);
-  end;                               }
+  NewList(ReadFolder(AWildCard, True));
 end;
 
 { TFileInfoPane }
@@ -794,28 +784,17 @@ end;
 procedure TFileInfoPane.Draw;
 var
   B: TDrawBuffer;
-  D: String[10];
+  D: String[20];
   M: String[20];
-  PM: Boolean;
   Color: Word;
   Time: DateTime;
-  Path: PathStr;
-  FmtId: String;
-  DirParams: packed record
-    P0, P1, P2: PString;
-  end;
-  FileParams: packed record
-    P0: PString;
-    Size: LongInt;
-    P2: PString;
-  end;
-  Str: String[80];
-const
-  sDirectoryLine = ' %-12s %-10s  %sm';
-  sFileLine      = ' %-12s %-10d  %sm';
+  Path: String;
+  Line: String;
 begin
-  { Display path }
-  Path := FExpand(PFileDialog(Owner)^.Directory^+PFileDialog(Owner)^.WildCard);
+  { Display path; its end says more than its beginning }
+  Path := Expand(PFileDialog(Owner)^.Directory^+PFileDialog(Owner)^.WildCard);
+  if Length(Path) > Size.X - 2 then
+    Path := '...' + Copy(Path, Length(Path) - Size.X + 6, 255);
   Color := GetColor($01);
   MoveChar(B, ' ', Color, Size.X);
   MoveStr(B[1], Path, Color);
@@ -823,28 +802,19 @@ begin
 
   { Display file }
   MoveChar(B, ' ', Color, Size.X);
-  UnpackTime(S.Time, Time);
-  with Time do
-    MakeDate(0, Day, Month, Year mod 100, Hour, Min, M);
-  if S.Attr and Directory <> 0 then
+  if S.Name <> '' then
   begin
-    FmtId := sDirectoryLine;
-    if S.Name[1] <> '[' then D := GetString(dlDirectory)
-                        else D := GetString(dlDrive);
-    DirParams.P0 := @S.Name;
-    DirParams.P1 := @D;
-    DirParams.P2 := @M;
-    FormatStr(Str, FmtId, DirParams);
-  end else
-  begin
-    FmtId := sFileLine;
-    FileParams.P0 := @S.Name;
-    FileParams.Size := S.Size;
-    FileParams.P2 := @M;
-    FormatStr(Str, FmtId, FileParams);
+    UnpackTime(S.Time, Time);
+    with Time do
+      MakeDate(0, Day, Month, Year mod 100, Hour, Min, M);
+    if S.Attr and AnyDrive = AnyDrive then D := GetString(dlDrive)
+    else if S.Attr and Directory <> 0 then D := GetString(dlDirectory)
+    else System.Str(LongWord(S.Size), D);
+    Line := AddSpace(D, 10) + '  ' + M;
+    if CountryInfo.TimeFmt <> 1 then Line := Line + 'm';
+    Path := CutName(S.Name, Size.X - Length(Line) - 3);
+    MoveStr(B[1], AddSpace(Path, Size.X - Length(Line) - 3) + ' ' + Line, Color);
   end;
-  if CountryInfo.TimeFmt = 1 then Dec(Str[0]);
-  MoveStr(B, Str, Color);
   WriteLine(0, 1, Size.X, 1, B);
 
   { Fill in rest of rectangle }
@@ -878,9 +848,13 @@ var
   R: TRect;
   S: String;
   Opt: Word;
-  ACurDir: FNameStr;
+  W, F: Integer;          { width; where the list of files ends }
 begin
-  R.Assign(15,1,62,20);
+  W := Desktop^.Size.X - 2;
+  if W > 76 then W := 76;
+  if W < 47 then W := 47;
+  F := 17 + (W - 47) * 2 div 3;
+  R.Assign(0,1,W,20);
   TDialog.Init(R, ATitle);
   Options := Options or ofCentered;
   if AOptions and fdOpenButton <> 0
@@ -888,22 +862,22 @@ begin
     else HelpCtx := hcSelectFileDialog;
   WildCard := AWildCard;
 
-  R.Assign(3,3,31,4);
-  FileName := New(PFileInputLine, Init(R, 79));
+  R.Assign(3,3,W-16,4);
+  FileName := New(PFileInputLine, Init(R, 255));
   FileName^.Data^ := WildCard;
   Insert(FileName);
   R.Assign(2,2,3+CStrLen(InputName),3);
   Control := New(PLabel, Init(R, InputName, FileName));
   Insert(Control);
-  R.Assign(31,3,34,4);
+  R.Assign(W-16,3,W-13,4);
   Control := New(PHistory, Init(R, FileName, HistoryId));
   Insert(Control);
 
 
-  R.Assign(17,6,18,15);
+  R.Assign(F,6,F+1,15);
   Control:=New(PScrollBar, Init(R));
   Insert(Control);
-  R.Assign(3,6,17,15);
+  R.Assign(3,6,F,15);
   FileList := New(PFileList, Init(R, WildCard, PScrollBar(Control)));
   FileList^.HelpCtx := {hcOpen_Files}0;
   Insert(FileList);
@@ -911,19 +885,19 @@ begin
   Control := New(PLabel, Init(R, GetString(dlFiles), FileList));
   Insert(Control);
 
-  R.Assign(34,6,35,15);
+  R.Assign(W-13,6,W-12,15);
   Control:=New(PScrollBar, Init(R));
   Insert(Control);
-  R.Assign(20,6,34,15);
+  R.Assign(F+3,6,W-13,15);
   DirList := New(PDirectoryList, Init(R, WildCard, PScrollBar(Control)));
   DirList^.HelpCtx := {hcOpen_Director}0;
   Insert(DirList);
-  R.Assign(19,5,34,6);
+  R.Assign(F+2,5,W-13,6);
   Control := New(PLabel, Init(R, GetString(dlDirectoriesLabel), DirList));
   Insert(Control);
 
 
-  R.Assign(35,3,45,5);
+  R.Assign(W-12,3,W-2,5);
   Opt := bfDefault;
   if AOptions and fdOpenButton <> 0 then
   begin
@@ -964,7 +938,7 @@ begin
     Inc(R.A.Y,3); Inc(R.B.Y,3);
   end;
 
-  R.Assign(1,16,46,18);
+  R.Assign(1,16,W-1,18);
   Control := New(PFileInfoPane, Init(R));
   Insert(Control);
 
@@ -1008,30 +982,33 @@ var
   TExt: NameStr;
 
 function LTrim(S: String): String;
-var
-  I: Integer;
 begin
-  I := 1;
-  while (I < Length(S)) and (S[I] = ' ') do Inc(I);
-  LTrim := Copy(S, I, 255);
+  while (S <> '') and (S[1] = ' ') do System.Delete(S, 1, 1);
+  LTrim := S;
 end;
 
 function RTrim(S: String): String;
-var
-  I: Integer;
 begin
-  while S[Length(S)] = ' ' do Dec(S[0]);
+  while (S <> '') and (S[Length(S)] = ' ') do Dec(S[0]);
   RTrim := S;
 end;
 
-function RelativePath(var S: FNameStr): Boolean;
-var
-  I,J: Integer;
-  P: FNameStr;
+{ Puts the folder of the dialog in front of a name that does not have its own }
+procedure Complete(var S: FNameStr);
 begin
-  S := LTrim(RTrim(S));
-  if (S <> '') and ((S[1] = '\') or (S[2] = ':')) then RelativePath := False
-  else RelativePath := True;
+{$IFDEF UNIX}
+  if (S = '~') and not PathExists(Directory^ + S) then S := '~/';
+  if Copy(S, 1, 2) = '~/' then Exit;
+{$ELSE}
+  if Copy(S, 2, 1) = ':' then Exit;
+{$ENDIF}
+  if (S = '') or not (S[1] in ['\', '/']) then S := Directory^ + S
+{$IFNDEF UNIX}
+  { on the drive that is shown }
+  else if (Copy(S, 2, 1) <> S[1]) and (Copy(Directory^, 2, 1) = ':') then
+    S := Copy(Directory^, 1, 2) + S
+{$ENDIF}
+  ;
 end;
 
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
@@ -1074,19 +1051,29 @@ end;
 
 begin
   S := FileName^.Data^; ClrIO;
-  if RelativePath(S) then S := FExpand(Directory^ + S)
-  else S := FExpand(S);
+  { a name in the list may begin or end with a space on Unix }
+{$IFNDEF UNIX}
+  S := RTrim(S);
+{$ENDIF}
+  if (S <> LTrim(RTrim(S))) and not PathExists(Directory^ + S) then S := LTrim(RTrim(S));
+  Complete(S);
+  S := Expand(S);
   if Abort then Exit;
   FSplit(S, Path, Name, Ext);
-  if ((Name = '') or (Ext = '')) and not IsDir(S) then
+  if ((Name = '') or (Ext = '')) and not PathExists(S) then
   begin
     FSplit(WildCard, TPath, TName, TExt);
     if ((Name = '') and (Ext = '')) then S := Path + TName + TExt
-    else if Name = '' then S := Path + TName + Ext
-    else if Ext = '' then
+    else if Name = '' then
     begin
-      if IsWild(Name) then S := Path + Name + TExt
-      else S := Path + Name + NoWildChars(TExt);
+{$IFNDEF UNIX}              { there it is a name of its own, like .profile }
+      S := Path + TName + Ext
+{$ENDIF}
+    end
+    else if IsWild(Name) then S := Path + Name + TExt
+    else begin
+      TExt := NoWildChars(TExt);
+      if TExt <> '.' then S := Path + Name + TExt;
     end;
   end;
 end;
@@ -1179,12 +1166,22 @@ procedure TFileDialog.ReadDirectory;
   var D: DirStr;
       N: NameStr;
       X: ExtStr;
+      There: Boolean;
 begin
-  FileList^.ReadDirectory(WildCard);
-  DirList^.ReadDirectory(WildCard);
-  FSplit(FExpand(WildCard), D, N, X);
+  FSplit(Expand(WildCard), D, N, X);
   WildCard := N+X;
+  { the folder for palettes or tables need not be there }
+  There := IsDir(D);
+  while not IsDir(D) and (Above(D) <> D) do D := Above(D);
+  DisposeStr(Directory);
   Directory := NewStr(D);
+  FileList^.ReadDirectory(D + WildCard);
+  DirList^.ReadDirectory(D + WildCard);
+  if not There then
+  begin
+    FileName^.Data^ := WildCard;
+    FileName^.SelectAll(FileName^.State and sfSelected <> 0);
+  end;
 end;
 
 procedure TFileDialog.Store(var S: TStream);
@@ -1198,97 +1195,66 @@ end;
 
 function TFileDialog.Valid(Command: Word): Boolean;
 var
-  T: Boolean;
   FName: FNameStr;
   Dir: DirStr;
   Name: NameStr;
   Ext: ExtStr;
 
-function CheckDirectory(var S: FNameStr): Boolean;
+function CheckDirectory(const S: String): Boolean;
 begin
-  if S[1] = '[' then S := S[3]+':';
-  if not PathValid(S) then
-  begin
-    ErrMsg(erInvalidDrive);
-    FileName^.Select;
-    CheckDirectory := False;
-  end else CheckDirectory := True;
+  CheckDirectory := True;
+  if PathValid(S) then Exit;
+  ErrMsg(erInvalidDrive);
+  FileName^.Select;
+  CheckDirectory := False;
 end;
-var Event: TEvent;
-begin
-  if Command = 0 then
-  begin
-    Valid := True;
-    Exit;
-  end else Valid := False;
-  if TDialog.Valid(Command) then
-  begin
-    if Command = cmCancel then begin Valid := True; Exit; end;
-    GetFileName(FName);
-    if Abort then begin Valid := False; Exit; end;
-    if (Command <> cmCancel) and (Command <> cmFileClear) then
-    begin
-      if IsWild(FName) then
-      begin
-        FSplit(FName, Dir, Name, Ext);
-        if CheckDirectory(Dir) then
-        begin
-          DisposeStr(Directory);
-          Directory := NewStr(Dir);
-          WildCard := Name+Ext;
-          DirList^.ReadDirectory(Directory^+WildCard);
-          FileList^.ReadDirectory(Directory^+WildCard);
-          if Command <> cmFileInit then{ FileList^.Select;}
-           if ((DirList^.State and sfSelected)<>0) OR
-            (FileList^.List^.Count = 0)
-            then
-             begin
-             { DirList^.Select;
-             { if DirList^.List^.Count > 0 then}
-              begin
-                Event.What := evBroadcast;
-                Event.Command := cmFileFocused;
-                Event.InfoPtr := Dirlist^.List^.At({Focused}0);
-                Owner^.HandleEvent(Event);
-              end;
-             end
-            else FileList^.Select;
-        end
-      end
-      else if IsDir(FName) then
-      begin
-        if CheckDirectory(FName) then
-        begin
-          DisposeStr(Directory);
-          Directory := NewStr(FName+'\');
-          DirList^.ReadDirectory(Directory^+WildCard);
-          FileList^.ReadDirectory(Directory^+WildCard);
-          if Command <> cmFileInit then  {FileList^.Select;}
-           if ((DirList^.State and sfSelected)<>0 ) OR
-            (FileList^.List^.Count = 0)
-            then
-             begin
-           {   DirList^.Select;
-              if DirList^.List^.Count > 0 then}
-              begin
-                Event.What := evBroadcast;
-                Event.Command := cmFileFocused;
-                Event.InfoPtr := DirList^.List^.At({Focused}0);
-                Owner^.HandleEvent(Event);
-              end;
-             end{DirList^.Select}
-            else FileList^.Select;
 
-        end
-      end else if ValidFileName(FName) then Valid := True
-      else
-      begin
-        ErrMsg(erInvalidFileName);
-        Valid := False;
-      end
-    end
-    else Valid := True;
+procedure Enter(const ADir: String);
+var
+  Event: TEvent;
+begin
+  DisposeStr(Directory);
+  Directory := NewStr(AddSep(ADir));
+  DirList^.ReadDirectory(Directory^+WildCard);
+  FileList^.ReadDirectory(Directory^+WildCard);
+  if Command = cmFileInit then Exit;
+  if (DirList^.State and sfSelected = 0) and (FileList^.List^.Count > 0) then
+    FileList^.Select
+  else if DirList^.List^.Count > 0 then
+  begin
+    Event.What := evBroadcast;
+    Event.Command := cmFileFocused;
+    Event.InfoPtr := DirList^.List^.At(0);
+    Owner^.HandleEvent(Event);
   end;
+end;
+
+begin
+  Valid := Command = 0;
+  if (Command = 0) or not TDialog.Valid(Command) then Exit;
+  Valid := True;
+  if Command = cmCancel then Exit;
+  GetFileName(FName);
+  Valid := False;
+  if Abort then Exit;
+  Valid := True;
+  if Command = cmFileClear then Exit;
+  Valid := False;
+  FSplit(FName, Dir, Name, Ext);
+  { a path that was cut would be another file }
+  if Length(Directory^) + Length(FileName^.Data^) > 255 then ErrMsg(erInvalidFileName)
+  else if IsWild(Name + Ext) and not PathExists(FName) then
+  begin
+    if CheckDirectory(Dir) then
+    begin
+      WildCard := Name+Ext;
+      Enter(Dir);
+    end;
+  end
+  else if IsDir(FName) then Enter(FName)
+  else if CheckDirectory(Dir) then
+    if ValidFileName(Name + Ext) then Valid := True
+    else ErrMsg(erInvalidFileName);
 end;
 
 { TDirCollection }
@@ -1341,6 +1307,7 @@ begin
   S := ''; B := Off; if Mask = '' then begin Mask := x_x; B := On end;
   D := PFileDialog(Application^.ValidView(New(PFileDialog,
         Init(Mask, Title, Name, Buttons, HistoryID))));
+  GetFileNameDialog := '';
   if D = nil then Exit;
   if B then D^.SetData(S);
   if Desktop^.ExecView(D) <> cmCancel then D^.GetFileName(S);

@@ -21,7 +21,8 @@ type
            icVideo, icArchive, icExe, icDoc, icLink, icDrive, icHome, icDesktop,
            icDownload, icSearch, icCheck, icChevron, icUp, icDown, icClose, icWarn,
            icInfo, icCopy, icMove, icTrash, icPencil, icTerminal, icCompass, icEye,
-           icClock, icPlus, icKey);
+           icClock, icPlus, icKey, icMail, icClip, icStar, icReply,
+           icPlay, icPause, icPrev, icNext, icList, icRepeat, icMixed, icLoud);
 
   TFit = (fitEnd, fitMiddle);
 
@@ -45,6 +46,10 @@ type
     function  Text(Face: TFace; Size: Single; X, Y: Single; const S: AnsiString; C: TColor;
                    Tab: Boolean = False): Single;
     procedure Icon(I: TIcon; X, Y, Size: Integer; C: TColor);
+    { A picture of SW x SH pixels without transparent ones, stretched to AW x AH }
+    procedure Picture(const Src: array of LongWord; SW, SH, X, Y, AW, AH: Integer);
+    { The same for making it smaller, slower and without steps }
+    procedure Smooth(const Src: array of LongWord; SW, SH, X, Y, AW, AH: Integer);
     function  SavePng(const Name: AnsiString): Boolean;
   end;
 
@@ -181,6 +186,65 @@ begin
   A := C shr 24;
   if A = 255 then FillDWord(Pix[Y * W + X0], X1 - X0, C)
   else for I := Y * W + X0 to Y * W + X1 - 1 do Blend(Pix[I], C, A);
+end;
+
+procedure TCanvas.Picture(const Src: array of LongWord; SW, SH, X, Y, AW, AH: Integer);
+var
+  I, J, X0, X1, R: Integer;
+  D: PLongWord;
+begin
+  if (SW <= 0) or (SH <= 0) or (AW <= 0) or (AH <= 0) or (Length(Src) < SW * SH) then Exit;
+  X0 := X; X1 := X + AW;
+  if X0 < CX0 then X0 := CX0;
+  if X1 > CX1 then X1 := CX1;
+  if X0 >= X1 then Exit;
+  for J := Y to Y + AH - 1 do
+  begin
+    if (J < CY0) or (J >= CY1) then Continue;
+    D := @Pix[J * W + X0];
+    if (AW = SW) and (AH = SH) then
+    begin
+      Move(Src[(J - Y) * SW + X0 - X], D^, (X1 - X0) * 4);
+      Continue;
+    end;
+    R := Int64(J - Y) * SH div AH * SW;
+    for I := X0 - X to X1 - X - 1 do
+    begin
+      D^ := Src[R + Int64(I) * SW div AW];
+      Inc(D);
+    end;
+  end;
+end;
+
+procedure TCanvas.Smooth(const Src: array of LongWord; SW, SH, X, Y, AW, AH: Integer);
+var
+  I, J, U, V, U0, U1, V0, V1, N, R, G, B: Integer;
+  P: LongWord;
+begin
+  if (AW >= SW) or (AH >= SH) then begin Picture(Src, SW, SH, X, Y, AW, AH); Exit end;
+  if (AW <= 0) or (AH <= 0) or (Length(Src) < SW * SH) then Exit;
+  for J := 0 to AH - 1 do
+  begin
+    if (Y + J < CY0) or (Y + J >= CY1) then Continue;
+    V0 := Int64(J) * SH div AH; V1 := Int64(J + 1) * SH div AH;
+    for I := 0 to AW - 1 do
+    begin
+      if (X + I < CX0) or (X + I >= CX1) then Continue;
+      U0 := Int64(I) * SW div AW; U1 := Int64(I + 1) * SW div AW;
+      { one source pixel more on each side hides the steps between whole numbers }
+      if U1 < SW then Inc(U1);
+      N := 0; R := 0; G := 0; B := 0;
+      for V := V0 to V1 do
+        if V < SH then
+          for U := U0 to U1 - 1 do
+          begin
+            P := Src[V * SW + U];
+            Inc(R, (P shr 16) and 255); Inc(G, (P shr 8) and 255); Inc(B, P and 255);
+            Inc(N);
+          end;
+      Pix[(Y + J) * W + X + I] := $FF000000 or LongWord(R div N) shl 16 or LongWord(G div N) shl 8 or LongWord(B div N);
+    end;
+  end;
 end;
 
 procedure TCanvas.Fill(X, Y, AW, AH: Integer; C: TColor);
@@ -538,7 +602,19 @@ const
     'M2.8 12 Q7 5.6 12 5.6 Q17 5.6 21.2 12 Q17 18.4 12 18.4 Q7 18.4 2.8 12 Z O12 12 2.9',
     'O12 12 8.3 M12 7.2 L12 12 L15.4 14',
     'M12 5 L12 19 M5 12 L19 12',
-    'R3 6.5 18 11 2 M6.6 10 L6.8 10 M10.2 10 L10.4 10 M13.8 10 L14 10 M17.3 10 L17.5 10 M8 14 L16 14'
+    'R3 6.5 18 11 2 M6.6 10 L6.8 10 M10.2 10 L10.4 10 M13.8 10 L14 10 M17.3 10 L17.5 10 M8 14 L16 14',
+    'R3.5 5.5 17 13 2 M4.2 7 L12 13 L19.8 7',
+    'M18.6 11.4 L11.4 18.6 Q8.4 21.4 5.6 18.6 Q2.8 15.8 5.6 12.8 L13.4 5 Q15.4 3 17.4 5 Q19.4 7 17.4 9 L10 16.4 Q9 17.4 8 16.4 Q7 15.4 8 14.4 L14.4 8',
+    'M12 4 L14.4 9.2 L20 9.8 L15.8 13.6 L17 19.2 L12 16.4 L7 19.2 L8.2 13.6 L4 9.8 L9.6 9.2 Z',
+    'M9 6.5 L4 11.5 L9 16.5 M4 11.5 L14 11.5 Q20 11.5 20 18',
+    'F M7 4 L20 12 L7 20 Z',
+    'F M6 4 L10 4 L10 20 L6 20 Z M14 4 L18 4 L18 20 L14 20 Z',
+    'F M19 5 L9 12 L19 19 Z M5 5 L8 5 L8 19 L5 19 Z',
+    'F M5 5 L15 12 L5 19 Z M16 5 L19 5 L19 19 L16 19 Z',
+    'M4 6.5 L20 6.5 M4 12 L20 12 M4 17.5 L13 17.5',
+    'M17 3 L20 6 L17 9 M20 6 L7 6 Q4 6 4 9 L4 11 M7 15 L4 18 L7 21 M4 18 L17 18 Q20 18 20 15 L20 13',
+    'M4 7 L7 7 Q9.5 7 11 9.5 L13 14.5 Q14.5 17 17 17 L20 17 M17 14 L20 17 L17 20 M4 17 L7 17 Q9.5 17 10.5 15.5 M13.5 8.5 Q14.5 7 17 7 L20 7 M17 4 L20 7 L17 10',
+    'M4 9.5 L8 9.5 L13 5 L13 19 L8 14.5 L4 14.5 Z M16 9 Q18 12 16 15 M18.5 6.5 Q22 12 18.5 17.5'
   );
 
 type

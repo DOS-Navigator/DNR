@@ -10,6 +10,13 @@
 //  dngover.inc   menu, command search, dialogs, progress, help
 //  dngview.inc   viewer, editor, command output, preview
 //  dngmeta.inc   tags and metadata
+//  dngweb.inc    web pages
+//  dngpages.inc  PDF documents, and Word and PowerPoint files
+//  dngsheets.inc Excel workbooks
+//  dngpics.inc   pictures
+//  dngmusic.inc  the music player
+//  dngcodes.inc  program text: its colours, definitions, pieces, comments
+//  dngmbox.inc   mail
 //
 /////////////////////////////////////////////////////////////////////////}
 unit dngapp;
@@ -31,7 +38,7 @@ function RunGui(const A: TStrings_): Integer;
 
 implementation
 
-uses SysUtils, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob, dngtool;
+uses Math, SysUtils, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob, dngtool, dngpdf, dngsheet, dngpic, dngmus, dngmail, dngcode;
 
 type
   TSort = (soName, soExt, soSize, soTime);
@@ -54,16 +61,21 @@ type
     procedure Focus(const Name: AnsiString);
   end;
 
-  TScreen = (scPanels, scView, scEdit, scOutput);
+  TScreen = (scPanels, scView, scEdit, scOutput, scWeb, scMail, scWrite, scPdf, scSheet, scPics, scMusic);
   TOverlay = (ovNone, ovMenu, ovPalette, ovPrompt, ovConfirm, ovPlaces, ovHelp, ovJob, ovAsk,
-              ovFind, ovErrors, ovTags, ovByTag, ovMeta);
+              ovFind, ovErrors, ovTags, ovByTag, ovMeta, ovBoxes, ovAccount, ovHeads);
 
   TPrompt = (prCopy, prMove, prDuplicate, prRename, prMkDir, prNewFile, prGoto, prMark, prUnmark,
-             prFilter, prFindText, prShell, prMeta);
-  TConfirm = (cfTrash, cfDelete, cfCloseEdit, cfQuitJob, cfOverwrite, cfTagDb, cfStrip);
+             prFilter, prFindText, prShell, prMeta, prWeb, prWebFind, prMailFind, prMailText,
+             prMailPw, prAttach,
+             prPdfPw, prPdfGo, prPdfFind, prPdfAdd, prPdfAddPw, prPdfOut, prPdfSave, prPdfMove, prPdfMark, prPdfUnmark,
+             prPicSize, prPicSave, prLine);
+  TConfirm = (cfTrash, cfDelete, cfCloseEdit, cfQuitJob, cfOverwrite, cfTagDb, cfStrip,
+              cfMailErase, cfMailOff, cfDraft, cfQuitMail, cfPdfClose, cfPdfSigned, cfPdfStale, cfPdfOver,
+              cfPicLeave, cfPicOver, cfPicThere);
 
   THitKind = (hkCmd, hkKey, hkRow, hkPanel, hkCrumb, hkSort, hkMenu, hkItem, hkList, hkButton,
-              hkPlace, hkOutside, hkText);
+              hkPlace, hkOutside, hkText, hkLink, hkSide, hkMail, hkFile, hkField);
   THit = record R: TRect; Kind: THitKind; A, B: Integer end;
 
   TPalItem = record Cmd: TCmd; Path: AnsiString; Score: Integer end;
@@ -71,7 +83,16 @@ type
   TTaskKind = (tkPanel, tkInit, tkHave, tkAll, tkChange, tkQuery, tkKeep, tkMeta, tkPeek, tkWrite);
   TTask = record Kind: TTaskKind; Args, Files: TStrings_; Dir: AnsiString end;
   TLane = record Q: array of TTask; Pr: TProc end;
+  TBoxLine = (blBox, blAccount, blEdit, blNew);
   TTagRow = record Tag_: AnsiString; N: Integer; New: Boolean end;
+
+  { A page, or the part of it at X, Y, drawn by the engine. Z: pixels per 1000 points }
+  TPdfPic = record
+    Page, Z, X, Y, W, H, Rev: Integer;
+    Dark, All: Boolean;
+    Used: LongWord;
+    Pix: array of LongWord;
+  end;
 
   TApp = class
   private
@@ -159,6 +180,107 @@ type
     PvMetaTime: TDateTime;
     PvAsk: QWord;                      { when the preview asked for metadata }
 
+    { web pages }
+    Wb: TWebPage;                      { what is on screen }
+    WbProc: TProc;                     { what is loading: WbUrl, for place WbNext of the history }
+    WbHist: array of record Url: AnsiString; Top, Sel: Integer end;
+    WbAt, WbNext, WbTop, WbSel, WbCols, WbMatch: Integer;
+    WbNew: Boolean;
+    WbUrl, WbErr, WbFind: AnsiString;
+    WbBack: TScreen;                   { where Esc leads }
+
+    { mail }
+    Ml: TMail;                         { nil until it is opened for the first time }
+    MlSide, MlCur, MlTop, MlRows: Integer;           { side 0 = the list, 1 = the message }
+    MlPTop, MlPage, MlSel, MlMatch: Integer;         { in the message }
+    MlId, MlFind, MlErr, MlWant: AnsiString;         { MlWant: the account that was open last }
+    MlStart: Boolean;                  { an account is to be opened once they are known }
+    MlAuto: QWord;
+    MlBack: TScreen;
+    MlSend: TStrings_;                 { files for a new message }
+    Bx: array of record Kind: TBoxLine; N: Integer end;
+    BxMove: Boolean;
+    AfIn: array[0..5] of TInput;
+    AfAt, AfOf: Integer;
+    AfErr, AfHint: AnsiString;
+    AfGuess: array[0..1] of AnsiString;
+    Dr: TDraft;                        { what is being written; its text is in Doc }
+    DrIn: array[0..3] of TInput;
+    DrAt, DrFile: Integer;
+    DrErr, DrErr2, DrSoon: AnsiString; { DrSoon: the message to answer as soon as it is there }
+    DrWant: TDraftKind;
+    DrBusy, DrTouched: Boolean;
+
+    { PDF documents }
+    Pd: TPdfDoc;                       { nil when none is open }
+    PdReady, PdOver, PdLeave: Boolean; { it can be shown; the overview is on; to be closed when it is saved }
+    PdDark: Boolean;                   { light text on dark paper }
+    PdView: TRect;                     { where the pages are seen }
+    PdFit: Integer;                    { 0 PdZoom, 1 the width, 2 the whole page }
+    PdZoom: Double;                    { 1 = life-size }
+    PdZ, PdRevAt, PdWide: Integer;     { pixels per 1000 points; for which Rev; the widest page }
+    PdPos: array of Int64;             { where each page begins }
+    PdTop, PdLeft: Int64;
+    PdPics: array of TPdfPic;
+    PdSmall: array of TPdfPic;         { for the overview, one for each page }
+    PdClock: LongWord;
+    PdMiss: TPdfWhat;                  { what was missing when the screen was drawn ... }
+    PdWant, PdAsked: TPdfPic;          { ... of which page, and what the engine is working on }
+    PdLinks: array of record Page: Integer; L: TPdfLinks end;
+    PdLkPage, PdLkAt: Integer;         { the chosen link }
+    PdHist: array of Double;           { places, for the way back }
+    PdHistAt: Integer;
+    PdHeads: TPdfHeads;
+    PdFind: AnsiString;
+    PdHits: TPdfBoxes;                 { found on page PdHitPage }
+    PdHitPage, PdHitAt, PdFindAt, PdFindWay, PdLeftOver: Integer;     { PdLeftOver: pages still to look at }
+    PdPick, PdDrag, PdSelAsk: Boolean; { text is chosen; the button is down; ask for it }
+    PdSelPage, PdSelPage0, PdSelMode: Integer;
+    PdSelX0, PdSelY0, PdSelX1, PdSelY1: Single;
+    PdSel: TPdfBoxes;
+    PdSelText, PdSaveTo, PdFile: AnsiString;
+    PdFileOut, PdAll: Boolean;
+    PdMark: array of Boolean;
+    PdCur, PdGTop, PdCols, PdRows: Integer;
+    PdAdd: TStrings_;                  { files that wait for a password }
+    PvPdf: TPdfDoc;                    { the first page for the preview }
+    PvPic: TPdfPic;
+    PvPages: Integer;
+    PvPdfAt: QWord;
+
+    { a workbook, which Pd has opened }
+    Bk: TBook;
+    GdPaper, GdMoved, GdDrag: Boolean; { the colours of paper; the cursor must be seen again; choosing with the mouse }
+    GdRows, GdTab: Integer;            { rows on the screen; the first name of a sheet that is shown }
+    GdArea, GdCur: TRect;              { the cells; the one under the cursor }
+    GdHead: array of TGridCell;        { the heading row ... }
+    GdHeadOf, GdHeadTo: Integer;       { ... of this sheet, up to this column, of this book }
+    GdHeadBook: TBook;
+    PvBook: TBook;
+
+    Pict: TPicture;                      { the picture on the screen }
+    PxFolder, PxTo: AnsiString;        { where the pictures are; the file that would be replaced }
+    PxChange, PxBroken, PxQuit: Boolean; { open the list of changes at once; it cannot be read; go on after saving }
+    PxThen, PxGround: Integer;         { where to go then, see PxLeave; what is behind it: the theme, white, black }
+    PxDragX, PxDragY: Integer;
+    PxArea: TRect;
+    PxBars: array[0..2] of TRect;
+    Mu: TMusic;                          { what is played, also when its screen is closed }
+    MsCover, MsNew: TPicture;            { the picture of the song, and the one that is being read }
+    MsCoverOf, MsSeen, MsTold: AnsiString; { the song it is of; what the small player shows; the problem that was said }
+    MsCur, MsTop, MsRows, MsAt, MsDrag, MsLoud: Integer;
+    MsOrder: TMusOrder;
+    MsBar, MsVol: TRect;
+    MsFall: array[0..MusBands - 1] of Integer; { the bars, which fall slowly }
+    PvSay: AnsiString;                 { about the picture in the preview }
+
+    CdDoc, PvCd: TCode;                   { what is known of the text of Doc, and of the one in the preview }
+    PvCdAt: QWord;
+    CdAsked, CdPicking: Boolean;       { the list opens, a larger piece is chosen when it is known }
+    CdPicks: array of record AX, AY, CX, CY: Integer end;   { the smaller ones }
+    CdPickRev: Integer;
+    HdAll: TPdfHeads;                  { PdHeads has those of them that fit what was typed }
+
     { geometry helpers }
     function  D(V: Single): Integer;
     function  R_(V: Single): Single;
@@ -216,6 +338,7 @@ type
     procedure DrawErrors;
     function  Sheet(W_, H_: Integer; TopFrac: Single): TRect;
     procedure Field(const R: TRect; const I: TInput; const Ghost: AnsiString; Face: TFace);
+    procedure FieldIn(const R: TRect; const I: TInput; const Ghost: AnsiString; Face: TFace; Active, Mask: Boolean);
     procedure Buttons(const R: TRect; const L: TStrings_; Sel: Integer; Danger: Boolean);
 
     { actions }
@@ -277,6 +400,191 @@ type
     function  ByTagKey(K: Word; M: Byte): Boolean;
     function  MetaKey(K: Word; M: Byte): Boolean;
 
+    procedure OpenWeb(const F: AnsiString);
+    procedure AskAddress(const Text: AnsiString);
+    procedure WebGo(const Url: AnsiString; At: Integer);
+    procedure WebStop;
+    procedure WebTick;
+    procedure WebScroll(N: Integer);
+    procedure WebBack(Dir: Integer);
+    procedure WebLink(Dir: Integer);
+    procedure WebFollow;
+    procedure WebSearch;
+    procedure DrawWeb;
+    procedure PageText(const R: TRect; const Pg: TWebPage; Top, Rows_, X0, Sel, Match: Integer; Quotes: Boolean);
+    procedure CloseWeb;
+    function  WebKey(K: Word; M: Byte): Boolean;
+
+    procedure PdReset;
+    procedure OpenPdf(const F: AnsiString; Over: Boolean);
+    procedure ClosePdf;
+    function  PdName: AnsiString;
+    procedure PdOpened;
+    procedure PdfJoin(const L: TStrings_);
+    procedure PdTick;
+    procedure PdNext;
+    procedure PdWish(What: TPdfWhat; const Pic: TPdfPic);
+    procedure PdLayout;
+    function  PdW(I: Integer): Integer;
+    function  PdH(I: Integer): Integer;
+    function  PdAt(DY: Integer): Integer;
+    function  PdNow: Integer;
+    function  PdRect(I: Integer): TRect;
+    function  PdBox(I: Integer; const B: TPdfBox): TRect;
+    procedure PdScroll(DY, DX: Int64);
+    procedure PdGo(N: Integer; Y: Single; Remember: Boolean);
+    procedure PdBack(Dir: Integer);
+    procedure PdBigger(F: Double);
+    function  PdLinksOf(I: Integer; Wait: Boolean): TPdfLinks;
+    procedure PdLink(Dir: Integer);
+    function  PdLinkText(Page, N: Integer): AnsiString;
+    procedure PdFollow;
+    procedure PdSeeHit;
+    procedure PdLook(Next_: Boolean);
+    procedure PdPaper(I: Integer; const Q: TRect);
+    procedure DrawPdf;
+    procedure DrawPages(const R: TRect);
+    function  PdChosen: TPages;
+    function  PdPagesText(const L: TPages): AnsiString;
+    procedure PdChanged(const From: TPages; const Note: AnsiString);
+    function  PdMayEdit: Boolean;
+    procedure PdArrange(const L: TPages; At_: Integer; const Note: AnsiString);
+    procedure PdTurn(Degrees: Integer);
+    procedure PdAddFiles(const L: TStrings_; const Password: AnsiString);
+    procedure PdSaveAs(Copy_: Boolean);
+    procedure PdAsPdf(All_: Boolean);
+    procedure PdSave(How: Integer);
+    function  PdWrite(const F: AnsiString): Boolean;
+    procedure PdLeaveNow;
+    procedure OpenHeads;
+    procedure DrawHeads;
+    function  HeadsFind: Boolean;
+    { program text }
+    function  CodeOf(DC: TDoc): TCode;
+    procedure CodeNew;
+    procedure CodePreview;
+    function  CodeBusy: Boolean;
+    procedure CodeTick;
+    procedure CodeUnknown;
+    procedure CodeHeads;
+    procedure FillHeads;
+    function  CodeKey(K: Word; M: Byte): Boolean;
+    procedure SeeCaret;
+    procedure GoLine(Line, Col: Integer);
+    procedure LinePrompt(const X: AnsiString; out Why: AnsiString);
+    procedure PickMore;
+    procedure PickLess;
+    procedure Comment;
+    function  HeadsKey(K: Word; M: Byte): Boolean;
+    function  PdKey(K: Word; M: Byte): Boolean;
+    function  PagesKey(K: Word; M: Byte): Boolean;
+    procedure PdCopyPage;
+    procedure PdPrompt(const X: AnsiString; out Why: AnsiString);
+    procedure PdPutFile;
+    procedure PdConfirm(K: TConfirm; B: Integer);
+    function  PdPoint(X, Y: Integer; out Page: Integer; out PX, PY: Single): Boolean;
+    procedure PdPress(X, Y, Clicks: Integer);
+    procedure PdDragTo(X, Y: Integer);
+    procedure PvPdfTick;
+    procedure DrawPvPdf(const R: TRect);
+
+    procedure GdOpened;
+    function  GdGone: Boolean;
+    function  GdWide(B: TBook; I: Integer): Integer;
+    procedure GdSee;
+    procedure GdLimit;
+    procedure GdCells(B: TBook; const R: TRect; Live: Boolean);
+    procedure GdHeading(B: TBook);
+    procedure GdPeek(const R: TRect);
+    procedure GdTabs(const R: TRect);
+    procedure DrawSheet;
+    procedure GdCopy;
+    procedure GdLook(Back: Boolean);
+    procedure GdFollow;
+    procedure GdSheets;
+    function  GdKey(K: Word; M: Byte): Boolean;
+    procedure GdPrompt(const X: AnsiString; out Why: AnsiString);
+    procedure GdPress(X, Y: Integer; Extend: Boolean);
+    procedure GdWheel(N: Integer; Across: Boolean);
+    procedure DrawPvBook(const R: TRect);
+
+    procedure OpenPicture(const F: AnsiString; Change: Boolean);
+    procedure ClosePicture;
+    procedure PxLeave(Where: Integer);
+    procedure PxTick;
+    procedure PxList;
+    procedure PxDid(Good: Boolean; const Note: AnsiString);
+    procedure PxPick(I: Integer);
+    procedure PxSaveAs;
+    procedure PxSave(How: Integer);
+    procedure PxWrite(const F: AnsiString);
+    procedure PxConfirm(K: TConfirm; B: Integer);
+    procedure PxPrompt(const X: AnsiString; out Why: AnsiString);
+    function  PxPaper: TColor;
+    procedure PxSquares(G0: TColor; out G1: TColor);
+    procedure DrawPicture;
+    procedure PxLightBox;
+    function  PxKey(K: Word; M: Byte): Boolean;
+    procedure PxPress(X, Y, Clicks: Integer);
+    procedure PxDragTo(X, Y: Integer);
+    procedure PxSlide(I, X: Integer);
+    procedure PxWheel(N: Integer; Zoom_: Boolean);
+
+    procedure OpenSongs(const L: TStrings_; First: Integer);
+    procedure OpenMusic(const F: AnsiString);
+    procedure ShowMusic;
+    procedure CloseMusic;
+    procedure EndMusic;
+    procedure MusicTick;
+    procedure MsNow(const R: TRect);
+    procedure MsButton(X, Y: Integer; Ic: TIcon; K: Word);
+    procedure MsList(const R: TRect);
+    procedure DrawMusic;
+    function  DrawMini(const R: TRect): Integer;
+    procedure MsStep(Dir: Integer);
+    function  MsKey(K: Word; M: Byte): Boolean;
+    procedure MsLouder(By: Integer);
+    procedure MsSlide(Which, X: Integer);
+    procedure MsWheel(N: Integer);
+
+    procedure OpenMail;
+    procedure MailOpen(I: Integer);
+    procedure CloseMail;
+    procedure MailTick;
+    function  MailChosen: TStrings_;
+    procedure MailTo(I: Integer);
+    function  MailBoxIcon(R: TBoxRole): TIcon;
+    procedure DrawMailList(const R: TRect; Active: Boolean);
+    procedure DrawMailPage(const R: TRect; Active: Boolean);
+    procedure DrawMailScreen;
+    function  Words_(X, Y, W_: Integer; const Str: AnsiString; Col: TColor): Integer;
+    procedure MailScroll(N: Integer);
+    procedure MailLink(Dir: Integer);
+    procedure MailFollow;
+    procedure MailFindText;
+    procedure MailErase;
+    procedure MailGone(const L: TStrings_);
+    function  MailKey(K: Word; M: Byte): Boolean;
+    procedure OpenBoxes(ForMove: Boolean);
+    function  BoxText(I: Integer): AnsiString;
+    procedure DrawBoxes;
+    function  BoxesKey(K: Word; M: Byte): Boolean;
+    procedure OpenAccount(I: Integer);
+    procedure AccountGuess;
+    procedure DrawAccount;
+    procedure AcceptAccount;
+    function  AccountKey(K: Word; M: Byte): Boolean;
+    procedure OpenWrite(Kind: TDraftKind);
+    procedure CloseWrite;
+    procedure SendDraft(Keep: Boolean);
+    function  DrFileCount: Integer;
+    function  DrFileName(I: Integer): AnsiString;
+
+    procedure DrawWrite;
+    procedure WriteGo(Dir: Integer);
+    function  WriteKey(K: Word; M: Byte): Boolean;
+    procedure MailFiles(const L: TStrings_);
+
     { input }
     procedure Event(const E: TEvent);
     function  Key(K: Word; M: Byte): Boolean;
@@ -296,6 +604,7 @@ type
     { life cycle }
     procedure LoadCfg;
     procedure SaveCfg;
+    procedure AskQuit;
     procedure MakeIcon;
     function  Busy: Boolean;
     procedure Tick;
@@ -802,7 +1111,14 @@ begin
 end;
 
 {$I dngview.inc}
+{$I dngcodes.inc}
 {$I dngmeta.inc}
+{$I dngweb.inc}
+{$I dngpages.inc}
+{$I dngsheets.inc}
+{$I dngpics.inc}
+{$I dngmusic.inc}
+{$I dngmbox.inc}
 {$I dngover.inc}
 
 { ---- drawing: main screen -------------------------------------------------- }
@@ -1137,6 +1453,7 @@ var
   Base, X: Integer;
 begin
   R := RectOf(D(12), Y, C.W - D(24), D(30));
+  if (Mu <> nil) and (Screen = scPanels) then R.W := DrawMini(R) - R.X;
   Base := R.Y + D(20);
   if (Msg <> '') and (MsgBad or (NowMs - MsgAt < 5000) or Headless) then
   begin
@@ -1198,7 +1515,7 @@ begin
       if L <> '' then Hit(R, hkKey, kkF1 + I, Mods);
       Continue;
     end;
-    W_ := Round(TW(faSemi, 10.5, Keys[I])) + D(10);
+    W_ := Round(TW(faSemi, 10.5, KeyName(Keys[I]))) + D(10);
     if W_ < D(20) then W_ := D(20);
     { cap and label are centred together }
     X0 := Round(TW(faSans, fs - 0.5, L));
@@ -1209,7 +1526,7 @@ begin
     end;
     X1 := R.X + (R.W - W_ - D(7) - X0) div 2;
     if L = '' then X1 := R.X + (R.W - W_) div 2;
-    Cap(X1, Base, Keys[I], Mix(Fg, T.Dim, 120), False);
+    Cap(X1, Base, KeyName(Keys[I]), Mix(Fg, T.Dim, 120), False);
     Txt(faSans, fs - 0.5, X1 + W_ + D(7), Base, L, Fg);
     if Labels[I] <> '' then
     begin
@@ -1266,6 +1583,13 @@ begin
     scView: DrawView;
     scEdit: DrawEdit;
     scOutput: DrawOutput;
+    scWeb: DrawWeb;
+    scMail: DrawMailScreen;
+    scWrite: DrawWrite;
+    scPdf: DrawPdf;
+    scSheet: DrawSheet;
+    scPics: DrawPicture;
+    scMusic: DrawMusic;
   end;
   if Ov <> ovNone then DrawOverlay;
 end;
@@ -1296,17 +1620,23 @@ end;
 function TApp.Enabled(Cm: TCmd): Boolean;
 var
   E: PEntry;
+  F: AnsiString;
 begin
   E := P[Act].Now_;
   case Cm of
     cmView, cmEdit: Result := (E <> nil) and not E^.IsDir;
-    cmTags, cmMeta: Result := P[Act].Selection <> nil;
+    cmTags, cmMeta, cmMailTo: Result := P[Act].Selection <> nil;
     cmCopy, cmMove, cmDelete, cmTrashNow, cmClipCopy, cmClipCut: Result := P[Act].Selection <> nil;
     cmRename, cmDuplicate: Result := (E <> nil) and (E^.Kind <> kUp);
     cmClipPaste: Result := ClipFiles <> nil;
     cmBack: Result := P[Act].HistAt > 0;
     cmForward: Result := P[Act].HistAt < High(P[Act].Hist);
     cmOutput: Result := ShCmd <> '';
+    cmPdfJoin:
+      begin
+        Result := False;
+        for F in P[Act].Selection do if IsPdfPart(F) then Result := True;
+      end;
   else Result := True;
   end;
 end;
@@ -1346,6 +1676,7 @@ begin
       cmClipPaste: Say('Copy or cut files first', True);
       cmOutput: Say('No command has been run yet', True);
       cmBack, cmForward: ;
+      cmPdfJoin: Say('Mark PDF documents or JPEG and PNG pictures first', True);
     else Say('Choose a file or folder first', True);
     end;
     Exit;
@@ -1357,10 +1688,12 @@ begin
     cmHelp: begin Ov := ovHelp; HelpTop := 0 end;
     cmMenu: begin Ov := ovMenu; MenuNo := 0; ItemNo := 0; MenuX := -1 end;
     cmPalette: begin Ov := ovPalette; InputSet(Inp, ''); FillPalette end;
-    cmQuit: Quit := True;
+    cmQuit: AskQuit;
     cmOpen: OpenCur;
-    cmView: ShowDoc(F, False);
-    cmEdit: ShowDoc(F, True);
+    cmView: if IsPaper(F) and PdfHere then OpenPdf(F, False) else if IsPicture(F) and PdfHere then OpenPicture(F, False)
+      else if (IsSong(F) or IsPlaylist(F)) and PdfHere then OpenMusic(F) else ShowDoc(F, False);
+    cmEdit: if IsPaper(F) and PdfHere then OpenPdf(F, True) else if IsPicture(F) and PdfHere then OpenPicture(F, True) else ShowDoc(F, True);
+    cmPdfJoin: PdfJoin(Sel);
     cmPreview: begin Preview := not Preview; PvPath := '' end;
 
     cmCopy: Ask(prCopy, 'Copy ' + Describe(Sel), 'To folder', 'Copy', P[1 - Act].Path);
@@ -1455,6 +1788,12 @@ begin
     cmTags: OpenTags(Sel);
     cmByTag: OpenByTag;
     cmMeta: OpenMeta(Sel);
+    cmWeb: if (E <> nil) and E^.IsDir then OpenWeb('') else OpenWeb(F);
+    cmMail: OpenMail;
+    cmMusic: if Mu <> nil then ShowMusic else OpenMusic('');
+    cmMusPlay: if Mu <> nil then Mu.Toggle else OpenMusic('');
+    cmMusNext: if Mu <> nil then MsStep(1) else Say('No music is playing');
+    cmMailTo: MailFiles(Sel);
     cmShell: Ask(prShell, 'Run a command', P[Act].Path, 'Run', '');
     cmOutput: Screen := scOutput;
     cmRefresh: begin Refresh; Say('Refreshed') end;
@@ -1573,13 +1912,23 @@ begin
   Dirty := True;
   if Ov <> ovNone then Exit(OverlayKey(K, M));
   if MsgBad and (Screen = scPanels) and (K <> kkEsc) then begin Msg := ''; MsgBad := False end;
-  { size and theme work on every screen }
-  if (Screen <> scPanels) and (FindCmd(K, M) in [cmBigger, cmSmaller, cmNormalSize, cmTheme]) then
+  { help, size and theme work on every screen }
+  if (Screen <> scPanels) and (K = kkF1) and (M = 0) then begin Exec(cmHelp); Exit(True) end;
+  { on a page of a PDF it is the page that gets bigger, and so with a picture }
+  if (Screen <> scPanels) and (FindCmd(K, M) in [cmBigger, cmSmaller, cmNormalSize, cmTheme]) and
+     (not (Screen in [scPdf, scPics]) or ((Screen = scPdf) and PdOver) or (FindCmd(K, M) = cmTheme)) then
   begin Exec(FindCmd(K, M)); Exit(True) end;
   case Screen of
     scView: Result := ViewKey(K, M);
     scEdit: Result := EditKey(K, M);
     scOutput: Result := OutputKey(K, M);
+    scWeb: Result := WebKey(K, M);
+    scMail: Result := MailKey(K, M);
+    scPdf: Result := PdKey(K, M);
+    scSheet: Result := GdKey(K, M);
+    scPics: Result := PxKey(K, M);
+    scMusic: Result := MsKey(K, M);
+    scWrite: begin Result := WriteKey(K, M); if (Screen = scWrite) and (DrAt = DrText) and (K = kkEnter) then VLeft := 0 end;
   else Result := PanelKey(K, M);
   end;
 end;
@@ -1594,12 +1943,54 @@ begin
     ovFind: begin InputInsert(Inp, Str); Exit end;
     ovTags: begin InputInsert(Inp, Str); PrErr := ''; ListTop := 0; FillTags(''); Exit end;
     ovByTag: begin InputInsert(Inp, Str); PrErr := ''; TgShow := False; FillSug; Exit end;
+    ovHeads: if HeadsFind then begin InputInsert(Inp, Str); FillHeads; Exit end;
     ovMeta: begin InputInsert(Inp, Str); List := 0; ListTop := 0; FillMeta; Exit end;
+    ovAccount:
+      begin
+        if AfAt <= High(AfIn) then begin InputInsert(AfIn[AfAt], Str); AfErr := ''; AccountGuess end;
+        Exit;
+      end;
   else
     OverlayKey(Ord(UpCase(Str[1])), 0);
     Exit;
   end;
+  if Screen = scPics then
+  begin
+    { as in a terminal, which has no Ctrl+= }
+    if Pict.Ready and (Pict.Work = paLook) then
+      case Str of
+        '+', '=': Pict.Bigger(1.25);
+        '-': Pict.Bigger(0.8);
+        '0': Pict.Fit := True;
+        '1': Pict.Actual;
+      end;
+    Exit;
+  end;
+  if Screen = scMusic then
+  begin
+    case Str of
+      '+', '=': MsLouder(5);
+      '-': MsLouder(-5);
+    end;
+    Exit;
+  end;
   if Screen = scEdit then Doc.Insert_(Str, True)
+  else if Screen = scWrite then
+  begin
+    if DrBusy then Exit;
+    { what is typed at the files belongs to the text }
+    if DrAt = DrFiles then DrAt := DrText;
+    DrErr := '';
+    if DrAt = DrText then begin Doc.Insert_(Str, True); Doc.WrapTyped(WriteCols) end
+    else begin InputInsert(DrIn[DrAt], Str); DrTouched := True end;
+  end
+  else if (Screen = scPdf) and PdOver and PdReady then
+    { a small keyboard has no other + and - }
+    case Str of
+      '+': PagesKey(kkPlus, 0);
+      '-': PagesKey(kkMinus, 0);
+      '*': PagesKey(kkStar, 0);
+    end
   else if Screen = scPanels then
   begin
     Msg := '';
@@ -1638,7 +2029,13 @@ begin
             Load(Act, Pth, '');
           end;
         hkRow:
+          if Screen = scPdf then
           begin
+            PdCur := H.B;
+            if E.Mods and kmCtrl <> 0 then PdMark[PdCur] := not PdMark[PdCur]
+            else if E.Clicks = 2 then PdKey(kkEnter, 0);
+          end
+          else begin
             Act := H.A;
             P[Act].Quick := '';
             P[Act].Cur := H.B;
@@ -1648,7 +2045,23 @@ begin
               P[Act].Now_^.Marked := not P[Act].Now_^.Marked
             else if E.Clicks = 2 then OpenCur;
           end;
-        hkText: ClickText(E.X, E.Y, E.Mods and kmShift <> 0);
+        hkLink: if Screen = scPdf then begin PdLkPage := H.A; PdLkAt := H.B; PdFollow end else if Screen = scMail then begin MlSide := 1; MlSel := H.A; MailFollow end else begin WbSel := H.A; WebFollow end;
+        hkSide: if Screen in [scMusic, scPanels] then MsSlide(H.A, E.X) else if Screen = scPics then PxSlide(H.A, E.X) else if Screen = scSheet then begin Bk.ToSheet(H.A); GdMoved := True end else if (H.A = 0) or Ml.HasMsg then MlSide := H.A;
+        hkMail:
+          if Screen = scMusic then begin MsCur := H.A; if E.Clicks = 2 then Mu.Play(MsCur) end
+          else begin
+            MlSide := 0;
+            MailTo(H.A);
+            if E.Mods and kmCtrl <> 0 then Ml.Rows[H.A].Marked := not Ml.Rows[H.A].Marked else MailKey(kkEnter, 0);
+          end;
+        hkFile:
+          if Screen = scWrite then begin DrAt := DrFiles; DrFile := H.A end
+          else Ml.SaveFiles(Ml.Msg.Id, Ml.Msg.Files[H.A].Id, P[Act].Path);
+        hkField: if Ov = ovAccount then begin AfAt := H.A; Btn := 0 end else DrAt := H.A;
+        hkText: if Screen = scPics then begin if Ov = ovNone then PxPress(E.X, E.Y, E.Clicks) end
+          else if (Screen = scPdf) and (Ov = ovNone) then PdPress(E.X, E.Y, E.Clicks)
+          else if Screen = scSheet then begin if Ov = ovNone then begin GdPress(E.X, E.Y, E.Mods and kmShift <> 0); if (E.Clicks = 2) and (Bk.Info.Link <> '') then GdFollow end end
+          else begin if (Screen = scWrite) and (Ov = ovNone) then DrAt := DrText; ClickText(E.X, E.Y, E.Mods and kmShift <> 0) end;
       end;
       Exit;
     end;
@@ -1660,15 +2073,35 @@ var
 begin
   Dirty := True;
   N := -E.Delta;
+  if (Screen = scPics) and (Ov = ovNone) then begin PxWheel(N, E.Mods and kmCtrl <> 0); Exit end;
+  if (Screen = scMusic) and (Ov = ovNone) and (E.Mods and kmCtrl = 0) then begin MsWheel(N); Exit end;
   if E.Mods and kmCtrl <> 0 then
   begin
-    if N < 0 then Exec(cmBigger) else Exec(cmSmaller);
+    if (Screen = scPdf) and (Ov = ovNone) and PdReady and not PdOver then begin if N < 0 then PdBigger(1.15) else PdBigger(1 / 1.15) end
+    else if N < 0 then Exec(cmBigger) else Exec(cmSmaller);
     Exit;
   end;
   if Ov <> ovNone then
   begin
     if Ov = ovHelp then begin Inc(HelpTop, N); if HelpTop < 0 then HelpTop := 0 end
     else for I := 1 to Abs(N) div 3 + 1 do if N > 0 then OverlayKey(kkDown, 0) else OverlayKey(kkUp, 0);
+    Exit;
+  end;
+  if Screen = scWeb then begin WebScroll(N); Exit end;
+  if Screen = scSheet then begin GdWheel(N, E.Mods and kmShift <> 0); Exit end;
+  if Screen = scPdf then
+  begin
+    if not PdReady then Exit;
+    if not PdOver then if E.Mods and kmShift <> 0 then PdScroll(0, N * D(24)) else PdScroll(N * D(24), 0)
+    else if N > 0 then PagesKey(kkDown, 0) else PagesKey(kkUp, 0);
+    Exit;
+  end;
+  if Screen = scMail then
+  begin
+    { what is under the mouse }
+    for I := NHits - 1 downto 0 do
+      if (Hits[I].Kind = hkSide) and InRect(Hits[I].R, E.X, E.Y) then
+        if Hits[I].A = 1 then MailScroll(N) else if Ml.Rows <> nil then MailTo(MlCur + N);
     Exit;
   end;
   if Screen <> scPanels then begin ScrollText(N); Exit end;
@@ -1715,12 +2148,16 @@ begin
         AltTap := (E.Mods = kmAlt) and (Mods = 0);
         Mods := E.Mods;
       end;
-    evDown: begin AltTap := False; MouseUsed := True; MX := E.X; MY := E.Y; Click(E) end;
+    evDown: begin AltTap := False; MouseUsed := True; MX := E.X; MY := E.Y; MsDrag := -1; GdDrag := InRect(GdArea, E.X, E.Y); Click(E) end;
     evMove:
       begin
         if (E.X = MX) and (E.Y = MY) then Exit;
         MouseUsed := True; MX := E.X; MY := E.Y; Dirty := True;
-        if (E.Button = 1) and (Screen in [scEdit]) and (Ov = ovNone) then ClickText(E.X, E.Y, True);
+        if (E.Button = 1) and (Screen in [scEdit, scWrite]) and (Ov = ovNone) then ClickText(E.X, E.Y, True);
+        if (Screen = scSheet) and (Ov = ovNone) and (E.Button = 1) and GdDrag then GdPress(E.X, E.Y, True);
+        if (Screen = scMusic) and (Ov = ovNone) and (E.Button = 1) and (MsDrag in [0, 1]) then MsSlide(MsDrag, E.X);
+        if (Screen = scPics) and (Ov = ovNone) and (E.Button = 1) and Pict.Ready then PxDragTo(E.X, E.Y);
+        if (Screen = scPdf) and (Ov = ovNone) and PdReady and not PdOver then if E.Button = 1 then PdDragTo(E.X, E.Y) else PdDrag := False;
       end;
     evWheel: Wheel(E);
     evSize, evPaint: Dirty := True;
@@ -1736,11 +2173,24 @@ begin
       else if Job <> nil then
         Confirm(cfQuitJob, 'Stop and quit?', ['Files already finished stay where they are.'],
                 ['Stop and quit', 'Keep going'], False)
-      else Quit := True;
+      else if (Screen = scPdf) and Pd.Modified then PdLeaveNow
+      else if (Screen = scPics) and Pict.Dirty then PxLeave(0)
+      else if (Screen = scWrite) and (DrTouched or Doc.Modified) and not DrBusy then WriteKey(kkEsc, 0)
+      else AskQuit;
   end;
 end;
 
 { ---- settings ---------------------------------------------------------------- }
+
+procedure TApp.AskQuit;
+begin
+  if (Ml <> nil) and Ml.Writing then
+  begin
+    Confirm(cfQuitMail, 'Mail is still on its way', ['What has not reached the server yet would be lost.'], ['Quit now', 'Wait'], False);
+    Btn := 1;
+  end
+  else Quit := True;
+end;
 
 procedure TApp.LoadCfg;
 var
@@ -1749,6 +2199,7 @@ var
   I, J, Cd: Integer;
   F: Double;
 begin
+  MsLoud := 100;
   { a file next to the program makes the whole installation portable }
   CfgFile := JoinPath(ParentOf(ExePath), 'dn-gui.ini');
   if not Exists(CfgFile) then CfgFile := JoinPath(ConfigDir, 'gui.ini');
@@ -1773,6 +2224,12 @@ begin
     else if K = 'active' then Act := Ord(V = '1')
     else if K = 'hidden' then Hidden := V = '1'
     else if K = 'bookmark' then Push(Marks, V)
+    else if K = 'mail' then MlWant := V
+    else if K = 'darkpaper' then PdDark := V = '1'
+    else if K = 'sheetpaper' then GdPaper := V = '1'
+    else if K = 'pictureground' then PxGround := Ord(V = 'white') + 2 * Ord(V = 'black')
+    else if K = 'volume' then MsLoud := EnsureRange(StrToIntDef(V, 100), 0, 100)
+    else if K = 'musicorder' then MsOrder := TMusOrder(EnsureRange(StrToIntDef(V, 0), 0, Ord(High(TMusOrder))))
     else if K = 'command' then Push(ShHist, V)
     else if (Length(K) = 5) and (Copy(K, 1, 4) = 'view') and (K[5] in ['0', '1']) and (Length(V) = 3) and
             (V[1] in ['0'..'3']) then
@@ -1801,6 +2258,13 @@ begin
   Put('hidden', IntToStr(Ord(Hidden)));
   for I := 0 to 1 do
     Put('view' + IntToStr(I), IntToStr(Ord(P[I].Sort)) + IntToStr(Ord(P[I].Desc)) + IntToStr(Ord(P[I].Brief)));
+  if MlWant <> '' then Put('mail', MlWant);
+  if PdDark then Put('darkpaper', '1');
+  if GdPaper then Put('sheetpaper', '1');
+  if PxGround = 1 then Put('pictureground', 'white') else if PxGround = 2 then Put('pictureground', 'black');
+  if Mu <> nil then begin MsLoud := Mu.Volume; MsOrder := Mu.Order end;
+  if MsLoud <> 100 then Put('volume', IntToStr(MsLoud));
+  if MsOrder <> moOnce then Put('musicorder', IntToStr(Ord(MsOrder)));
   for I := 0 to High(Marks) do Put('bookmark', Marks[I]);
   for I := 0 to High(ShHist) do if I > High(ShHist) - 50 then Put('command', ShHist[I]);
   if MakeDirs(ParentOf(CfgFile)) then SaveBytes(CfgFile, O);
@@ -1828,7 +2292,10 @@ end;
 function TApp.Busy: Boolean;
 begin
   Result := ((Job <> nil) and (Job.State <> jsAsk)) or FindOn or (Sh <> nil) or
-            (Lanes[tlTmsu].Q <> nil) or (Lanes[tlExif].Q <> nil) or (PvAsk <> 0);
+            (Lanes[tlTmsu].Q <> nil) or (Lanes[tlExif].Q <> nil) or (PvAsk <> 0) or (WbProc <> nil) or
+            ((Pd <> nil) and (not Pd.Idle or PdReady and ((PdMiss <> pwNone) or (PdLeftOver > 0) or PdSelAsk))) or
+            CodeBusy or (PvPdfAt <> 0) or ((PvPdf <> nil) and (PvBook = nil)) or ((Mu <> nil) and not Mu.Settled) or (MsNew <> nil) or ((Pict <> nil) and Pict.Busy) or
+            ((Ml <> nil) and (Ml.Busy or (MlStart and (Ov = ovNone) and (Screen = scMail))));
 end;
 
 procedure TApp.Tick;
@@ -1836,6 +2303,13 @@ begin
   if Job <> nil then JobTick;
   if FindOn then FindTick;
   if Sh <> nil then ShellTick;
+  if WbProc <> nil then WebTick;
+  if Pd <> nil then PdTick;
+  if (PvPdfAt <> 0) or (PvPdf <> nil) then PvPdfTick;
+  if Pict <> nil then PxTick;
+  if Mu <> nil then MusicTick;
+  CodeTick;
+  if Ml <> nil then MailTick;
   LaneTick;
 end;
 
@@ -1849,7 +2323,10 @@ begin
   begin
     if Dirty then Repaint;
     Fade := (Msg <> '') and not MsgBad;
-    if Busy then Wait := 4 else if Fade then Wait := 1000 else Wait := -1;
+    if Busy then Wait := 4 else if Fade then Wait := 1000 else if Screen = scMail then Wait := 5000 else Wait := -1;
+    if (Pict <> nil) and (Pict.Wait >= 0) and ((Wait < 0) or (Wait > Pict.Wait)) then Wait := Pict.Wait;
+    if (Mu <> nil) and (Mu.Wait >= 0) and ((Wait < 0) or (Wait > Mu.Wait)) then Wait := Mu.Wait;
+    if (MsNew <> nil) and ((Wait < 0) or (Wait > 20)) then Wait := 20;
     if Win.Next(E, Wait) then
       repeat Event(E) until Quit or not Win.Next(E, 0)
     else if Fade and (NowMs - MsgAt >= 5000) then begin Msg := ''; Dirty := True end;
@@ -1857,11 +2334,30 @@ begin
   end;
 end;
 
+{ The colours on the screen, as "code=3 word:begin func:Go" }
+function CodeDump(Code: TCode; DC: TDoc; Top, Rows_: Integer): AnsiString;
+const
+  TN: array[TTok] of AnsiString = ('text', 'comment', 'string', 'number', 'word', 'type', 'func', 'prop', 'title');
+var
+  L, I: Integer;
+  Sp: TSpans;
+begin
+  Result := '';
+  if (Code = nil) or not Code.Known then Exit;
+  Result := #10'language=' + Code.Language;
+  for L := Top to Top + Rows_ - 1 do
+    if (L < DC.Count) and Code.Colours(L, Sp) and (Sp <> nil) then
+    begin
+      Result := Result + #10'code=' + IntToStr(L + 1);
+      for I := 0 to High(Sp) do Result := Result + ' ' + TN[Sp[I].T] + ':' + Copy(DC.Lines[L], Sp[I].P, Sp[I].L);
+    end;
+end;
+
 function TApp.Dump: AnsiString;
 const
-  SN: array[TScreen] of AnsiString = ('panels', 'view', 'edit', 'output');
+  SN: array[TScreen] of AnsiString = ('panels', 'view', 'edit', 'output', 'web', 'mail', 'write', 'pdf', 'sheet', 'picture', 'music');
   ON_: array[TOverlay] of AnsiString = ('none', 'menu', 'palette', 'prompt', 'confirm', 'places', 'help',
-                                        'job', 'ask', 'find', 'errors', 'tags', 'bytag', 'meta');
+                                        'job', 'ask', 'find', 'errors', 'tags', 'bytag', 'meta', 'boxes', 'account', 'heads');
 var
   I: Integer;
 begin
@@ -1877,6 +2373,13 @@ begin
       Result := Result + #10'tags' + IntToStr(I) + '=' + StringReplace(P[I].Now_^.Tags, #9, ', ', [rfReplaceAll]);
   end;
   if Ov in [ovPrompt, ovPalette, ovFind, ovTags, ovByTag, ovMeta] then Result := Result + #10'input=' + Inp.Text;
+  if (Ov = ovPrompt) then Result := Result + #10'asks=' + PrTitle;
+  if Ov = ovConfirm then
+  begin
+    Result := Result + #10'asks=' + CfTitle;
+    for I := 0 to High(CfLines) do Result := Result + #10'detail=' + CfLines[I];
+  end;
+  if (Ov = ovPrompt) and not (PrKind in [prMailPw, prPdfPw, prPdfAddPw]) then Result := Result + #10'typed=' + Inp.Text;
   if Ov in [ovPrompt, ovTags, ovByTag] then Result := Result + #10'error=' + PrErr;
   if Ov = ovTags then
     for I := 0 to High(TgRows) do
@@ -1902,16 +2405,105 @@ begin
   if Ov = ovErrors then for I := 0 to High(Errs) do Result := Result + #10'problem=' + Errs[I];
   if (Screen in [scView, scEdit]) and (Doc <> nil) then
     Result := Result + #10'file=' + Doc.Path + #10'line=' + IntToStr(Doc.CY + 1) + #10'modified=' +
-      IntToStr(Ord(Doc.Modified)) + #10'top=' + IntToStr(VTop + 1);
+      IntToStr(Ord(Doc.Modified)) + #10'top=' + IntToStr(VTop + 1) + #10'column=' + IntToStr(Doc.CX + 1) + #10'picked=' + StringReplace(Doc.SelText, LineEnding, '|', [rfReplaceAll]) + CodeDump(CdDoc, Doc, VTop, VRows);
+  if Preview and (Screen = scPanels) and (PvDoc <> nil) then Result := Result + CodeDump(PvCd, PvDoc, 0, VRows);
   if Screen = scOutput then
   begin
     Result := Result + #10'running=' + IntToStr(Ord(Sh <> nil));
     for I := 0 to ShCount - 1 do Result := Result + #10'out=' + ShLines[I];
   end;
+  if Screen = scWeb then
+  begin
+    Result := Result + #10'title=' + Wb.Title + #10'url=' + Wb.Url + #10'problem=' + WbErr + #10'form=' +
+      IntToStr(Ord(Wb.Form)) + #10'top=' + IntToStr(WbTop + 1) + #10'links=' + IntToStr(Length(Wb.Links)) + #10'link=';
+    if (WbSel >= 0) and (WbSel <= High(Wb.Links)) then Result := Result + Wb.Links[WbSel].Text;
+    for I := 0 to High(Wb.Lines) do Result := Result + #10'text=' + Trim(Wb.Lines[I].Text);
+  end;
+  if (Screen = scPdf) and (Pd <> nil) then
+  begin
+    Result := Result + #10'title=' + Pd.Title + #10'file=' + Pd.Path + #10'pages=' + IntToStr(Pd.Pages) + #10'changed=' + IntToStr(Ord(Pd.Modified));
+    if PdOver then
+    begin
+      Result := Result + #10'overview=1' + #10'at=' + IntToStr(PdCur + 1) + #10'chosen=' + PageList(PdChosen);
+      for I := 0 to Pd.Pages - 1 do Result := Result + #10'page=' + IntToStr(Round(Pd.Sizes[I].W)) + 'x' + IntToStr(Round(Pd.Sizes[I].H));
+    end
+    else if PdReady then
+      Result := Result + #10'at=' + IntToStr(PdNow + 1) + #10'zoom=' + IntToStr(PdZ) + #10'hit=' + IntToStr(PdHitPage) + ':' + IntToStr(PdHitAt + 1) + '/' +
+        IntToStr(Length(PdHits)) + #10'link=' + PdLinkText(PdLkPage, PdLkAt) + #10'picked=' + PdSelText;
+  end;
+  if (Screen = scSheet) and (Bk <> nil) then
+  begin
+    Result := Result + #10'file=' + Pd.Path + #10'sheet=' + Bk.S[Bk.Cur].Name + #10'sheets=' + IntToStr(Length(Bk.S)) + #10'cell=' + Bk.Where +
+      #10'top=' + IntToStr(Bk.Top + 1) + #10'left=' + ColName(Bk.Left) + #10'celltext=' + Bk.Info.Text + #10'formula=' + Bk.Info.Formula +
+      #10'note=' + Bk.Info.Note + #10'link=' + Bk.Info.Link + #10'sums=' + Bk.Sums('cells', 'sum');
+  end;
+  if Mu <> nil then
+  begin
+    Result := Result + #10'song=' + Mu.Songs[Mu.At_].Path + #10'songs=' + IntToStr(Length(Mu.Songs)) + #10'playing=' + IntToStr(Ord(Mu.Playing)) +
+      #10'ended=' + IntToStr(Ord(Mu.Ended)) + #10'time=' + IntToStr(Trunc(Mu.Pos)) + #10'long=' + IntToStr(Trunc(Mu.Long)) + #10'volume=' + IntToStr(Mu.Volume) +
+      #10'order=' + MusOrders[Mu.Order] + #10'title=' + Mu.Shown(Mu.At_) + #10'by=' + Mu.By(Mu.At_) + #10'facts=' + Mu.Facts(Mu.At_) + #10'trouble=' + Mu.Problem +
+      #10'cover=' + IntToStr(Ord(MsCover <> nil)) + #10'choice=' + IntToStr(MsCur + 1);
+  end;
+  if (Screen = scPics) and (Pict <> nil) then
+  begin
+    Result := Result + #10'file=' + Pict.Doc.Path + #10'about=' + Pict.About + #10'at=' + IntToStr(Pict.At_ + 1) + '/' + IntToStr(Length(Pict.Files)) +
+      #10'zoom=' + IntToStr(Round(Pict.Scale * 100)) + #10'fit=' + IntToStr(Ord(Pict.Fit)) + #10'middle=' + IntToStr(Round(Pict.MidX)) + ',' + IntToStr(Round(Pict.MidY)) +
+      #10'modified=' + IntToStr(Ord(Pict.Dirty)) + #10'frame=' + IntToStr(Pict.Frame) + #10'work=' + IntToStr(Ord(Pict.Work)) +
+      #10'box=' + IntToStr(Pict.Box.X) + ',' + IntToStr(Pict.Box.Y) + ',' + IntToStr(Pict.Box.W) + ',' + IntToStr(Pict.Box.H) +
+      #10'light=' + IntToStr(Pict.Light[0]) + ',' + IntToStr(Pict.Light[1]) + ',' + IntToStr(Pict.Light[2]);
+    if PxBroken then Result := Result + #10'problem=' + Pict.Doc.Err;
+  end;
+  if Ov = ovHeads then
+    for I := 0 to High(PdHeads) do
+    begin
+      Result := Result + #10'choice=' + PdHeads[I].Title + ' ' + IntToStr(PdHeads[I].Page);
+      if PdHeads[I].Note <> '' then Result := Result + ' ' + PdHeads[I].Note;
+      if I = List then Result := Result + ' [here]';
+    end;
+  if PvBook <> nil then Result := Result + #10'sheetpreview=' + PvBook.S[PvBook.Cur].Name;
+  if PvPic.Pix <> nil then if PvSay <> '' then Result := Result + #10'picturepreview=' + PvSay else Result := Result + #10'pagepreview=' + IntToStr(PvPages);
+  if (Ml <> nil) and (Screen in [scMail, scWrite]) then
+  begin
+    Result := Result + #10'side=' + IntToStr(MlSide) + #10'problem=' + MlErr + #10'found=' + Ml.Query + #10'total=' + IntToStr(Ml.Total);
+    if Ml.Acc >= 0 then Result := Result + #10'account=' + Ml.Accounts[Ml.Acc].Id;
+    if Ml.Boxes <> nil then Result := Result + #10'mailbox=' + Ml.BoxTitle(Ml.Box) + #10'unread=' + IntToStr(Ml.Boxes[Ml.Box].Unread);
+    for I := 0 to High(Ml.Rows) do
+    begin
+      Result := Result + #10'mail=' + Ml.Rows[I].From + ': ' + Ml.Rows[I].Subject;
+      if not Ml.Rows[I].Seen then Result := Result + ' [new]';
+      if Ml.Rows[I].Flagged then Result := Result + ' [star]';
+      if Ml.Rows[I].Answered then Result := Result + ' [answered]';
+      if Ml.Rows[I].Files then Result := Result + ' [files]';
+      if Ml.Rows[I].Marked then Result := Result + ' [marked]';
+      if I = MlCur then Result := Result + ' [here]';
+    end;
+    if Ml.HasMsg then
+    begin
+      Result := Result + #10'subject=' + Ml.Msg.Subject + #10'from=' + Ml.Msg.From + #10'to=' + Ml.Msg.To_ + #10'cc=' + Ml.Msg.Cc + #10'link=';
+      if (MlSel >= 0) and (MlSel <= High(Ml.Page.Links)) then Result := Result + Ml.Page.Links[MlSel].Url;
+      for I := 0 to High(Ml.Msg.Files) do Result := Result + #10'attached=' + Ml.Msg.Files[I].Name;
+      for I := 0 to High(Ml.Page.Lines) do Result := Result + #10'text=' + Trim(Ml.Page.Lines[I].Text);
+    end;
+  end;
+  if Ov = ovBoxes then
+    for I := 0 to High(Bx) do
+    begin
+      Result := Result + #10'choice=' + BoxText(I);
+      if I = List then Result := Result + ' [here]';
+    end;
+  if Ov = ovAccount then
+    Result := Result + #10'field=' + AfNames[AfAt mod Length(AfNames)] + #10'error=' + AfErr + #10'guess=' + AfGuess[0] + ' ' + AfGuess[1] + #10'hint=' + AfHint;
+  if Screen = scWrite then
+  begin
+    Result := Result + #10'error=' + DrErr + #10'at=' + IntToStr(DrAt);
+    for I := 0 to 3 do Result := Result + #10 + LowerCase(DrNames[I]) + ':' + DrIn[I].Text;
+    for I := 0 to DrFileCount - 1 do Result := Result + #10'attach=' + NameOf(DrFileName(I));
+    for I := 0 to Doc.Count - 1 do Result := Result + #10'line=' + Doc.Lines[I];
+  end;
   Result := Result + #10;
 end;
 
-{ Steps: a key ("ctrl+f5"), text:..., click:X:Y, size:WxH, wait, shot:FILE, dump,
+{ Steps: a key ("ctrl+f5"), text:..., click:X:Y, drag:X:Y, size:WxH, wait, shot:FILE, dump,
   expect:LINE (a line of the dump) and absent:TEXT. }
 function TApp.Script(const L: TStrings_; From: Integer): Integer;
 var
@@ -1932,10 +2524,11 @@ begin
     E := Default(TEvent);
     case V of
       'text': begin E.Kind := evText; E.Text := A; Swallow := False; Event(E) end;
-      'click', 'dblclick', 'move':
+      'click', 'dblclick', 'move', 'drag':
         begin
           E.Kind := evDown; E.Button := 1; E.Clicks := 1 + Ord(V = 'dblclick');
           if V = 'move' then begin E.Kind := evMove; E.Button := 0 end;
+          if V = 'drag' then E.Kind := evMove;
           J := Pos(':', A);
           Val(Copy(A, 1, J - 1), E.X, Cd); Val(Copy(A, J + 1, 9), E.Y, Cd);
           Event(E);
@@ -1950,14 +2543,23 @@ begin
       'wait':
         begin
           T0 := NowMs;
-          while Busy and (NowMs - T0 < 30000) do begin Tick; Sleep(1) end;
+          repeat
+            while Busy and (NowMs - T0 < 30000) do begin Tick; Sleep(1) end;
+            { what is drawn may ask for more, such as the text of a message }
+            Repaint;
+          until not Busy or (NowMs - T0 >= 30000);
         end;
       'shot':
         begin
           Repaint;
           if not C.SavePng(A) then begin WriteLn('cannot write ', A); Exit(1) end;
         end;
-      'pause': begin Val(A, J, Cd); Sleep(J) end;
+      'pause':
+        begin
+          Val(A, J, Cd);
+          T0 := NowMs;
+          repeat Tick; Sleep(1) until NowMs - T0 >= J;
+        end;
       'dump': Write(Dump);
       'expect':
         if Pos(#10 + A + #10, #10 + Dump) = 0 then
@@ -2053,6 +2655,9 @@ begin
     SaveCfg;
     Result := 0;
   end;
+  Ml.Free;
+  Bk.Free; Pd.Free; Pict.Free;
+  PvBook.Free; PvPdf.Free; PvCd.Free; CdDoc.Free;
   Win.Free;
 end;
 

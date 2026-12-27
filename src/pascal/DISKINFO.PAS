@@ -465,7 +465,8 @@ begin
 
  L := 0;
  DosError := 0; Abort := Off;
- if Dir[Length(Dir)] <> '\' then Dir := Dir + '\';
+ if not (Dir[Length(Dir)] in ['\', '/']) then
+   Dir := Dir + {$IFDEF FPC}DirectorySeparator{$ELSE}'\'{$ENDIF};
  FindFirst(Dir+x_x, $3F xor VolumeID, SR);
  While (DOSError = 0) and not Abort do
  begin
@@ -474,7 +475,9 @@ begin
     Inc(NumFiles);
     if SR.Attr and Directory <> 0 then
       begin
-        if Recurse then
+        { a link may lead back to a folder above it }
+        if Recurse {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+           and not PlatIsReparseOrSymlink(Dir+SR.Name){$ENDIF} then
         begin
           Inc(L, Count_DirLen(Dir+SR.Name, True, ClusterLen, NumFiles));
           if Abort then Break;

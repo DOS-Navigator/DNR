@@ -41,7 +41,7 @@ OUT_BIN="${OUT_DIR}/dn-${TARGET_OS}-${TARGET_CPU}${EXE_EXT}"
 
 mkdir -p "$HOST_DIR" "$UNIT_DIR" "$OUT_DIR"
 
-# fd, TMSU and ExifTool, packed by tools/bundle/build.py, become part of the binary.
+# fd, TMSU, ExifTool, ELinks and Himalaya, packed by tools/bundle/build.py, become part of the binary.
 TOOLS_DIR="build/tools/${TARGET_OS}-${TARGET_CPU}"
 TOOLS_FLAGS=""
 if [ -f "${TOOLS_DIR}/fd.pak" ]; then
@@ -55,8 +55,14 @@ if [ -f "${TOOLS_DIR}/fd.pak" ]; then
     fi
     TOOLS_FLAGS="-dDN_TOOLS -Fo${TOOLS_DIR}"
 elif [ "${1:-}" != "resources" ]; then
-    echo "NOTE: ${TOOLS_DIR} is empty, so this dn will not carry fd, TMSU and ExifTool."
+    echo "NOTE: ${TOOLS_DIR} is empty, so this dn will not carry fd, TMSU, ExifTool, ELinks and Himalaya."
     echo "      tools/bundle/build.py makes them."
+fi
+# PDFium, from the same place, is linked in
+if [ -f "${TOOLS_DIR}/libdnrpdf.a" ]; then
+    TOOLS_FLAGS="${TOOLS_FLAGS} -dDN_PDF -Fl${TOOLS_DIR}"
+elif [ "${1:-}" != "resources" ]; then
+    echo "NOTE: ${TOOLS_DIR}/libdnrpdf.a is missing, so this dn will not show PDF documents."
 fi
 
 MACOS_FLAGS=""
@@ -107,9 +113,11 @@ echo "=== Host: ${HOST_OS}-${HOST_CPU} | Target: ${TARGET_OS}-${TARGET_CPU} | FP
 # so that several targets can be compiled at the same time.
 if [ -z "${KEEP_RESOURCES:-}" ]; then
 echo "=== [1/4] Building host resource & help compilers (RCP, TVHC, MKRES) ==="
+"$FPC" -O2 -Xs $MACOS_FLAGS -FU"$HOST_DIR" -o"${HOST_DIR}/mkres${HOST_EXT}" src/pascal/MKRES.PAS
+# RCP is compiled from the units of dn, and some of them need the fonts
+"./${HOST_DIR}/mkres${HOST_EXT}" --fonts RESOURCE/FONTS src/pascal/embedded_fonts.inc
 "$FPC" $FPC_COMMON -FU"$HOST_DIR" -o"${HOST_DIR}/rcp${HOST_EXT}" src/pascal/RCP.PAS
 "$FPC" $FPC_COMMON -FU"$HOST_DIR" -o"${HOST_DIR}/tvhc${HOST_EXT}" src/pascal/TVHC.PAS
-"$FPC" -O2 -Xs $MACOS_FLAGS -FU"$HOST_DIR" -o"${HOST_DIR}/mkres${HOST_EXT}" src/pascal/MKRES.PAS
 
 echo "=== [2/4] Compiling English & Russian resources (.DLG, .LNG, .HLP) ==="
 "./${HOST_DIR}/rcp${HOST_EXT}"
@@ -118,13 +126,12 @@ echo "=== [2/4] Compiling English & Russian resources (.DLG, .LNG, .HLP) ==="
 
 echo "=== [3/4] Embedding resources into monolithic Pascal include ==="
 "./${HOST_DIR}/mkres${HOST_EXT}" build src/pascal/embedded_resources.inc
-"./${HOST_DIR}/mkres${HOST_EXT}" --fonts RESOURCE/FONTS src/pascal/embedded_fonts.inc
 fi
 if [ "${1:-}" = "resources" ]; then exit 0; fi
 
 echo "=== [4/4] Compiling monolithic DOS Navigator (${OUT_BIN}) ==="
 # Free Pascal does not notice that a define changed
-rm -f "${UNIT_DIR}"/dngpak.*
+rm -f "${UNIT_DIR}"/dngpak.* "${UNIT_DIR}"/dngpdf.*
 "$CROSS_FPC" -T"$TARGET_OS" -P"$TARGET_CPU" $FPC_COMMON -dEMBED_RESOURCES $TOOLS_FLAGS $EXTRA_FPCFLAGS -FU"$UNIT_DIR" -o"$OUT_BIN" src/pascal/DN.PAS
 cp -f "$OUT_BIN" "build/dn${EXE_EXT}"
 

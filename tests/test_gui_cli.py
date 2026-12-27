@@ -7,20 +7,35 @@ a script, so this suite works on any OS, over ssh and in CI without a display.
 
   python tests/test_gui_cli.py [path/to/dn] [-v] [-k NAME]
 """
+import array
 import atexit
 import codecs
+import email
+import email.policy
+import http.server
 import json
 import os
+import random
 import re
 import shutil
+import signal
 import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import zlib
 from pathlib import Path
+
+import mailserver
+import offices
+import pdfs
+import pictures
+import programs
+import songs
+from pictures import BLACK, BLUE, GREEN, RED, WHITE
 
 ROOT = Path(__file__).resolve().parents[1]
 WIN = os.name == "nt"
@@ -30,6 +45,8 @@ os.environ.pop("TMSU_DB", None)
 # dn unpacks the programs it carries here instead of in the user's own cache
 CACHE = tempfile.mkdtemp(prefix="dnr-cache-")
 os.environ["LOCALAPPDATA" if WIN else "XDG_CACHE_HOME"] = CACHE
+# and settings are not mixed with the user's either
+os.environ["APPDATA" if WIN else "XDG_CONFIG_HOME"] = os.path.join(CACHE, "config")
 atexit.register(shutil.rmtree, CACHE, ignore_errors=True)
 
 
@@ -98,7 +115,7 @@ class Tools(Case):
     TOOL = ""
 
     def setUp(self):
-        if not carried(self.TOOL):
+        if self.TOOL and not carried(self.TOOL):
             self.skipTest("this dn was built without " + self.TOOL)
         super().setUp()
         for n in ("-dash.png", HARD, "plain.png"):
@@ -122,7 +139,9 @@ class Tools(Case):
         return p.stdout.decode("utf-8")
 
     def title(self, path):
-        return json.loads(self.exif("-j", "-Title", self.l / path))[0].get("Title", "")
+        # nothing comes back in the moment in which the file is replaced
+        said = self.exif("-j", "-Title", self.l / path)
+        return json.loads(said)[0].get("Title", "") if said.strip() else None
 
 
 class Tags(Tools):
@@ -208,7 +227,7 @@ class Unpacking(Tools):
     TOOL = "fd"
 
     def cached(self, tool):
-        return next((self.tmp / "cache").rglob(tool + "-*"))
+        return next(d for d in (self.tmp / "cache").rglob(tool + "-*") if "." not in d.name)
 
     def search(self, cache=None):
         env = dict(os.environ, **{"LOCALAPPDATA" if WIN else "XDG_CACHE_HOME": str(cache or self.tmp / "cache")})
@@ -224,6 +243,33 @@ class Unpacking(Tools):
         self.search()
         self.assertEqual((self.cached("fd") / exe.name).read_bytes(), good)
 
+    @unittest.skipIf(WIN, "needs signals")
+    def test_several_at_once(self):
+        """One dn is held up while it clears a damaged copy away. It must not delete the good one that another
+        dn puts there meanwhile."""
+        env = dict(os.environ, XDG_CACHE_HOME=str(self.tmp / "cache"))
+        run = lambda: subprocess.Popen([str(DN), "--unpack-tools"], env=env)
+        run().wait(60)
+        exe = self.cached("fd") / "fd"
+        good, files = exe.read_bytes(), len(os.listdir(exe.parent))
+
+        def there():
+            try:
+                return len(os.listdir(exe.parent))
+            except FileNotFoundError:
+                return 0
+        for _ in range(12):
+            exe.write_bytes(good[:1000])
+            slow = run()
+            while slow.poll() is None and there() == files:
+                pass
+            if slow.poll() is None:
+                slow.send_signal(signal.SIGSTOP)
+                run().wait(60)
+                slow.send_signal(signal.SIGCONT)
+            slow.wait(60)
+            self.assertTrue(exe.exists() and exe.read_bytes() == good, "the good copy is gone")
+        self.assertEqual([d.name for d in exe.parent.parent.iterdir() if "." in d.name], [], "something was left behind")
     def test_works_when_the_cache_cannot_be_used(self):
         (self.tmp / "file").write_text("not a folder")
         self.search(self.tmp / "file")
@@ -256,7 +302,11 @@ class Start(Case):
         for s in ("Inter Project", "Adobe", "Noto Project", "SIL OPEN FONT LICENSE Version 1.1", "DISCLAIMER"):
             self.assertIn(s, out)
         if carried("fd"):
-            for s in ("sharkdp/fd", "Foadsf/TMSU", "exiftool.org", "GNU GENERAL PUBLIC LICENSE", "Artistic"):
+            for s in ("sharkdp/fd", "Foadsf/TMSU", "exiftool.org", "rkd77/elinks", "Mbed TLS", "GNU GENERAL PUBLIC LICENSE", "Artistic",
+                      "pimalaya/himalaya", "rustls"):
+                self.assertIn(s, out)
+        if "PDFium" in out or os.environ.get("DNR_REQUIRE_TOOLS"):
+            for s in ("pdfium.googlesource.com", "FreeType", "Little CMS", "Anti-Grain Geometry"):
                 self.assertIn(s, out)
 
     def test_selftest_keys_and_contrast(self):
@@ -632,9 +682,9 @@ class Editor(Case):
         (self.l / "f.txt").write_text("mine")
         # the change must come from outside while the editor is open
         p = subprocess.Popen([str(DN), "--gui", "--headless", "900x600", str(self.l), str(self.r), "--script",
-                              "down", "f4", "text:X", "pause:1200", "f2", "expect:overlay=confirm", "enter",
+                              "down", "f4", "text:X", "pause:4000", "f2", "expect:overlay=confirm", "enter",
                               "expect:modified=1", "f2", "r", "expect:modified=0"], stdout=subprocess.PIPE)
-        time.sleep(0.6)
+        time.sleep(2)
         (self.l / "f.txt").write_text("somebody else")
         out = p.communicate(timeout=30)[0]
         self.assertEqual(p.returncode, 0, out)
@@ -743,21 +793,665 @@ class GuiMeta(Tools):
         self.assertIn("Title=Seen", d.get("peek", []))
 
 
+PAGE = """<html><head><meta charset="utf-8"><title>Harbour guide</title></head><body><h1>Harbour guide</h1>
+<p>See the <a href="sub/two.html">tide tables</a> or the <a href="#fees">fees</a>, <a href="mailto:x@example.com">write</a>.
+<table border=1><tr><td>\u00e9t\u00e9</td><td>4 m</td></tr></table>""" + "<p>line" * 80 + """
+<h2 id=fees>Fees</h2><form><input name=q></form></body></html>"""
+
+
+class Pages(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        self.server.seen.append((self.path, self.headers.get("Cookie")))
+        self.send_response({"/moved": 302, "/gone": 404}.get(self.path, 200))
+        self.send_header("Location", "/end")
+        self.send_header("Set-Cookie", "a=b")
+        self.send_header("Content-Type", "application/zip" if self.path == "/zip" else "text/html; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(("<title>Page %s</title><a href='%s'>secret</a> <a href='/zip'>a file</a> "
+                          "\u041f\u0440\u0438\u0432\u0435\u0442" % (self.path, Path(__file__).as_uri())).encode("utf-8"))
+
+
+class Site:
+    """with Site() as site: a web server on this computer that notes what was asked for"""
+
+    def __init__(self):
+        self.s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Pages)
+        self.seen = self.s.seen = []
+        self.host = "127.0.0.1:%d" % self.s.server_port
+
+    def __enter__(self):
+        threading.Thread(target=self.s.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *a):
+        self.s.shutdown()
+        self.s.server_close()
+
+
+class GuiWeb(Tools):
+    TOOL = "elinks"
+
+    def setUp(self):
+        super().setUp()
+        (self.l / HARD).unlink()        # so that the page is the last one
+        self.page = self.l / "z \u00e9 #1%.html"
+        self.page.write_text(PAGE, encoding="utf-8")
+        (self.l / "sub").mkdir()
+        (self.l / "sub" / "two.html").write_text("<title>Tide tables</title>High water at noon", encoding="utf-8")
+
+    def web(self, *steps):
+        return self.gui("end", "ctrl+e", "wait", "expect:title=Harbour guide", *steps)
+
+    def ask(self, address, *steps):
+        """From the first entry, which is not a page"""
+        return self.gui("ctrl+f12", "text:" + address, "enter", "wait", *steps)
+
+    def test_page_from_the_panel(self):
+        s = self.web()
+        self.assertEqual((s["screen"], s["url"], s["links"], s["form"]), (["web"], [self.page.as_uri()], ["3"], ["1"]))
+        self.assertIn("See the tide tables or the fees, write.", s["text"])
+        self.assertTrue(any("\u00e9t\u00e9" in x and "4 m" in x for x in s["text"]))
+        self.assertEqual(self.web("esc")["screen"], ["panels"])
+
+    def test_links_and_the_way_back(self):
+        s = self.web("tab", "expect:link=tide tables", "enter", "wait", "expect:title=Tide tables", "back", "wait",
+                     "expect:title=Harbour guide", "expect:link=tide tables", "tab", "expect:link=fees", "enter")
+        self.assertGreater(int(s["top"][0]), 20, "at the place the link names")
+        s = self.web("tab", "tab", "enter", "alt+left", "expect:link=fees", "alt+right")
+        self.assertGreater(int(s["top"][0]), 20)
+
+    def test_what_a_link_may_not_do(self):
+        s = self.web("shift+tab", "expect:link=write", "enter")
+        self.assertIn("do not work here", s["message"][0])
+        with Site() as site:
+            s = self.ask(site.host, "tab", "expect:link=secret", "enter", "wait")
+        self.assertIn("may not open files", s["message"][0])
+        self.assertEqual(s["title"], ["Page /"])
+
+    def test_address(self):
+        with Site() as site:
+            s = self.ask(site.host + "/moved", "f5", "wait")
+            self.assertEqual((s["title"], s["url"]), (["Page /end"], ["http://%s/end" % site.host]))
+            self.assertIn("\u041f\u0440\u0438\u0432\u0435\u0442", s["text"][-1])
+            self.assertEqual(self.ask(site.host + "/gone")["title"], ["Page /gone"])
+            self.assertIn("application/zip", self.ask(site.host + "/zip")["problem"][0])
+        self.assertEqual([c for p, c in site.seen if p == "/moved"], [None, None], "cookies are not kept")
+        self.assertIn("refused", self.ask(site.host)["problem"][0].lower())
+        self.assertEqual(self.gui("ctrl+f12", "text:javascript:x", "enter")["overlay"], ["prompt"])
+
+    def test_find(self):
+        self.assertGreater(int(self.web("f7", "text:FEES", "enter", "shift+f7")["top"][0]), 20)
+        self.assertIn("not found", self.web("f7", "text:zebra", "enter")["message"][0])
+
+
+class Mail(Tools):
+    """The mail of Anna in a folder, and a server that takes what Anna sends. Nothing leaves this computer,
+    and the password store of the system is left alone."""
+    TOOL = "himalaya"
+    PW = mailserver.PASSWORD
+    NAMES = [m["Subject"].replace("\u202e", "") for m in mailserver.letters()]
+
+    def setUp(self):
+        super().setUp()
+        for f in self.l.iterdir():
+            f.unlink()
+        (self.l / "chart north.txt").write_bytes(b"north\n")
+        (self.l / "log.csv").write_bytes(b"1;2\n")
+        cfg = self.tmp / "cfg"
+        self.set("APPDATA" if WIN else "XDG_CONFIG_HOME", str(cfg))
+        self.set("DNR_KEYRING", "off")
+        self.cfg = cfg / ("DNR" if WIN else "dnr") / "mail"
+        self.cfg.mkdir(parents=True)
+        self.open_()
+
+    def set(self, k, v):
+        old = os.environ.get(k)
+        os.environ[k] = v
+        self.addCleanup(lambda: os.environ.pop(k) if old is None else os.environ.__setitem__(k, old))
+
+    def open_(self):
+        c = mailserver.certificate(self.tmp / "cert")
+        if not c:
+            self.assertFalse(os.environ.get("DNR_REQUIRE_TOOLS"), "openssl is missing")
+            self.skipTest("needs openssl")
+        self.post = self.tmp / "post"
+        mailserver.maildir(self.post, mailserver.letters())
+        self.smtp = mailserver.Smtp(*c)
+        self.addCleanup(self.smtp.close)
+        self.account(self.post, c[0])
+
+    def account(self, incoming, cert):
+        (self.cfg / "accounts.ini").write_text(
+            "[account]\nemail=%s\nname=Anna Berg\nincoming=%s\noutgoing=localhost:%d\ncertificate=%s\n"
+            % (mailserver.USER, incoming, self.smtp.port, cert), encoding="utf-8")
+
+    def sent(self, i=-1):
+        """(sender, recipients, the message)"""
+        a, b, raw = self.smtp.got[i]
+        return a, b, email.message_from_bytes(raw, policy=email.policy.default)
+
+    def nothing_left(self):
+        """Neither letters nor the password stay behind in the folder of the settings"""
+        self.assertEqual([x.name for x in self.cfg.iterdir()], ["accounts.ini"])
+        self.assertNotIn(self.PW, (self.cfg / "accounts.ini").read_text(encoding="utf-8"))
+
+
+class GuiMail(Mail):
+    def mail(self, *steps, **kw):
+        return self.gui("f11", "wait", "expect:overlay=prompt", "text:" + self.PW, "enter", "wait",
+                        "expect:screen=mail", "expect:problem=", *steps, **kw)
+
+    def here(self, s):
+        return [x.split(": ", 1)[1].split(" [")[0] for x in s["mail"] if x.endswith("[here]")]
+
+    def test_list_and_messages(self):
+        s = self.mail("enter", "wait", "expect:subject=Berth for the weekend", "tab")
+        self.assertEqual((s["total"], s["mailbox"]), (["67"], ["Inbox"]))
+        self.assertEqual(sum("[new]" in x for x in s["mail"]), 2)
+        self.assertEqual([x.split(": ", 1)[1].split(" [")[0] for x in s["mail"]][:7], self.NAMES[:7])
+        self.assertIn("Berth 14 on the north pier is free from Friday. The depth is 4.5 m.", s["text"])
+        self.assertEqual(s["link"], ["https://harbour.example/berths?pier=north&n=14"])
+        self.assertEqual(self.mail("esc")["screen"], ["panels"])
+        self.nothing_left()
+        s = self.mail("down", "down", "down", "enter", "wait")
+        self.assertIn("Winter storage", s["text"])
+        self.assertNotIn("color", " ".join(s["text"]))
+        s = self.mail("down", "down", "down", "down", "down", "enter", "wait")
+        self.assertEqual(s["text"][0], "This has ]0;a new title and [2J control characters.")
+        self.assertEqual(self.here(self.mail("end")), ["Logbook entry 59"])
+
+    def test_save_files(self):
+        self.mail("down", "f5", "wait")
+        self.assertEqual((self.l / "tides december.csv").read_bytes(), b"day;high\n1;06:12\n")
+        self.assertEqual((self.l / "m\u00f6we & co.bin").read_bytes(), bytes(range(256)))
+        before = set(self.names(self.l))
+        # names that would leave the folder, are devices or streams in Windows, or are there twice
+        self.mail(*["down"] * 6, "f5", "wait")
+        new = [self.l / n for n in set(self.names(self.l)) - before]
+        self.assertEqual(sorted(f.read_bytes()[:4] for f in new), sorted([b"up", b"con", b"stre", b"anot", b"\xff\xd8\xff\xe0"]), new)
+        self.assertEqual(self.names(self.tmp), ["cert", "cfg", "left", "post", "right"])
+
+    def test_reply(self):
+        self.smtp.refuse = lambda a: a.startswith("office")
+        s = self.mail("f4", "wait", "expect:screen=write", "expect:subject:Re: Berth for the weekend",
+                      "text:Yes, with \u20ac 20 and a gr\u00fc\u00df.", "f9", "wait")
+        self.assertEqual(s["screen"], ["write"], "what was refused is still there")
+        self.assertIn("no such mailbox", s["error"][0])
+        self.assertEqual(self.smtp.got, [])
+        self.smtp.refuse = lambda a: False
+        s = self.mail("f4", "wait", "text:Yes, with \u20ac 20 and a gr\u00fc\u00df.", "ctrl+enter", "wait")
+        self.assertIn("[answered]", s["mail"][0])
+        a, to, m = self.sent()
+        self.assertEqual((a, to), (mailserver.USER, ["office@harbour.example"]))
+        self.assertEqual((m["From"], m["In-Reply-To"], m["References"]), ("Anna Berg <anna@example.org>", "<m0@example.org>", "<m0@example.org>"))
+        text = m.get_body().get_content().replace("\r", "")
+        self.assertTrue(text.startswith("Yes, with \u20ac 20 and a gr\u00fc\u00df."), text)
+        self.assertIn("\n> Berth 14 on the north pier", text)
+        self.assertIn("\n>> We arrive late.", text)
+        self.assertEqual(self.mail("alt+f1", "text:s", "enter", "wait")["mailbox"], ["Sent"])
+        self.nothing_left()
+
+    def test_forward_with_its_files(self):
+        self.mail("down", "f2", "wait", "expect:attach=tides december.csv", "text:bob@example.org", "f9", "wait", "expect:screen=mail")
+        m = self.sent()[2]
+        self.assertEqual({p.get_filename(): p.get_content() for p in m.iter_attachments()},
+                         {"tides december.csv": b"day;high\n1;06:12\n", "m\u00f6we & co.bin": bytes(range(256))})
+        self.assertIn("The tables are attached.", m.get_body().get_content())
+
+    def test_send_files_and_go_on_with_a_draft(self):
+        s = self.gui("space", "ctrl+p", "text:files by mail", "enter", "wait", "text:" + self.PW, "enter", "wait", "expect:screen=write",
+                     "expect:attach=chart north.txt", "text:marit@example.net", "tab", "tab", "text:secret@example.net", "tab",
+                     "text:Charts, \u00e9t\u00e9", "tab", "text:Two lines\n", "f2", "wait", "expect:screen=mail")
+        self.assertEqual(self.smtp.got, [])
+        s = self.mail("alt+f1", "text:d", "enter", "wait", "expect:mailbox=Drafts", "f4", "wait", "expect:screen=write",
+                      "expect:bcc:secret@example.net", "expect:attach=chart north.txt", "text:First. ", "f9", "wait")
+        self.assertEqual(s["total"], ["0"], "a draft that is sent is no draft")
+        a, to, m = self.sent()
+        self.assertEqual(sorted(to), ["marit@example.net", "secret@example.net"])
+        self.assertEqual((m["Bcc"], m["Subject"]), (None, "Charts, \u00e9t\u00e9"))
+        self.assertEqual(m.get_body().get_content().replace("\r", "").strip(), "First. Two lines")
+        self.assertEqual([p.get_filename() for p in m.iter_attachments()], ["chart north.txt"])
+        self.nothing_left()
+
+    def test_leaving_asks(self):
+        s = self.mail("ctrl+n", "text:a@example.org", "esc")
+        self.assertEqual((s["screen"], s["overlay"]), (["write"], ["confirm"]))
+        self.assertEqual(self.mail("ctrl+n", "esc")["screen"], ["mail"], "nothing was written")
+
+    def test_mark_move_delete(self):
+        s = self.mail("space", "space", "f6", "text:a", "enter", "wait", "expect:total=65", "ctrl+d", "wait", "f8", "wait",
+                      "expect:total=64", "alt+f1", "text:t", "enter", "wait")
+        self.assertEqual((s["mailbox"], [self.here(s), s["total"]]), (["Trash"], [[self.NAMES[2]], ["1"]]))
+        s = self.mail("alt+f1", "text:t", "enter", "wait", "f8")
+        self.assertEqual((s["overlay"], s["total"]), (["confirm"], ["1"]), "this cannot be undone, so it is asked")
+        s = self.mail("alt+f1", "text:a", "enter", "wait")
+        self.assertEqual((s["mailbox"], s["total"]), (["Archive"], ["2"]))
+
+    def test_flags_and_find(self):
+        s = self.mail("ctrl+d", "ctrl+u", "wait", "f7", "text:subject:Newsletter", "enter", "wait")
+        self.assertEqual((len(s["mail"]), self.here(s)), (1, ["Newsletter: winter storage"]))
+        s = self.mail()
+        self.assertIn("[star]", s["mail"][0])
+        self.assertNotIn("[new]", s["mail"][0])
+        self.assertEqual(self.mail("f7", "text:zebra", "enter", "wait").get("mail", []), [])
+
+    def test_a_wrong_password(self):
+        s = self.gui("f11", "wait", "text:wrong", "enter", "wait", "ctrl+n", "text:a@example.org", "tab", "tab", "tab", "text:x", "f9", "wait")
+        self.assertEqual((s["screen"], s["overlay"], self.smtp.got), (["write"], ["prompt"], []))
+
+    def test_account_form(self):
+        (self.cfg / "accounts.ini").unlink()
+        s = self.gui("f11", "wait", "expect:overlay=account", "text:Bo", "tab", "text:bo@gmail.com", "tab")
+        self.assertEqual(s["guess"], ["imap.gmail.com smtp.gmail.com"])
+        s = self.gui("f11", "wait", "text:Bo", "tab", "text:bo@example.org", "tab", "text:" + self.PW, "tab", "ctrl+a", "text:/no/such folder", "enter")
+        self.assertIn("There is no folder", s["error"][0])
+        s = self.gui("f11", "wait", "text:Bo", "tab", "text:bo@example.org", "tab", "text:" + self.PW, "tab", "ctrl+a",
+                     "text:" + str(self.post), "enter", "wait")
+        self.assertEqual((s["screen"], s["account"]), (["mail"], ["bo@example.org"]))
+        self.nothing_left()
+
+    def test_certificate_is_checked(self):
+        f = self.cfg / "accounts.ini"
+        f.write_text(re.sub("certificate=.*", "", f.read_text()))
+        s = self.mail("ctrl+n", "text:a@example.org", "tab", "tab", "tab", "text:x", "f9", "wait")
+        self.assertIn("certificate", s["error"][0])
+        self.assertEqual(self.smtp.got, [])
+
+    @unittest.skipUnless(WIN and os.environ.get("DNR_TEST_KEYRING"), "writes to the password store of Windows")
+    def test_password_store(self):
+        me = "dnr-test-%d@example.org" % os.getpid()
+        (self.cfg / "accounts.ini").unlink()
+        os.environ["DNR_KEYRING"] = "on"
+        import ctypes
+        forget = ctypes.windll.advapi32.CredDeleteW
+        self.addCleanup(forget, "DOS Navigator mail: " + me, 1, 0)
+        form = ("f11", "wait", "text:Bo", "tab", "text:" + me, "tab", "text:" + self.PW, "tab", "ctrl+a", "text:" + str(self.post), "tab", "ctrl+a",
+                "text:localhost:%d" % self.smtp.port, "enter", "wait")
+        self.assertEqual(self.gui(*form)["overlay"], ["none"])
+        s = self.gui("f11", "wait")
+        self.assertEqual((s["overlay"], s["account"]), (["none"], [me]), "it does not ask again")
+        self.nothing_left()
+
+
+@unittest.skipUnless(mailserver.Imap.program, "needs Dovecot")
+class GuiImap(GuiMail):
+    """The same with a real server"""
+
+    def open_(self):
+        imap = mailserver.Imap(self.tmp / "post", mailserver.letters())
+        self.addCleanup(imap.close)
+        self.smtp = mailserver.Smtp(imap.cert, imap.key)
+        self.addCleanup(self.smtp.close)
+        self.post, self.imap = "localhost:%d" % imap.port, imap
+        self.account(self.post, imap.cert)
+        (self.tmp / "cert").mkdir()     # what the other class has, too
+
+    def test_a_wrong_password(self):
+        s = self.gui("f11", "wait", "text:wrong", "enter", "wait")
+        self.assertEqual((s["screen"], s["overlay"], s.get("mail", [])), (["mail"], ["prompt"], []))
+
+    def test_certificate_is_checked(self):
+        f = self.cfg / "accounts.ini"
+        f.write_text(re.sub("certificate=.*", "", f.read_text()))
+        s = self.gui("f11", "wait", "text:" + self.PW, "enter", "wait")
+        self.assertIn("certificate", s["problem"][0])
+        self.assertNotIn("Login", self.imap.log().split("method=PLAIN")[-1])
+
+    def test_account_form(self):
+        pass        # there is no server for Bo
+
+
+class Engine:
+    """Talks to the part of dn that reads and changes PDF documents, see tools/bundle/pdfium/dnrpdf.cc."""
+
+    def __init__(self, path=None):
+        self.words_out = tempfile.TemporaryFile()
+        self.p = subprocess.Popen([str(DN), "--pdf-engine"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.words_out)
+        if path:
+            self.ask("open", path)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        self.p.stdin.close()
+        self.p.wait(30)
+        self.p.stdout.close()
+        self.words_out.close()
+
+    def send(self, *a):
+        """(did it work, what it said)"""
+        a = [str(x).replace("%", "%25").replace("\t", "%09").replace("\n", "%0A") for x in a]
+        self.p.stdin.write("\t".join(a).encode("utf-8") + b"\n")
+        self.p.stdin.flush()
+        head = self.p.stdout.readline().split()
+        if len(head) != 2:
+            code = self.p.wait(30)
+            self.words_out.seek(0)
+            raise AssertionError("the engine ended with %s at %s: %s" % (code, a[0], self.words_out.read()[-600:].decode("utf-8", "replace")))
+        kind, size = head
+        return kind == b"ok", self.p.stdout.read(int(size))
+
+    def ask(self, *a):
+        good, r = self.send(*a)
+        assert good, (a, r)
+        return r
+
+    def words(self, page):
+        return re.sub(rb"\x1b(\]8;;.*?\x1b\\\\|\[\d*m)", b"", self.ask("text", page, 80, 0)).decode("utf-8")
+
+    def pages(self):
+        n = int(re.search(rb"(?m)^pages (\d+)", self.ask("state")).group(1))
+        return [self.words(i + 1).split("\n")[0] for i in range(n)]
+
+
+class Pdf(Case):
+    """report.pdf has four pages: a report, figures, a wide page, and one that is only a picture."""
+
+    def setUp(self):
+        super().setUp()
+        if "PDFium" not in subprocess.run([str(DN), "--licenses"], capture_output=True, timeout=60).stdout.decode("utf-8", "replace"):
+            self.assertFalse(os.environ.get("DNR_REQUIRE_TOOLS"), "this dn does not read PDF documents")
+            self.skipTest("this dn was built without PDFium")
+        self.f = self.l / "report.pdf"
+        self.f.write_bytes(pdfs.report())
+
+    def pages(self, path):
+        with Engine(path) as e:
+            return e.pages()
+
+    ALL = ["Harbour report", "Figures", "Tide tables", ""]
+
+
+class PdfEngine(Pdf):
+    def test_what_is_on_the_pages(self):
+        with Engine(self.f) as e:
+            self.assertEqual(e.pages(), self.ALL)
+            self.assertEqual(e.ask("sizes", 1, 4), b"595 842\n595 842\n842 595\n595 842\n")
+            self.assertEqual(e.ask("outline").decode().splitlines(), ["0 1 Report", "0 2 Figures", "0 3 Tides"])
+            self.assertIn("February  9  2950", e.words(2))
+            self.assertRegex(e.ask("text", 2, 90, 1).decode(), r"February {5,}9 {5,}2950")
+            links = [x.split(b" ", 4)[4] for x in e.ask("links", 1).splitlines()]
+            self.assertTrue(links[0].startswith(b"#3") and links[1] == b"https://example.org/", links)
+            self.assertTrue(e.ask("find", 1, 1, 9, "FEBRUARY").startswith(b"page 2\n"))
+            self.assertEqual(e.ask("find", 1, 1, 9, "nowhere").strip(), b"none")
+            head, _, pix = e.ask("render", 4, 1000, 0, 0, 0, 0, 0).partition(b"\n")
+            self.assertEqual((head, len(pix)), (b"595 842", 595 * 842 * 4))
+            b, g, red, _ = pix[(200 * 595 + 200) * 4:][:4]
+            self.assertTrue(abs(red - 25) < 3 and abs(g - 102) < 3 and abs(b - 204) < 3, (red, g, b))
+            self.assertEqual(pix[:3], b"\xff\xff\xff")
+
+    def test_change_undo_save(self):
+        (self.l / "dot.png").write_bytes(png())
+        out = self.r / "n\u00e9w % 1.pdf"
+        with Engine(self.f) as e:
+            e.ask("order", "4,2-3")
+            e.ask("rotate", "2", 90)
+            self.assertEqual(e.pages(), ["", "Figures", "Tide tables"], "the text of a turned page is read as if it stood")
+            e.ask("insert", 2, self.l / "dot.png", "")
+            e.ask("insert", 1, self.f, "")
+            self.assertEqual(e.pages(), self.ALL + ["", "", "Figures", "Tide tables"])
+            e.ask("undo")
+            e.ask("undo")
+            e.ask("redo")
+            e.ask("save", out)
+            e.ask("extract", "3-4", self.r / "part.pdf")
+        self.assertEqual(self.pages(out), ["", "", "Figures", "Tide tables"])
+        self.assertEqual(self.pages(self.r / "part.pdf"), ["Figures", "Tide tables"])
+        self.assertNotIn(b"Harbour report)", out.read_bytes(), "the deleted page is still in the file")
+        with Engine(out) as e:
+            self.assertEqual(e.ask("sizes", 3, 1), b"842 595\n")
+
+    def test_protection(self):
+        f = self.l / "locked.pdf"
+        f.write_bytes(pdfs.report(lock=pdfs.Lock("sesame", "owner", -4)))
+        with Engine() as e:
+            self.assertEqual(e.ask("open", f).strip(), b"pass 1")
+            self.assertFalse(e.send("pages", 1)[0])
+            self.assertFalse(e.send("pass", "sesam")[0])
+            e.ask("pass", "sesame")
+            self.assertEqual(e.pages(), self.ALL)
+            e.ask("order", "2")
+            e.ask("save", self.r / "still.pdf")
+            self.assertEqual(e.ask("open", self.r / "still.pdf").strip(), b"pass 1", "saving took the password off")
+        f.write_bytes(pdfs.report(lock=pdfs.Lock("", "owner", -4 & ~8 & ~1024)))
+        with Engine(f) as e:
+            self.assertEqual(e.pages(), self.ALL)
+            self.assertIn(b"edit 0", e.ask("state"))
+
+    def test_damaged_files(self):
+        """Whatever a file holds, dn says so or shows something, and goes on."""
+        good = self.f.read_bytes()
+        for i, data in enumerate((b"", b"%PDF-1.4\n", b"no pdf at all", good[:len(good) // 2], good.replace(b"/Kids[14", b"/Kids[ 2"),
+                                  good.replace(b"stream\n", b"stream\n\xff\xfe"), good[:-40], good.replace(b"0 obj", b"9 obj"))):
+            f = self.l / f"bad{i}.pdf"
+            f.write_bytes(data)
+            with Engine() as e:
+                if e.send("open", f)[0]:
+                    for page in (1, 2, 3, 4):
+                        e.send("render", page, 500, 0, 0, 0, 0, 0)
+                        e.send("text", page, 80, 0)
+                e.ask("open", self.f)
+                self.assertEqual(e.pages(), self.ALL)
+
+
+class GuiPdf(Pdf):
+    def pdf(self, *steps, key="f3", **kw):
+        return self.gui("text:report", key, "wait", "expect:screen=pdf", *steps, **kw)
+
+    def test_read_find_follow(self):
+        s = self.pdf("f7", "text:february", "enter", "wait", "expect:at=2", "alt+f1", "expect:overlay=heads", "down", "enter", "wait",
+                     "expect:at=3", "home", "tab", "tab", "wait", "dump", "shift+tab", "wait", "enter", "wait")
+        self.assertEqual(s["hit"][-1].split("/")[0], "2:1")
+        self.assertIn("https://example.org/", s["link"])
+        self.assertEqual(s["at"][-1], "3", "the link to page 3")
+        self.assertEqual(self.pdf("ctrl+l", "text:9", "enter", "expect:overlay=prompt", "ctrl+a", "text:4", "enter", "wait")["at"], ["4"])
+
+    def test_mark_turn_delete_save(self):
+        s = self.pdf("text:+", "text:1, 3-", "enter", "ctrl+right", "wait", "dump", "f8", "wait", "expect:pages=1", "ctrl+z", "wait",
+                     "expect:pages=4", "ctrl+a", "f8", "wait", "expect:pages=4", "ctrl+shift+a", "home", "right", "f8", "wait", "f2", "wait", key="f4")
+        self.assertEqual(s["chosen"][0], "1,3-4")
+        self.assertEqual((s["changed"][-1], s["pages"][-1]), ("0", "3"))
+        self.assertEqual(self.pages(self.f), ["Harbour report", "Tide tables", ""])
+        with Engine(self.f) as e:
+            self.assertEqual(e.ask("sizes", 1, 3), b"842 595\n595 842\n842 595\n")
+        self.assertEqual(self.names(self.l), ["report.pdf"], "a helper file stayed behind")
+
+    def test_move_and_copy_out(self):
+        self.pdf("end", "space", "f6", "text:1", "enter", "wait", "home", "space", "space", "f5", "ctrl+a", "text:two", "enter", "wait",
+                 "shift+f2", "ctrl+a", "text:moved.pdf", "enter", "wait", key="f4")
+        self.assertEqual(self.pages(self.l / "moved.pdf"), ["", "Harbour report", "Figures", "Tide tables"])
+        self.assertEqual(self.pages(self.f), self.ALL)
+        self.assertEqual(self.pages(self.l / "two.pdf"), ["", "Harbour report"])
+
+    def test_leaving_asks(self):
+        was = self.f.read_bytes()
+        self.assertEqual(self.pdf("f8", "wait", "f3", "expect:overlay=confirm", "text:d", key="f4")["screen"], ["panels"])
+        self.assertEqual(self.f.read_bytes(), was)
+        self.pdf("f8", "wait", "f3", "expect:overlay=confirm", "enter", "wait", "expect:screen=panels", key="f4")
+        self.assertEqual(self.pages(self.f), self.ALL[1:])
+
+    def test_password(self):
+        self.f.write_bytes(pdfs.report(lock=pdfs.Lock("sesame", "owner", -4)))
+        s = self.gui("text:report", "f3", "wait", "expect:overlay=prompt", "text:open", "enter", "wait", "expect:overlay=prompt",
+                     "text:sesame", "enter", "wait", "expect:overlay=none")
+        self.assertEqual((s["screen"][-1], s["pages"][-1]), ("pdf", "4"))
+
+    def test_signed(self):
+        self.f.write_bytes(pdfs.report(signed=True))
+        was = self.f.read_bytes()
+        self.pdf("f8", "wait", "f2", "expect:overlay=confirm", "esc", "expect:changed=1", "f2", "expect:overlay=confirm", "enter",
+                 "expect:overlay=prompt", "ctrl+a", "text:copy.pdf", "enter", "wait", key="f4")
+        self.assertEqual(self.f.read_bytes(), was)
+        self.assertEqual(self.pages(self.l / "copy.pdf"), self.ALL[1:])
+
+    def test_join_and_add(self):
+        (self.l / "a.png").write_bytes(png())
+        (self.l / "z.txt").write_text("no")
+        s = self.gui("ctrl+a", "ctrl+p", "text:join into", "enter", "wait", "expect:overlay=errors", "dump", "esc", "f2", "enter", "wait")
+        self.assertTrue(any("z.txt" in x for x in s["problem"]), s)
+        self.assertEqual(self.pages(self.l / "Joined.pdf"), [""] + self.ALL)
+        self.pdf("end", "shift+f5", "ctrl+a", "text:a.png", "enter", "wait", "f2", "wait", key="f4")
+        self.assertEqual(len(self.pages(self.f)), 5)
+
+    def test_not_a_pdf(self):
+        self.f.write_bytes(b"no pdf at all")
+        s = self.gui("text:report", "f3", "wait")
+        self.assertNotEqual(s["screen"], ["pdf"])
+        self.assertIn("plain bytes", s["message"][-1])
+
+
+class Office(Case):
+    """The same few things in Word, Excel and PowerPoint files, made by offices.py."""
+
+    def setUp(self):
+        super().setUp()
+        if "office_oxide" not in subprocess.run([str(DN), "--licenses"], capture_output=True, timeout=60).stdout.decode("utf-8", "replace"):
+            self.assertFalse(os.environ.get("DNR_REQUIRE_TOOLS"), "this dn does not read Office files")
+            self.skipTest("this dn was built without office_oxide")
+
+    def put(self, name):
+        kind = name.rpartition(".")[2]
+        data = {"docx": lambda: offices.docx(png()), "xlsx": offices.xlsx, "pptx": offices.pptx,
+                "doc": lambda: offices.doc(["Harbour report", "More ships than ever.", "All caf\u00e9s were open."]),
+                "xls": lambda: offices.xls({"Traffic": [["Month", "Ships"], ["January", 120.0], ["February", 127.5]], "Other": [["x"]]}),
+                "ppt": lambda: offices.ppt([("Harbour plans", "Port office"), ("What we want", "A deeper channel\rTwo cranes")])}[kind]()
+        (self.l / name).write_bytes(data)
+        return self.l / name
+
+
+class OfficeEngine(Office):
+    def open_(self, e, name):
+        return e.ask("office", self.put(name), "Picture", "Notes").decode()
+
+    def test_word(self):
+        with Engine() as e:
+            self.assertIn("pages 2", self.open_(e, "report.docx"))
+            self.assertIn("title Harbour report", e.ask("state").decode())
+            one, two = e.words(1), e.words(2)
+            for x in ("more container ships than", "1. Containers\n2. Bulk cargo", "\u2502 March      \u2502 114    \u2502"):
+                self.assertIn(x, one)
+            self.assertIn("[Picture: The new lights]\nThe \u00c5lesund lights, \u041f\u0440\u0438\u0432\u0435\u0442", two)
+            self.assertIn(b"\x1b[1mcontainer ships", e.ask("text", 1, 80, 0).replace(b"\x1b[0;1m", b"\x1b[1m"))
+            self.assertEqual(e.ask("outline"), b"0 1 Harbour report\n0 2 Pictures\n")
+            self.assertTrue(e.ask("links", 1).endswith(b" https://harbour.example/\n"))
+            self.assertTrue(e.ask("find", 1, 1, 9, "\u043f\u0440\u0438\u0432\u0435\u0442").startswith(b"page 2\n"), "Cyrillic letters in the pages")
+            self.assertEqual(e.ask("sizes", 1, 1), b"595.3 841.9\n")
+            head, _, pix = e.ask("render", 2, 1000, 0, 0, 0, 0, 0).partition(b"\n")
+            self.assertGreater(len({pix[i:i + 4] for i in range(0, len(pix), 4)}), 9, "nothing on the page")
+
+    def test_powerpoint(self):
+        with Engine() as e:
+            self.assertIn("pages 2", self.open_(e, "plans.pptx"))
+            self.assertEqual([x.strip() for x in e.words(1).split("\n") if x.strip()], ["Harbour plans", "Port office"])
+            for x in ("A deeper channel", "\u2502 North  \u2502 4", "Notes\nMention the budget"):
+                self.assertIn(x, e.words(2))
+
+    def test_old_formats(self):
+        with Engine() as e:
+            self.open_(e, "report.doc")
+            self.assertEqual([x for x in e.words(1).split("\n") if x], ["Harbour report", "More ships than ever.", "All caf\u00e9s were open."])
+            self.open_(e, "plans.ppt")
+            self.assertIn("Two cranes", e.words(2))
+            self.assertIn("sheets 2", self.open_(e, "traffic.xls"))
+            self.assertEqual(e.ask("copy", 0, 0, 0, 9, 9).decode().split("\n")[:3], ["Month\tShips", "January\t120", "February\t127.5"])
+
+    def test_excel(self):
+        with Engine() as e:
+            self.assertIn("sheets 3", self.open_(e, "traffic.xlsx"))
+            self.assertEqual(e.ask("sheets").decode().splitlines(), ["15 5 t- Traffic", "1 1 h- Hidden", "500 2 t- Long"])
+            self.assertEqual(e.ask("copy", 0, 1, 0, 1, 4), b"January\t100\t54,000.50\t7.10%\t2026-01-03")
+            self.assertEqual(e.ask("cell", 0, 13, 1), b"text 1662\nformula =SUM(B2:B13)\n")
+            self.assertIn(b"note Harbour: Two were late", e.ask("cell", 0, 2, 1))
+            self.assertIn(b"link https://harbour.example/", e.ask("cell", 0, 1, 0))
+            self.assertEqual(e.ask("sum", 0, 1, 0, 12, 2), b"36 24 735,468")
+            self.assertEqual(e.ask("look", 0, 0, 0, 0, "SECRET"), b"1 0 0")
+            self.assertEqual(e.ask("look", 0, 0, 0, 0, "nowhere"), b"none")
+            self.assertEqual(e.ask("edge", 2, 0, 0, 1, 0), b"499 0")
+            self.assertFalse(e.send("cells", 9, 0, 0, 5, 5)[0])
+
+    def test_damaged_files(self):
+        """Whatever a file holds, the engine says so or shows something, and goes on."""
+        with Engine() as e:
+            for name in ("a.docx", "a.xlsx", "a.pptx", "a.doc", "a.xls", "a.ppt"):
+                good = self.put(name).read_bytes()
+                for i, data in enumerate((b"", b"no document", good[:len(good) // 2], good[:-30], good[:600] + bytes(200) + good[800:],
+                                          bytes(b ^ (0x5A if j % 97 == 0 else 0) for j, b in enumerate(good)))):
+                    f = self.l / f"bad{i}{name[1:]}"
+                    f.write_bytes(data)
+                    if e.send("office", f, "Picture", "Notes")[0]:
+                        e.send("text", 1, 80, 0)
+                        e.send("cells", 0, 0, 0, 20, 20)
+                self.open_(e, name)
+
+
+class GuiOffice(Office):
+    def test_word_as_pdf(self):
+        self.put("report.docx")
+        s = self.gui("text:report", "f3", "wait", "expect:screen=pdf", "f7", "text:pictures", "enter", "wait", "dump", "f2", "ctrl+a", "text:out.pdf", "enter", "wait")
+        self.assertEqual((s["title"][0], s["pages"][0], s["at"][0]), ("Harbour report", "2", "2"))
+        with Engine(self.l / "out.pdf") as e:
+            self.assertEqual(e.pages(), ["Harbour report", "Pictures"])
+
+    def test_nothing_changes_them(self):
+        was = self.put("plans.pptx").read_bytes()
+        s = self.gui("text:plans", "f4", "wait", "expect:screen=pdf", "dump", "f4", "wait", "f8", "wait", "ctrl+right", "wait")
+        self.assertIn("not changed", s["message"][0])
+        self.assertEqual((s["pages"][-1], s["changed"][-1]), ("2", "0"))
+        self.assertEqual((self.names(self.l), (self.l / "plans.pptx").read_bytes()), (["plans.pptx"], was))
+
+    def test_sheets(self):
+        self.put("traffic.xlsx")
+        s = self.gui("text:traffic", "f3", "wait", "expect:screen=sheet", "dump", "ctrl+l", "text:b3", "enter", "wait", "dump",
+                     "ctrl+l", "text:A2:C13", "enter", "wait", "dump", "tab", "wait", "ctrl+down", "wait", "dump",
+                     "f7", "text:december", "enter", "wait", "dump", "f3", "expect:screen=panels")
+        self.assertEqual(s["cell"], ["A2", "B3", "A2:C13", "A500", "A13"])
+        self.assertEqual(s["sheet"], ["Traffic"] * 3 + ["Long", "Traffic"])
+        self.assertEqual((s["note"][1], s["link"][0]), ("Harbour: Two were late", "https://harbour.example/"))
+        self.assertEqual(s["sums"][2], "36 cells, sum 735,468")
+        self.assertGreater(int(s["top"][3]), 400, "the cursor is not on the screen")
+
+    def test_hidden_sheet(self):
+        self.put("traffic.xlsx")
+        s = self.gui("text:traffic", "f3", "wait", "alt+f1", "down", "enter", "wait")
+        self.assertEqual((s["sheet"], s["celltext"]), (["Hidden"], ["secret"]))
+
+    def test_preview(self):
+        self.put("traffic.xls")
+        self.assertEqual(self.gui("text:traffic", "f9", "wait")["sheetpreview"], ["Traffic"])
+
+    def test_not_an_office_file(self):
+        """Translations have the ending of a PowerPoint template, for one."""
+        (self.l / "dn.pot").write_text('msgid "File"\n')
+        s = self.gui("text:dn", "f3", "wait", "dump", "esc", "f4", "wait")
+        self.assertEqual(s["screen"], ["view", "edit"])
+        (self.l / "dn.pot").write_bytes(b"PK\3\4 but nothing that can be read")
+        s = self.gui("text:dn", "f3", "wait")
+        self.assertNotIn(s["screen"], (["pdf"], ["sheet"]))
+        self.assertIn("plain bytes", s["message"][-1])
+
+
 class Screen:
     """What a terminal shows after the output it was fed. dn sends only the cells that change, so a word on
-    the screen need not be a word in the output. Colours are ignored."""
+    the screen need not be a word in the output."""
 
     CODE = re.compile(r"\x1b\[([0-?]*)[ -/]*([@-~])|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[^\[\]]|[^\x1b]")
 
     def __init__(self, rows=30, cols=100):
         self.rows, self.cols, self.y, self.x, self.rest = rows, cols, 0, 0, ""
         self.cells = [[" "] * cols for _ in range(rows)]
+        self.pen, self.pens = "", {}    # the last colour code, and the one of each cell
 
     def feed(self, text):
         text, i = self.rest + text, 0
         while m := self.CODE.match(text, i):
             i = m.end()
-            if m[2]:
+            if m[2] == "m":
+                self.pen = m[1]
+            elif m[2]:
                 if re.fullmatch("[0-9;]*", m[1]):
                     self.code(m[2], [int(n or 0) for n in m[1].split(";")])
             elif len(m[0]) == 1:
@@ -779,6 +1473,7 @@ class Screen:
                 self.x = 0
                 self.put("\n")
             self.cells[self.y][self.x] = ch
+            self.pens[self.y, self.x] = self.pen
             self.x += 1
 
     def code(self, kind, n):
@@ -803,6 +1498,13 @@ class Screen:
                 self.cells[i // self.cols][i % self.cols] = " "
         self.y, self.x = min(max(self.y, 0), self.rows - 1), min(max(self.x, 0), self.cols)
 
+    def colour(self, word):
+        """How the first letter of this word looks; None when it is not there"""
+        for y, row in enumerate(str(self).split("\n")):
+            if word in row:
+                return self.pens.get((y, row.index(word)))
+        return None
+
     def __str__(self):
         return "\n".join("".join(r).rstrip() for r in self.cells)
 
@@ -811,7 +1513,7 @@ class Terminal:
     """The terminal interface in a pseudo-terminal, 100 by 30."""
 
     def __init__(self, exe, cwd, *args):
-        self.text = ""
+        self.text = self.raw = ""
         self.screen, self.before = Screen(), ""
         self.closed = False
         if WIN:
@@ -841,6 +1543,7 @@ class Terminal:
     def got(self, s):
         self.screen.feed(s)
         self.text += s
+        self.raw += s
 
     def shows(self, *words):
         return all(w in str(self.screen) for w in words)
@@ -909,6 +1612,11 @@ class Terminal:
 
 
 F12, SHIFT_F12, ALT_F12, ALT_F6 = "\x1b[24~", "\x1b[24;2~", "\x1b[24;3~", "\x1b[17;3~"
+CTRL_F12 = "\x1b[24;5~"
+SHIFT_F2, SHIFT_F4 = "\x1b[1;2Q", "\x1b[1;2S"
+F2, F3, F4, F5, F7 = "\x1bOQ", "\x1bOR", "\x1bOS", "\x1b[15~", "\x1b[18~"
+F8, F9, F11, CTRL_RIGHT, ALT_F1 = "\x1b[19~", "\x1b[20~", "\x1b[23~", "\x1b[1;5C", "\x1b[1;3P"
+F10 = "\x1b[21~"
 END, HOME, DOWN, DEL, INS = "\x1b[F", "\x1b[H", "\x1b[B", "\x1b[3~", "\x1b[2~"
 
 
@@ -1014,6 +1722,176 @@ class TuiStart(Tui):
         self.assertTrue(s.close())
 
 
+class TuiFileDialog(Tui):
+    """The dialog of the commands that open and save, in the editor."""
+
+    def setUp(self):
+        super().setUp()
+        for name, text in (("chart north.txt", "alpha words"), ("chart south.txt", "bravo words"),
+                           ("log.csv", "charlie;1"), ("Makefile", "delta:"),
+                           ("sub folder/inner name.text", "echo words"),
+                           ("sub folder/deep.er/last one.txt", "foxtrot words")):
+            (self.t / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.t / name).write_text(text)
+
+    def open(self, key=SHIFT_F4):
+        s = self.start()
+        s.send(key)
+        s.until(lambda: s.shows("Directories", "chart north.txt"))
+        return s
+
+    def opened(self, s, words):
+        s.until(lambda: s.shows("F2 Save", words) and not s.shows("Directories"))
+
+    def test_choose_a_long_name_and_save(self):
+        s = self.open()
+        self.assertTrue(s.shows("chart south.txt", "log.csv", "Makefile", "sub folder" + os.sep, ".." + os.sep), s.screen)
+        self.assertEqual(s.shows("[-C-]"), WIN, s.screen)
+        s.send("\t")
+        s.send("chart s")
+        s.until(lambda: re.search(r"Name .*\n.* chart south\.txt .*Open", str(s.screen)))
+        s.send("\r")
+        self.opened(s, "bravo words")
+        s.send("more ")
+        s.send("\x1bOQ")
+        s.until(lambda: "more bravo words" in (self.t / "chart south.txt").read_text())
+        s.send(SHIFT_F2)
+        s.until("Directories")
+        s.send("a copy.of it.text\r")
+        s.until(lambda: "more bravo" in ((self.t / "a copy.of it.text").read_text()
+                                         if (self.t / "a copy.of it.text").exists() else ""))
+        self.assertTrue(s.close())
+        self.assertEqual(sorted(p.name for p in self.t.iterdir() if p.suffix.lower() != ".bak"),
+                         sorted(["Makefile", "a copy.of it.text", "chart north.txt", "chart south.txt", "log.csv",
+                                 "plain.png", "sub folder"]))
+
+    def test_folders(self):
+        s = self.open()
+        s.send("\t")
+        s.send("\t")
+        s.send("sub")
+        s.send("\r")
+        s.until(lambda: s.shows("inner name.text", "deep.er") and not s.shows("chart north.txt"))
+        s.send("de")
+        s.send("\r")
+        s.until(lambda: s.shows("last one.txt") and not s.shows("inner name.text"))
+        s.send("\r")               # the way up is the first row
+        s.until("inner name.text")
+        s.send("\r")
+        s.until("chart north.txt")
+        s.send("sub")
+        s.send("\r")
+        s.until("inner name.text")
+        s.send("\x1b[D")           # to the files
+        s.send("\r")
+        self.opened(s, "echo words")
+        self.assertTrue(s.close())
+
+    def test_typed_paths(self):
+        s = self.open()
+        s.send(os.path.join("sub folder", "deep.er", "last one.txt") + "\r")
+        self.opened(s, "foxtrot words")
+        s.send(F3)
+        s.until("Directories")
+        s.send(str(self.t / "Makefile") + "\r")
+        self.opened(s, "delta:")
+        s.send(F3)
+        s.until("Directories")
+        s.send(str(self.t / "sub folder") + "\r")
+        s.until("inner name.text")
+        s.send("\x1b[Z")           # back to the name
+        s.send(os.path.join("..", "log.csv") + "\r")
+        self.opened(s, "charlie;1")
+        s.send(F3)
+        s.until("Directories")
+        s.send(os.path.join("no such folder", "x.txt") + "\r")
+        s.until("Invalid drive or directory")
+        s.send("\r")
+        s.send("\x1b")
+        self.opened(s, "charlie;1")
+        s.send(F3)
+        s.until("Directories")
+        s.send("*.CSV\r")
+        s.until(lambda: s.shows("log.csv") and not s.shows("chart south.txt"))
+        s.send("\x1b")
+        self.opened(s, "charlie;1")
+        self.assertTrue(s.close())
+
+
+class TuiSpaces(Tui):
+    """Files and folders with spaces in their names, or with a mix of cases."""
+
+    SIZES = (("..", "2,967"), ("lower", "333"), ("Mixed", "777"), ("two words", "1,234"), ("UPPER", "555"))
+
+    def on(self, s, n):
+        """The cursor on row n; the first one is the way up."""
+        s.send(HOME)
+        for _ in range(n):
+            s.send(DOWN)
+
+    def folders(self):
+        for name, size in (("lower", 333), ("Mixed", 777), ("two words", 234), ("two words/in side", 1000),
+                           ("UPPER", 555)):
+            (self.t / name).mkdir()
+            (self.t / name / "f.bin").write_bytes(b"x" * size)
+
+    def size(self, s, row, name, size, key=""):
+        def shown():
+            self.on(s, row)         # again, as keys are lost while folders are being scanned
+            if key:
+                s.send(key)
+            return re.search(re.escape(name) + " +" + size + r" +\d\d-", str(s.screen))
+        s.until(shown)
+
+    def sizes(self, s, key=""):
+        for i, (name, size) in enumerate(self.SIZES):
+            self.size(s, i, name, size, key)
+
+    def test_databases(self):
+        field = struct.pack("<11sc4xBB14x", b"TOWN", b"C", 10, 0)
+        head = struct.pack("<B3BIHH20x", 3, 126, 12, 26, 1, 65, 11)
+        for name in ("north sea.dbf", os.path.join("two words", "north.dbf")):
+            with self.subTest(name):
+                f = self.t / name
+                f.parent.mkdir(exist_ok=True)
+                f.write_bytes(head + field + b"\r" + b" Bergen    \x1a")
+                s = Terminal(self.exe, self.t, f.parent)
+                self.addCleanup(s.close)
+                s.until(lambda: s.shows("F10", "dbf"))
+                s.drain(0.5)
+                self.on(s, 1)
+                for key in (F10, "f", "v", "d"):
+                    s.send(key)
+                s.until(lambda: s.shows(name, "TOWN", "Bergen", "1/1"))
+                self.assertTrue(s.close())
+                f.unlink()
+
+    def test_count_the_length_of_folders(self):
+        self.folders()
+        if WIN:
+            import _winapi
+            _winapi.CreateJunction(str(self.t), str(self.t / "two words" / "back"))
+        else:
+            (self.t / "two words" / "back").symlink_to(self.t)
+        s = self.start()
+        self.sizes(s, "\x1bg")
+        self.assertTrue(s.close())
+
+    def test_panel_with_the_length_of_folders(self):
+        self.folders()
+        s = self.start()
+        s.send("\x1bs")
+        s.until("Panel Options")
+        s.send("\x1by")
+        s.send("\r")
+        self.sizes(s)
+        self.on(s, 3)
+        s.send("\r")
+        s.until(lambda: s.shows("IN SIDE"))
+        self.size(s, 1, "in side", "1,000")
+        self.assertTrue(s.close())
+
+
 class TuiFind(Tui):
     TOOL = "fd"
 
@@ -1058,6 +1936,284 @@ class TuiMeta(Tui):
         s.drain(0.5)
         self.assertTrue(s.close())
 
+    def test_letters_with_accents(self):
+        s = self.start()
+        s.send(SHIFT_F12)
+        s.until("Metadata of")
+        s.send("\r")
+        s.until("Title")
+        s.send("\u00e9t\u00e9 na\u00efve\r")
+        s.until(lambda: self.title() == "\u00e9t\u00e9 na\u00efve")
+
+
+class TuiWeb(Tui):
+    TOOL = "elinks"
+
+    def test_page_and_address(self):
+        (self.t / "plain.png").unlink()
+        (self.t / "plain.htm").write_text(PAGE, encoding="utf-8")
+        with Site() as site:
+            s = self.start()
+            s.send(CTRL_F12)
+            s.until(lambda: s.shows("Harbour guide", "tide tables"))
+            s.send("q")
+            s.until("really want to exit")
+            s.send("\r")
+            s.until(lambda: s.shows("F10", "plain"))
+            s.send("\x1b[H")
+            s.drain(0.5)
+            s.send(CTRL_F12)
+            s.until("Web page")
+            s.send(site.host + "/moved\r")
+            s.until("Page /end")
+            s.send("q")
+            s.until("really want to exit")
+            s.send("\r")
+            s.until(lambda: s.shows("F10", "plain"))
+            self.assertTrue(s.close())
+        self.assertEqual([p for p, _ in site.seen], ["/moved", "/end"])
+        if sys.platform != "darwin":
+            kept = Path(CACHE) / "config" / ("DNR" if WIN else "dnr") / "elinks" / "globhist"
+            self.assertIn("Harbour guide", kept.read_text(encoding="utf-8"))
+
+
+class TuiMail(Mail):
+    def setUp(self):
+        if WIN:
+            try:
+                import winpty  # noqa: F401
+            except ImportError:
+                self.skipTest("needs pywinpty")
+        super().setUp()
+        self.exe = self.tmp / "app" / DN.name
+        self.exe.parent.mkdir()
+        shutil.copy2(DN, self.exe)
+        self.s = Terminal(self.exe, self.l)
+        self.addCleanup(self.s.close)
+        self.s.until(lambda: self.s.shows("F10", "chart"))
+        self.s.drain(0.5)
+
+    def enter(self):
+        self.s.send(F11)
+        self.s.until("Password for")
+        self.s.send(self.PW + "\r")
+        self.s.until(lambda: self.s.shows("Harbour Office", "67 messages"))
+
+    def test_read_reply_save(self):
+        s = self.s
+        self.enter()
+        s.send("\r")
+        s.until(lambda: s.shows("Berth 14", "Esc Back"))
+        s.send("\t")
+        s.until("harbour.example/berths")
+        s.send(F4)
+        s.until(lambda: s.shows("Re: Berth", "F9 Send"))
+        # longer than the queue for keys
+        words = "Gr\u00fc\u00dfe, this is a line that is longer than what fits, so that it goes on in the next one by itself."
+        s.send(words)
+        s.send(F9)
+        s.until("Sent to Harbour Office")
+        a, to, m = self.sent()
+        self.assertEqual((to, m["In-Reply-To"]), (["office@harbour.example"], "<m0@example.org>"))
+        self.assertTrue(" ".join(m.get_body().get_content().split()).startswith(words), m)
+        s.send(DOWN)
+        s.send(F5)
+        s.until("Saved 2 files")
+        self.assertEqual((self.l / "tides december.csv").read_bytes(), b"day;high\n1;06:12\n")
+        s.send(F8)
+        s.until("to the trash")
+        s.send("\x1b")
+        s.until(lambda: s.shows("F10", "chart"))
+        self.assertTrue(s.close())
+        self.nothing_left()
+
+    def test_write_attach_draft(self):
+        s = self.s
+        self.enter()
+        s.send("\x0e")
+        s.until("New message")
+        s.send("marit@example.net\t\t\tCharts\tHello")
+        s.send(F5)
+        s.until("Attach a file")
+        s.send("lo")
+        s.send("\r")
+        s.until(lambda: s.shows("Files", "log.csv", "F9 Send"))
+        s.send("\x1b")
+        s.until("Keep this message")
+        s.send("\r")
+        s.until("Kept in Drafts")
+        self.assertEqual(self.smtp.got, [])
+        s.send("\x7f")
+        s.until("Mailboxes")
+        s.send(DOWN + "\r")
+        s.until(lambda: s.shows("Charts", "1 message"))
+        s.send(F4)
+        s.until(lambda: s.shows("log.csv", "Hello", "F9 Send"))
+        s.send(F9)
+        s.until("Sent to marit")
+        m = self.sent()[2]
+        self.assertEqual([p.get_content() for p in m.iter_attachments()], ["1;2\n"])
+
+
+class InTerminal:
+    """For a class of tests that opens the last file of a folder in the terminal interface."""
+
+    def setUp(self):
+        if WIN:
+            try:
+                import winpty  # noqa: F401
+            except ImportError:
+                self.skipTest("needs pywinpty")
+        super().setUp()
+        self.exe = self.tmp / "app" / DN.name
+        self.exe.parent.mkdir()
+        shutil.copy2(DN, self.exe)
+
+    def open_(self, key, *words, name="report"):
+        s = self.s = Terminal(self.exe, self.l)
+        self.addCleanup(s.close)
+        s.until(lambda: s.shows("F10", name))
+        s.drain(0.5)
+        s.send(END)
+        s.send(key)
+        s.until(lambda: s.shows(*words))
+        return s
+
+
+class TuiPdf(InTerminal, Pdf):
+    def test_read(self):
+        s = self.open_(F3, "Harbour report", "See the tides", "Page 1 of 4")
+        s.send(F7)
+        s.until("Find in this document")
+        s.send("february\r")
+        s.until("Found on page 2")
+        s.send(ALT_F1)
+        s.until("Contents")
+        s.send(END + "\r")
+        s.until("Page 3 of 4")
+        s.send(HOME + "\t")
+        s.until(lambda: s.shows("Harbour report", "Page 3  "))
+        s.send("\r")
+        s.until("Page 3 of 4")
+        s.send("\x1b[C")
+        s.until("no text")
+        self.assertTrue(s.close(), "Alt-X does not lead out")
+
+    def test_change(self):
+        s = self.open_(F4, "Figures Month", "4 pages")
+        s.send(DOWN)
+        s.send(INS)
+        s.send(CTRL_RIGHT)
+        s.until("Turned page 2")
+        s.send("-")
+        s.until("Unmark")
+        s.send("1-4\r")
+        s.until(lambda: s.shows("4 pages, changed"))
+        s.send(HOME)
+        s.send(F8)
+        s.until("Deleted page 1")
+        s.send("\x1a")
+        s.until("Took back")
+        s.send(END)
+        s.send(F8)
+        s.until("Deleted page 4")
+        s.send("\x1bx")
+        s.until("quit")
+        s.send("\r")
+        s.until("Save changes")
+        s.send("\r")
+        s.drain(1)
+        self.assertTrue(s.close())
+        self.assertEqual(self.pages(self.f), self.ALL[:3])
+        with Engine(self.f) as e:
+            self.assertEqual(e.ask("sizes", 2, 1), b"842 595\n")
+
+    def test_changed_elsewhere(self):
+        s = self.open_(F4, "Figures Month", "4 pages")
+        s.send(F8)
+        s.until("Deleted page 1")
+        other = pdfs.document([{"text": [(72, 80, 12, "Written by another program")]}])
+        self.f.write_bytes(other)
+        s.send(F2)
+        s.until("Another program has changed")
+        s.send("n")
+        s.until(lambda: not s.shows("Another program"))
+        self.assertEqual(self.f.read_bytes(), other)
+        s.send(F2)
+        s.until("Another program has changed")
+        s.send("y")
+        s.until("Saved report.pdf")
+        self.assertEqual(self.pages(self.f), self.ALL[1:])
+
+    def test_password(self):
+        self.f.write_bytes(pdfs.report(lock=pdfs.Lock("sesame", "owner", -4)))
+        s = self.open_(F3, "is protected")
+        s.send("open\r")
+        s.until("password is wrong")
+        s.send("sesame\r")
+        s.until("Harbour report")
+
+
+class TuiOffice(InTerminal, Office):
+    def test_word(self):
+        self.put("report.docx")
+        s = self.open_(F3, "Harbour report", "1. Containers", "Page 1 of 2")
+        s.send(F2)
+        s.until("Save as a PDF")
+        s.send("\r")
+        s.until("Saved report.pdf")
+        s.send(ALT_F1)
+        s.until("Contents")
+        s.send(END + "\r")
+        s.until(lambda: s.shows("Page 2 of 2", "[Picture: The new lights]"))
+        self.assertTrue(s.close())
+        with Engine(self.l / "report.pdf") as e:
+            self.assertEqual(e.pages(), ["Harbour report", "Pictures"])
+
+    def test_sheets(self):
+        self.put("traffic.xlsx")
+        s = self.open_(F3, "54,000.50", "A2 January", "Enter opens https://harbour.example/", name="traffic")
+        s.send(DOWN + "\x1b[C")
+        s.until(lambda: s.shows("B3 107", "Note: Harbour: Two were late"))
+        s.send("\x0c")
+        s.until("Go to")
+        s.send("A2:C13\r")
+        s.until(lambda: s.shows("36 cells, sum 735,468"))
+        s.send("\t")
+        s.until("Square")
+        s.send("\x1b[1;5B")
+        s.until(lambda: s.shows("A500 499", "249001", "Number"))
+        s.send(F7)
+        s.until("Find in all sheets")
+        s.send("december\r")
+        s.until(lambda: s.shows("Found in Traffic"))
+        s.send(ALT_F1)
+        s.until(lambda: s.shows("Hidden (hidden)", "500 rows"))
+        s.send("\x1b")
+        s.until(lambda: not s.shows("(hidden)"))
+        self.assertTrue(s.close())
+
+    def test_not_an_office_file(self):
+        (self.l / "report.doc").write_text("Only some words\n")
+        s = self.open_(F4, "Only some words")
+        s.send("New ")
+        s.send(F2)
+        s.drain(0.5)
+        self.assertEqual((self.l / "report.doc").read_text(), "New Only some words\n")
+
+    def test_names_that_shorten_to_the_same(self):
+        """report.doc and report.docx are both "report doc" in the panel, and one of them was missing."""
+        for n in ("report.doc", "report.docx", "a long name 1.txt", "a long name 2.txt"):
+            (self.l / n).write_bytes(b"x")
+            os.utime(self.l / n, (1.7e9, 1.7e9))
+        s = Terminal(self.exe, self.l)
+        self.addCleanup(s.close)
+        s.until(lambda: s.shows("F10", "report"))
+        s.drain(0.5)
+        s.send(HOME + DOWN)
+        s.send(4 * INS)
+        s.until(lambda: re.search("4.*selected", str(s.screen)))
+
 
 class TrashCan(Case):
     @unittest.skipIf(WIN or sys.platform == "darwin", "freedesktop.org layout")
@@ -1087,6 +2243,853 @@ class Portable(Case):
                            cwd=iso, capture_output=True, env=env, timeout=60)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual([x.name for x in iso.iterdir()], [DN.name], "a run must leave no files behind")
+
+
+class Pictures(Case):
+    """Pictures of a flag with four fields, made by pictures.py."""
+
+    def setUp(self):
+        super().setUp()
+        if "resvg" not in subprocess.run([str(DN), "--licenses"], capture_output=True, timeout=60).stdout.decode("utf-8", "replace"):
+            self.assertFalse(os.environ.get("DNR_REQUIRE_TOOLS"), "this dn does not read pictures")
+            self.skipTest("this dn was built without its picture reader")
+
+    def put(self, name, data=None):
+        (self.l / name).write_bytes(data or pictures.png(pictures.flag()))
+        return self.l / name
+
+    def photo(self, name="photo.jpg", turned=6):
+        """As from a camera that was held upright"""
+        with Engine() as e:
+            e.ask("picture", self.put("made.png"))
+            e.ask("write", self.l / name, "jpg", 95, 0)
+        (self.l / "made.png").unlink()
+        return self.put(name, pictures.camera((self.l / name).read_bytes(), turned))
+
+    @staticmethod
+    def about(r):
+        return dict(x.partition(" ")[::2] for x in r.decode().splitlines())
+
+    def look(self, e, *at, frame=0):
+        """The colours at some places of the opened picture"""
+        w, h = map(int, self.about(e.ask("about"))["size"].split())
+        head, _, pix = e.ask("view", frame, w, h, 0, 0, w, h, "FFFFFF", "000000", 8, "00FF00").partition(b"\n")
+        self.assertEqual((head, len(pix)), (b"%d %d" % (w, h), w * h * 4))
+        return [tuple(pix[(y * w + x) * 4 + k] for k in (2, 1, 0)) for x, y in at]
+
+    def corners(self, e):
+        w, h = map(int, self.about(e.ask("about"))["size"].split())
+        return self.look(e, (2, 2), (w - 3, 2), (2, h - 3), (w - 3, h - 3))
+
+    def of(self, name):
+        with Engine() as e:
+            a = self.about(e.ask("picture", self.l / name))
+            return a["size"], self.corners(e)
+
+
+FLAG = [RED, GREEN, BLUE, WHITE]
+
+
+class PictureEngine(Pictures):
+    def test_kinds(self):
+        rows = pictures.flag()
+        with Engine() as e:
+            for name, data in (("a.png", pictures.png(rows)), ("a.bmp", pictures.bmp(rows)), ("a.ppm", pictures.ppm(rows)), ("deep.png", pictures.png(rows, 16))):
+                a = self.about(e.ask("picture", self.put(name, data)))
+                self.assertEqual((name, a["size"], a["bits"], a["clear"]), (name, "60 40", "16" if name[0] == "d" else "8", "0"))
+                self.assertEqual(self.corners(e), FLAG, name)
+            for kind in ("png", "bmp", "ppm", "tif", "webp", "gif", "ico", "tga", "qoi", "jpg"):
+                e.ask("picture", self.l / "a.png")
+                e.ask("write", self.l / ("b." + kind), kind, 95, 0)
+                self.assertEqual(self.about(e.ask("picture", self.l / ("b." + kind)))["size"], "60 40", kind)
+                for got, want in zip(self.corners(e), FLAG):
+                    self.assertLess(max(abs(p - q) for p, q in zip(got, want)), 1 if kind != "jpg" else 12, (kind, got, want))
+
+    def test_transparent(self):
+        rows = [[(0, 0, 255, 255 * (x // 8) // 2) for x in range(24)] for _ in range(16)]
+        with Engine() as e:
+            self.assertEqual(self.about(e.ask("picture", self.put("a.png", pictures.png(rows))))["clear"], "1")
+            self.assertEqual(self.look(e, (1, 1), (1, 9), (20, 1)), [WHITE, BLACK, BLUE])
+            self.assertEqual(self.look(e, (12, 9))[0][2], 255, "half of it shows through")
+            pix = e.ask("view", 0, 24, 16, -4, 0, 8, 1, "FFFFFF", "000000", 8, "00FF00").partition(b"\n")[2]
+            self.assertEqual((pix[:4], pix[16:20]), (b"\0\xff\0\xff", b"\xff\xff\xff\xff"), "around the picture and in it")
+
+    def test_changes(self):
+        with Engine() as e:
+            e.ask("picture", self.put("a.png"))
+            for i, (change, size, want) in enumerate(((("turn", 90), "40 60", [BLUE, RED, WHITE, GREEN]), (("turn", 270), "60 40", FLAG),
+                                       (("flip", "h"), "60 40", [GREEN, RED, WHITE, BLUE]), (("flip", "v"), "60 40", [WHITE, BLUE, GREEN, RED]),
+                                       (("crop", 0, 0, 30, 20), "30 20", [WHITE] * 4), (("size", 15, 10), "15 10", [WHITE] * 4))):
+                a = self.about(e.ask("change", *change))
+                self.assertEqual((a["size"], a["dirty"], self.corners(e)), (size, "0" if i == 1 else "1", want), change)
+            for _ in range(5):
+                a = self.about(e.ask("back"))
+            self.assertEqual((a["size"], a["undo"], a["redo"], self.corners(e)), ("40 60", "1", "5", [BLUE, RED, WHITE, GREEN]))
+            self.assertEqual(self.about(e.ask("again"))["size"], "60 40")
+            a = self.about(e.ask("back")), self.about(e.ask("back"))
+            self.assertEqual((a[1]["dirty"], a[1]["undo"]), ("0", "0"))
+            e.ask("change", "grey")
+            self.assertTrue(all(len(set(c)) == 1 for c in self.corners(e)))
+            e.ask("back")
+            e.ask("change", "light", -40, 0, 0)
+            self.assertLess(self.look(e, (50, 5))[0][1], 100)
+            self.assertFalse(e.send("change", "crop", 0, 0, 0, 5)[0])
+            self.assertFalse(e.send("change", "size", 99999, 99999)[0], "more than there is memory for")
+
+    def test_camera(self):
+        """A picture is shown as it was held, and saving it keeps what the camera wrote."""
+        f = self.photo()
+        with Engine() as e:
+            self.assertEqual(self.about(e.ask("picture", f))["size"], "40 60")
+            got = self.corners(e)
+            self.assertTrue(all(max(abs(p - q) for p, q in zip(a, b)) < 12 for a, b in zip(got, [BLUE, RED, WHITE, GREEN])), got)
+            e.ask("change", "flip", "h")
+            e.ask("write", self.l / "b.jpg", "jpg", 92, 0)
+            self.assertEqual(self.about(e.ask("picture", self.l / "b.jpg"))["size"], "40 60")
+        b = (self.l / "b.jpg").read_bytes()
+        self.assertIn(pictures.held(b), (0, 1), "it would be turned twice")
+        self.assertIn(b"Harbour Camera", b)
+        self.assertIn(b"Two boats", b)
+
+    def test_moving(self):
+        with Engine() as e:
+            a = self.about(e.ask("picture", self.put("a.gif", pictures.gif([RED, GREEN, BLUE]))))
+            self.assertEqual((a["size"], a["waits"]), ("8 8", "500,500,500"))
+            self.assertEqual([self.look(e, (4, 4), frame=i)[0] for i in range(3)], [RED, GREEN, BLUE])
+            e.ask("change", "size", 4, 4)
+            e.ask("write", self.l / "b.gif", "gif", 92, 0)
+            a = self.about(e.ask("picture", self.l / "b.gif"))
+            self.assertEqual((a["size"], a["waits"]), ("4 4", "500,500,500"))
+
+    def test_drawing(self):
+        with Engine() as e:
+            a = self.about(e.ask("picture", self.put("a.svg", pictures.SVG)))
+            self.assertEqual((a["size"], a["drawing"]), ("512 256", "1"), "large enough to be seen, and to be saved as pixels")
+            pix = e.ask("view", 0, 400, 200, 0, 0, 400, 200, "FFFFFF", "FFFFFF", 8, "FFFFFF").partition(b"\n")[2]
+            at = lambda x, y: tuple(pix[(y * 400 + x) * 4:][:3])
+            self.assertEqual([at(199, 9), at(200, 9)], [(0, 0, 255), (255, 255, 255)], "not sharp")
+            self.assertTrue(any(at(x, 100) == (0, 0, 0) for x in range(210, 400)), "no letters")
+
+    def test_files_of_others_stay_closed(self):
+        """A drawing may name other files, which could be anybody's."""
+        self.put("secret.png", pictures.png([[RED] * 20] * 20))
+        svg = pictures.SVG.replace(b"<rect", b'<image width="40" height="20" xlink:href="%s"/><g' % (self.l / "secret.png").as_uri().encode()).replace(
+            b'fill="#ff0000"/>', b"/>")
+        with Engine() as e:
+            for i, where in enumerate((svg, svg.replace((self.l / "secret.png").as_uri().encode(), b"secret.png"))):
+                e.ask("picture", self.put(f"a{i}.svg", where))
+                self.assertNotIn(RED, self.look(e, (5, 5), (15, 5), (15, 15)))
+
+    def test_damaged_files(self):
+        with Engine() as e:
+            photo = self.photo("a.jpg").read_bytes()
+            e.ask("picture", self.put("a.png"))
+            for kind in ("webp", "tif", "ico", "qoi", "tga"):
+                e.ask("write", self.l / ("a." + kind), kind, 90, 0)
+            files = {k: (self.l / ("a." + k)).read_bytes() for k in ("png", "webp", "tif", "ico", "qoi", "tga")}
+            files.update(jpg=photo, gif=pictures.gif([RED, BLUE]), bmp=pictures.bmp(pictures.flag()), svg=pictures.SVG)
+            for kind, good in files.items():
+                for i, data in enumerate((b"", b"no picture", good[:len(good) // 2], good[:-9], good[:20] + b"\xff" * 12 + good[32:],
+                                          bytes(b ^ (0x5A if j % 41 == 7 else 0) for j, b in enumerate(good)))):
+                    f = self.l / f"bad{i}.{kind}"
+                    f.write_bytes(data)
+                    if e.send("picture", f)[0]:
+                        e.send("view", 0, 50, 50, 0, 0, 50, 50, "FFFFFF", "000000", 8, "000000")
+                e.ask("picture", self.l / "a.png")
+
+
+class GuiPictures(Pictures):
+    def test_one_after_the_other(self):
+        for n in ("a.png", "b.txt", "c.png", "d.png"):
+            self.put(n)
+        s = self.gui("text:c", "f3", "wait", "expect:screen=picture", "expect:at=2/3", "left", "wait", "expect:at=1/3", "left", "expect:message=This is the first picture",
+                     "end", "wait", "expect:at=3/3", "esc", "expect:screen=panels")
+        self.assertEqual(s["cursor0"][-1], "d.png", "the panel is at another file")
+
+    def test_view(self):
+        self.put("a.png", pictures.png(pictures.flag(600, 400)))
+        s = self.gui("text:a", "f3", "wait", "size:500x400", "wait", "dump", "ctrl+1", "dump", "right", "dump", "text:0", "dump", "ctrl+=", "dump", size="900x700")
+        self.assertEqual((s["fit"], s["zoom"][1], s["zoom"][3]), (["1", "0", "0", "1", "0", "0"], "100", s["zoom"][0]))
+        self.assertGreater(int(s["middle"][2].split(",")[0]), 300, "the arrows do not move it")
+        self.assertGreater(int(s["zoom"][4]), int(s["zoom"][0]))
+
+    def test_cut_and_save(self):
+        self.put("a.png")
+        s = self.gui("text:a", "f4", "wait", "expect:choice=Cut out a part 0 [here]", "enter", "expect:work=1", "ctrl+left", "ctrl+left", "shift+ctrl+up", "dump", "enter",
+                     "dump", "ctrl+right", "dump", "ctrl+z", "f2", "dump", "esc", "expect:screen=panels")
+        self.assertEqual((s["box"][0], s["modified"][1]), ("4,4,48,31", "1"))
+        self.assertEqual([x.split(",")[0] for x in s["about"]], ["60 x 40", "48 x 31", "31 x 48", "48 x 31"])
+        self.assertEqual((s["message"][3], s["modified"][3]), ("Saved a.png", "0"))
+        self.assertEqual((self.of("a.png"), self.names(self.l)), (("48 31", FLAG), ["a.png"]))
+
+    def test_mouse(self):
+        self.put("a.png", pictures.png(pictures.flag(600, 400)))
+        s = self.gui("text:a", "f4", "wait", "enter", "click:400:300", "drag:500:360", "dump", "esc", "dblclick:640:400", "wait")
+        x, y, w, h = map(int, s["box"][0].split(","))
+        self.assertTrue(80 <= w <= 101 and 50 <= h <= 61 and x > 20 and y > 20, s["box"])
+
+    def test_light(self):
+        self.put("a.png")
+        s = self.gui("text:a", "f4", "wait", "down", "down", "enter", "left", "left", "dump", "esc", "dump", "f4", "down", "down", "enter", "down", "right", "enter", "dump")
+        self.assertEqual((s["light"][0], s["modified"][:3]), ("-10,0,0", ["1", "0", "1"]))
+
+    def test_leaving_with_changes(self):
+        was = [self.put(n).read_bytes() for n in ("a.png", "b.png")]
+        s = self.gui("text:a", "f3", "wait", "ctrl+right", "right", "expect:asks=Save changes to a.png?", "esc", "expect:at=1/2", "right", "right", "enter", "wait",
+                     "expect:at=2/2", "ctrl+left", "esc", "enter", "expect:screen=panels")
+        self.assertEqual(s["cursor0"][-1], "b.png")
+        self.assertEqual((self.l / "a.png").read_bytes(), was[0], "it was not to be saved")
+        self.assertEqual(self.of("b.png")[0], "40 60")
+
+    def test_other_names(self):
+        self.put("a.svg", pictures.SVG)
+        self.put("there.png")
+        s = self.gui("text:a.svg", "f3", "wait", "ctrl+right", "f2", "expect:typed=" + str(self.l / "a.png"), "ctrl+a", "text:b.xyz", "enter", "dump", "ctrl+a", "text:there.png",
+                     "enter", "expect:asks=there.png already exists", "esc", "shift+f2", "ctrl+a", "text:b.jpg", "enter", "wait", "dump", "esc")
+        self.assertIn("cannot write this kind", s["error"][0])
+        self.assertEqual((s["message"][1], self.names(self.l)), ("Saved b.jpg", ["a.svg", "b.jpg", "there.png"]))
+        self.assertEqual(((self.l / "a.svg").read_bytes(), self.of("b.jpg")[0]), (pictures.SVG, "256 512"))
+
+    def test_what_would_be_lost(self):
+        f = self.put("a.png", pictures.png(pictures.flag(), 16))
+        was = f.read_bytes()
+        s = self.gui("text:a", "f3", "wait", "ctrl+right", "f2", "dump", "esc", "f2", "right", "enter", "wait")
+        self.assertIn("16 bits", " ".join(s["detail"]))
+        self.assertNotEqual(f.read_bytes(), was)
+        self.assertEqual(self.of("a.png")[0], "40 60")
+
+    def test_moving(self):
+        self.put("a.gif", pictures.gif([RED, GREEN, BLUE], 5))
+        s = self.gui("text:a", "f3", "wait", "dump", "pause:60", "wait", "dump", "enter", "pause:80", "wait", "dump", "pause:80", "wait")
+        self.assertIn("3 frames", s["about"][0])
+        self.assertNotEqual(s["frame"][0], s["frame"][1])
+        self.assertEqual(s["frame"][2], s["frame"][3], "it did not stop")
+
+    def test_not_a_picture(self):
+        self.put("a.png", b"nothing of the kind")
+        self.put("b.png")
+        s = self.gui("text:a", "f3", "wait", "dump", "f4", "f2", "right", "wait", "esc")
+        self.assertTrue(s["problem"][0])
+        self.assertEqual(s["cursor0"][-1], "b.png")
+
+    def test_preview(self):
+        self.put("a.png")
+        self.assertEqual(self.gui("text:a", "f9", "wait")["picturepreview"], ["60 x 40, PNG"])
+
+
+class TuiPictures(InTerminal, Pictures):
+    def test_change_and_save(self):
+        self.put("report.png", pictures.png(pictures.flag(120, 80)))
+        s = self.open_(F3, "120 x 80, PNG", "Background")
+        s.send(F4)
+        s.until("Change the picture")
+        s.send("\r")
+        s.until("96 x 64")
+        s.send("\x1b[1;2A\r")
+        s.until("Cut it to 96 x")
+        s.send(CTRL_RIGHT)
+        s.until("Turned it right")
+        s.send(F2)
+        s.until("Saved report.png")
+        s.send("\x1b")
+        s.until(lambda: s.shows("F10"))
+        self.assertTrue(s.close())
+        size, colours = self.of("report.png")
+        self.assertEqual((size.split()[1], colours), ("96", [BLUE, RED, WHITE, GREEN]))
+
+    def test_colours(self):
+        """The cells have the colours of the picture."""
+        self.put("report.png", pictures.png([[(200, 100, 50)] * 90] * 90))
+        os.environ["COLORTERM"] = "truecolor"
+        self.addCleanup(os.environ.pop, "COLORTERM", None)
+        s = self.open_(F3, "90 x 90, PNG")
+        s.until(lambda: "\u2580" in str(s.screen))
+        self.assertIn("38;2;200;100;50", s.raw)
+
+    def test_next_and_leaving(self):
+        self.put("map.png", pictures.png(pictures.flag(30, 30)))
+        was = self.put("report.png").read_bytes()
+        s = self.open_(F3, "60 x 40", "2 of 2")
+        s.send(HOME)
+        s.until(lambda: s.shows("30 x 30", "1 of 2"))
+        s.send(END)
+        s.until(lambda: s.shows("60 x 40", "2 of 2"))
+        s.send(CTRL_RIGHT)
+        s.until("Turned it right")
+        s.send("\x1b")
+        s.until("Save changes to report.png?")
+        s.send("n")
+        s.until(lambda: s.shows("F10"))
+        self.assertTrue(s.close())
+        self.assertEqual((self.l / "report.png").read_bytes(), was)
+
+    def test_not_a_picture(self):
+        self.put("report.png", b"nothing of the kind")
+        s = self.open_(F3, "This picture cannot be shown")
+        s.send("\x1b")
+        s.until(lambda: s.shows("F10"))
+        self.assertTrue(s.close())
+
+class Songs(Case):
+    """Songs made by songs.py. What dn plays goes to a file and not to the loudspeakers, as many times faster as it says."""
+    SPEED = 1
+
+    def setUp(self):
+        super().setUp()
+        if "symphonia" not in subprocess.run([str(DN), "--licenses"], capture_output=True, timeout=60).stdout.decode("utf-8", "replace").lower():
+            self.assertFalse(os.environ.get("DNR_REQUIRE_TOOLS"), "this dn does not play music")
+            self.skipTest("this dn was built without its music player")
+        self.out = self.tmp / "heard"
+        os.environ["DNR_SOUND"] = "test:%d:%s" % (self.SPEED, self.out)
+        self.addCleanup(os.environ.pop, "DNR_SOUND", None)
+
+    def put(self, name, data=None):
+        (self.l / name).write_bytes(data or songs.wav(songs.tones(3)))
+        return self.l / name
+
+    def album(self, seconds=20, words=True):
+        """Three songs with names in the order of their files, and something else between them"""
+        for i, name in enumerate(("One", "Two", "Three")):
+            self.put("%d.flac" % (i + 1), songs.flac(songs.tones(seconds, 8000), 8000, title=name, artist="The Tests", album="Tones", date="2026"))
+        if words:
+            (self.l / "2 words.txt").write_text("not a song")
+
+    def heard(self):
+        a = array.array("f")
+        a.frombytes(self.out.read_bytes())
+        return a
+
+    def log(self):
+        return Path(str(self.out) + ".log").read_text().splitlines()
+
+    @staticmethod
+    def state(e, *a):
+        return dict(x.partition(" ")[::2] for x in e.ask(*(a or ("music-state",))).decode("utf-8").splitlines())
+
+    def end(self, e):
+        for _ in range(600):
+            s = self.state(e)
+            if s["ended"] == "1":
+                return s
+            time.sleep(0.05)
+        raise AssertionError("it does not end: %r" % s)
+
+
+class SongEngine(Songs):
+    SPEED = 20
+
+    def test_without_loss(self):
+        """What is heard is what is in the file, to the last bit."""
+        for rate, name, data in ((44100, "a.wav", songs.wav), (48000, "b.wav", lambda t, r: songs.wav(t, r, 24)), (22050, "c.wav", lambda t, r: songs.wav(t, r, 32)),
+                                 (44100, "d.aiff", songs.aiff), (96000, "e.flac", songs.flac)):
+            t = songs.tones(0.7, rate)
+            self.out.unlink(missing_ok=True)
+            with Engine() as e:
+                s = self.state(e, "music", self.put(name, data(t, rate)))
+                self.assertEqual((name, s["rate"], float(s["long"])), (name, str(rate), 0.7))
+                self.end(e)
+            got = self.heard()
+            self.assertEqual((name, len(got)), (name, 2 * len(t[0])))
+            self.assertLess(max(abs(a - b / 32768) for a, b in zip(got, songs.mixed(t))), 1e-6, name)
+
+    def test_compressed(self):
+        for name, rate in (("tones.mp3", 44100), ("tones.ogg", 44100), ("tones.opus", 48000), ("tones.m4a", 44100)):
+            self.out.unlink(missing_ok=True)
+            with Engine() as e:
+                a = self.state(e, "music-look", songs.SOUNDS / name)
+                self.assertEqual((a["title"], a["artist"], a["album"], a["rate"], a["channels"]), ("Tones", "dn", "Tests", str(rate), "2"), name)
+                self.state(e, "music", songs.SOUNDS / name)
+                self.end(e)
+            got = self.heard()
+            self.assertEqual((name, len(got)), (name, 2 * rate), "what the encoder put before and after it is heard")
+            self.assertEqual((name, round(songs.turns(got, 0, rate)), round(songs.turns(got, 1, rate))), (name, 440, 880))
+            self.assertAlmostEqual((sum(v * v for v in got) / len(got)) ** 0.5, 0.354, delta=0.03, msg=name)
+
+    def test_no_gap(self):
+        one, two = songs.tones(6, 44100), songs.tones(0.9, 44100, 550, 330)
+        with Engine() as e:
+            self.state(e, "music", self.put("a.flac", songs.flac(one)))
+            self.assertEqual(self.state(e, "music-next", self.put("b.wav", songs.wav(two)))["next"], "1")
+            s = self.end(e)
+        self.assertEqual((s["song"], s["long"]), ("2", "0.90"))
+        got, want = self.heard(), songs.mixed(one) + songs.mixed(two)
+        self.assertEqual(len(got), len(want))
+        self.assertLess(max(abs(a - b / 32768) for a, b in zip(got, want)), 1e-6)
+        self.assertEqual(sum(x.startswith("open") for x in self.log()), 1)
+
+    def test_another_rate(self):
+        with Engine() as e:
+            self.state(e, "music", self.put("a.wav", songs.wav(songs.tones(6))))
+            self.state(e, "music-next", self.put("b.wav", songs.wav(songs.tones(0.5, 32000), 32000)))
+            self.assertEqual(self.end(e)["rate"], "32000")
+        self.assertEqual(len(self.heard()), 12 * 44100 + 32000)
+
+    def test_look(self):
+        with Engine() as e:
+            f = self.put("a.flac", songs.flac(songs.tones(0.2), cover=pictures.png(pictures.flag()), title="\u0422\u0443\u043c\u0430\u043d", artist="\u00c5sa", date="1999"))
+            a = self.state(e, "music-look", f)
+            self.assertEqual((a["title"], a["artist"], a["year"], a["long"], a["bits"], a["cover"]), ("\u0422\u0443\u043c\u0430\u043d", "\u00c5sa", "1999", "0.20", "16", "1"))
+            self.assertEqual(self.state(e, "music-cover", f)["size"], "60 40")
+            f = self.put("b.wav", songs.wav(songs.tones(0.2), title="In a wave"))
+            a = self.state(e, "music-look", f)
+            self.assertEqual((a["title"], a["cover"]), ("In a wave", "0"))
+            self.assertFalse(e.send("music-cover", f)[0])
+            (self.l / "Folder.png").write_bytes(pictures.png(pictures.flag(30, 20)))
+            self.assertEqual((self.state(e, "music-look", f)["cover"], self.state(e, "music-cover", f)["size"]), ("1", "30 20"))
+
+    def test_none(self):
+        with Engine() as e:
+            for a in (("music", self.l / "nowhere.mp3"), ("music", self.put("a.mp3", b"This is no song at all. " * 90)), ("music", self.l), ("music-seek", 3)):
+                self.assertFalse(e.send(*a)[0], a)
+            self.assertEqual(self.state(e)["playing"], "0")
+
+    def test_damaged(self):
+        """No file, whatever is in it, makes the engine end."""
+        import random
+        chance = random.Random(7)
+        whole = [songs.wav(songs.tones(0.1)), songs.aiff(songs.tones(0.1)), songs.flac(songs.tones(0.1), cover=pictures.png(pictures.flag()), title="x")]
+        whole += [(songs.SOUNDS / ("tones." + x)).read_bytes() for x in ("mp3", "ogg", "opus", "m4a")]
+        names = ("wav", "aiff", "flac", "mp3", "ogg", "opus", "m4a")
+        with Engine() as e:
+            for i in range(24):
+                for name, data in zip(names, whole):
+                    f = self.put("a." + name, songs.damaged(data, i, chance))
+                    try:
+                        for a in (("music-look", f), ("music-cover", f), ("music", f), ("music-seek", 0.05), ("music-state",)):
+                            e.send(*a)
+                    except AssertionError as x:
+                        (Path(tempfile.gettempdir()) / f.name).write_bytes(f.read_bytes())
+                        raise AssertionError("%s number %d: %s" % (name, i, x))
+
+
+class SongMoves(Songs):
+    """At the speed of music"""
+
+    def test_pause_and_moves(self):
+        with Engine() as e:
+            self.state(e, "music", self.put("a.wav", songs.wav(songs.tones(9, 8000), 8000)), 2)
+            time.sleep(0.4)
+            a = float(self.state(e, "music-pause", 1)["at"])
+            self.assertTrue(2.2 < a < 4, a)
+            time.sleep(0.3)
+            s = self.state(e)
+            self.assertEqual((float(s["at"]), s["playing"]), (a, "0"))
+            self.assertEqual(float(self.state(e, "music-seek", 7)["at"]), 7)
+            self.assertEqual(self.state(e, "music-volume", 30)["volume"], "30")
+            self.state(e, "music-pause", 0)
+            time.sleep(0.5)
+            s = self.state(e)
+            self.assertTrue(7.2 < float(s["at"]) < 9 and s["playing"] == "1", s)
+            self.assertTrue(any(int(x) > 20 for x in s["bands"].split()), "the bars show nothing")
+            self.assertEqual(self.state(e, "music-stop")["playing"], "0")
+        self.assertIn("volume 0.30", " ".join(self.log()))
+
+
+class Loudspeakers(Songs):
+    """The way to real loudspeakers, as far as a computer without them has it: a PulseAudio server that swallows the sound.
+    Its device takes a little at a time, as a real one does; without the last word it would take two seconds at once."""
+
+    def test_pulse(self):
+        if not sys.platform.startswith("linux") or not shutil.which("pulseaudio"):
+            self.skipTest("needs Linux and pulseaudio")
+        os.environ.pop("DNR_SOUND")
+        at = self.tmp / "pulse"
+        at.mkdir(mode=0o700)
+        env = dict(os.environ, XDG_RUNTIME_DIR=str(at), PULSE_RUNTIME_PATH=str(at), PULSE_STATE_PATH=str(at), PULSE_COOKIE=str(at / "cookie"), HOME=str(at))
+        server = subprocess.Popen(["pulseaudio", "-n", "--daemonize=no", "--use-pid-file=no", "--exit-idle-time=-1", "--log-target=file:%s/log" % at,
+                                   "-L", "module-native-protocol-unix socket=%s/native" % at, "-L", "module-null-sink norewinds=1"], env=env)
+        self.addCleanup(server.wait, 20)
+        self.addCleanup(server.terminate)
+        for _ in range(200):
+            if (at / "native").exists():
+                break
+            time.sleep(0.05)
+        for k, v in (("PULSE_SERVER", "unix:%s/native" % at), ("PULSE_COOKIE", str(at / "cookie"))):
+            os.environ[k] = v
+            self.addCleanup(os.environ.pop, k, None)
+        with Engine() as e:
+            begin = time.time()
+            self.state(e, "music", self.put("a.wav", songs.wav(songs.tones(3))))
+            self.state(e, "music-next", self.put("b.wav", songs.wav(songs.tones(3, 48000), 48000)))
+            time.sleep(1.5)
+            s, late = self.state(e), time.time() - begin
+            begin += late
+            self.assertTrue(late - 0.6 < float(s["at"]) <= late + 0.1, (s, late))
+            time.sleep(1)
+            t = self.state(e)
+            self.assertAlmostEqual(float(t["at"]) - float(s["at"]), time.time() - begin, delta=0.3)
+            a = self.state(e, "music-pause", 1)["at"]
+            time.sleep(0.5)
+            self.assertEqual(self.state(e)["at"], a)
+            self.state(e, "music-seek", 2.5)
+            self.state(e, "music-pause", 0)
+            s = self.end(e)
+            self.assertEqual((s["song"], s["rate"], s["problem"]), ("2", "48000", ""))
+
+
+class GuiSongs(Songs):
+    def test_play_a_folder(self):
+        self.album()
+        s = self.gui("text:2.flac", "f3", "wait", "pause:300", "dump", "ctrl+right", "pause:100", "dump", "ctrl+right", "dump", "ctrl+left", "ctrl+left", "pause:100", "dump",
+                     "space", "dump", "esc", "dump")
+        self.assertEqual((s["screen"], s["songs"][0]), (["music"] * 5 + ["panels"] * 2, "3"))
+        self.assertEqual((s["title"][:5], s["by"][0]), (["Two", "Three", "Three", "One", "One"], "The Tests, Tones"))
+        self.assertIn("This is the last song", s["message"][2])
+        self.assertEqual((s["playing"][:5], s["long"][0]), (["1", "1", "1", "1", "0"], "20"))
+        self.assertEqual(len(s["song"]), 5, "one that was paused is put away with the player")
+        self.assertEqual(s["cursor0"][-1], "1.flac", "the panel is at another file")
+
+    def test_goes_on(self):
+        """The music does not need its player."""
+        self.album(3)
+        s = self.gui("text:1.flac", "f3", "wait", "ctrl+right", "esc", "dump", "alt+f11", "pause:200", "dump", "shift+f11", "dump", "shift+f11", "dump", "ctrl+f11", "dump", "esc",
+                     "pause:4000", "wait")
+        self.assertEqual((s["screen"][:5], s["title"][:2]), (["panels"] * 4 + ["music"], ["Two", "Three"]))
+        self.assertEqual(s["playing"][1:4], ["1", "0", "1"])
+        self.assertEqual(len(s["song"]), 5, "it is not put away after the last song")
+
+    def test_by_itself(self):
+        self.album(1)
+        s = self.gui("text:2.flac", "f3", "wait", "dump", "pause:1500", "wait", "dump", "pause:1500", "wait", "dump", "space", "pause:200", "dump")
+        self.assertEqual((s["title"][:3], s["ended"][:3]), (["Two", "Three", "Three"], ["0", "0", "1"]))
+        self.assertEqual((s["playing"][3], s["ended"][3]), ("1", "0"))
+        self.assertEqual(sum(x.startswith("open") for x in self.log()), 1, "the second one did not begin where the first ended")
+
+    def test_time_and_loudness(self):
+        self.album()
+        s = self.gui("text:1.flac", "f3", "wait", "space", "right", "dump", "left", "left", "dump", "text:-", "text:-", "dump", "f8", "f8", "dump", "end", "dump", "enter", "wait", "dump",
+                     "esc", "esc")
+        self.assertEqual((s["time"][:2], s["volume"][2], s["order"][3]), (["10", "0"], "90", "Repeat this song"))
+        self.assertEqual((s["choice"][4], s["title"][4], s["title"][5]), ("3", "One", "Three"))
+
+    def test_marked_and_lists(self):
+        self.album()
+        s = self.gui("text:1.flac", "ins", "end", "ins", "ctrl+f11", "wait")
+        self.assertEqual((s["songs"], s["title"]), (["2"], ["One"]))
+        (self.l / "list.m3u8").write_text("#EXTM3U\n3.flac\n\nhttp://127.0.0.1/no.mp3\n./1.flac\nnowhere.mp3\n", encoding="utf-8")
+        s = self.gui("text:list", "f3", "wait")
+        self.assertEqual((s["songs"], s["title"]), (["2"], ["Three"]))
+
+    def test_broken(self):
+        self.album()
+        self.put("2.flac", b"nothing of the kind")
+        s = self.gui("text:1.flac", "f3", "wait", "ctrl+right", "pause:300", "wait", "dump")
+        self.assertEqual((s["title"][0], s["playing"][0]), ("Three", "1"), "it does not go past a broken one")
+        for n in "13":
+            self.put(n + ".flac", b"nothing of the kind")
+        s = self.gui("text:1.flac", "f3", "wait", "pause:300", "wait")
+        self.assertEqual(s["playing"], ["0"])
+        self.assertTrue(s["trouble"][0])
+
+    def test_none_here(self):
+        self.assertIn("no music", " ".join(self.gui("ctrl+f11")["message"]).lower())
+
+
+class TuiSongs(InTerminal, Songs):
+    def test_play(self):
+        self.album(words=False)
+        s = self.open_(F3, "Music - 3 of 3", "The Tests, Tones", "In order", name="3")
+        s.send(" ")
+        s.until(lambda: "= Three" in str(s.screen))
+        s.send("\x1b[1;5D")
+        s.until("Music - 2 of 3")
+        s.send("\x1b[H\r")
+        s.until("Music - 1 of 3")
+        s.send("\x1b[C")
+        s.until(lambda: re.search(r"0:1\d .* 0:20", str(s.screen)))
+        s.send("--")
+        s.until("90%")
+        s.send(F8)
+        s.until("Repeat all")
+        s.send("\x1b")
+        s.until(lambda: s.shows("F10", "\u25ba One 0:1"))
+        s.send("\x1b[23;5~")
+        s.until("Music - 1 of 3")
+        s.send(" ")
+        s.send("\x1b")
+        s.until(lambda: s.shows("F10") and not s.shows("One 0:"))
+        self.assertTrue(s.close())
+        kept = list(Path(CACHE, "config").rglob("music.ini"))
+        self.assertEqual([p.read_text() for p in kept], ["volume=90\norder=1\n"])
+        kept[0].unlink()
+
+    def test_mouse(self):
+        self.album(words=False)
+        s = self.open_(F3, "Music - 3 of 3", name="3")
+        s.until(lambda: re.search(r"0:0\d .* 0:20 +\u2502", str(s.screen)))
+        begin = time.time()
+        s.send("\x1b[<0;27;25M\x1b[<0;27;25m")
+        s.until(lambda: re.search(r"0:1\d .* 0:20", str(s.screen)))
+        self.assertLess(time.time() - begin, 8, "it came there by itself")
+        s.send("\x1b[<0;60;3M\x1b[<0;60;3m\x1b[<0;60;3M\x1b[<0;60;3m")
+        s.until("Music - 2 of 3")
+        s.send("\x1b")
+        s.until(lambda: s.shows("Two 0:0"))
+        s.send("\x1b[<0;97;30M\x1b[<0;97;30m")
+        s.until("Music - 2 of 3")
+        s.send("\x1b")
+
+    def test_none_here(self):
+        (self.l / "3.txt").write_text("words")
+        s = self.open_("\x1b[23;5~", "There is no music in this folder", name="3")
+        s.send("\x1b")
+
+class Code(Case):
+    """Program text in the editors. The document engine reads it, so dn needs that."""
+
+    PROGRAM = "unit U;\n\ninterface\n\nimplementation\n\nfunction One(A: Integer): Integer;\nbegin\n  if A > 1 then\n    Result := A + 2;\nend;\n\n" \
+              "{ of two }\nprocedure Two;\nbegin\n  One(3);\nend;\n\nend.\n"
+
+    def setUp(self):
+        super().setUp()
+        if "tree-sitter" not in subprocess.run([str(DN), "--licenses"], capture_output=True, timeout=60).stdout.decode("utf-8", "replace").lower():
+            self.assertFalse(os.environ.get("DNR_REQUIRE_TOOLS"), "this dn does not know programs")
+            self.skipTest("this dn was built without its document engine")
+
+    def program(self, text=PROGRAM, name="z.pas"):
+        (self.l / name).write_bytes(text.encode())
+        return self.l / name
+
+    def text(self, name="z.pas"):
+        return (self.l / name).read_bytes().decode()
+
+
+def coloured(e, text, first=0, count=10000):
+    """The coloured parts of a text, as {"word:begin", ...}"""
+    out = []
+    for line, spans in zip(text.split("\n")[first:], e.ask("code-lines", first, count).decode().split("\n")):
+        v, raw = [int(x) for x in spans.split()], line.encode()
+        for at, size, kind in zip(v[::3], v[1::3], v[2::3]):
+            assert 0 <= at < at + size <= len(raw), (line, spans)
+            out.append("%s:%s" % (programs.COLOURS[kind], raw[at:at + size].decode()))
+    return out
+
+
+def defined(e):
+    return [tuple(x.split(" ", 3)) for x in e.ask("code-list").decode().splitlines()]
+
+
+class CodeEngine(Code):
+    def test_languages(self):
+        with Engine() as e:
+            for name, language, text, colours, names in programs.SAMPLES:
+                about = e.ask("code-open", name, text).decode().split("\n")
+                self.assertEqual((name, about[0]), (name, "language " + language))
+                got = coloured(e, text)
+                # a colour may cover some more, such as the quotes
+                missing = [c for c in re.split(r" (?=(?:%s):)" % "|".join(programs.COLOURS), colours)
+                           if not any(g.startswith(c.split(":")[0]) and c.split(":", 1)[1] in g for g in got)]
+                self.assertEqual((name, missing), (name, []), got)
+                if names is not None:
+                    self.assertEqual((name, ", ".join(x[2] + " " + x[3] for x in defined(e))), (name, names))
+
+    def test_comment_marks(self):
+        with Engine() as e:
+            for name, mark, end in (("a.c", "//", ""), ("a.py", "#", ""), ("a.html", "<!--", "-->"), ("a.css", "/*", "*/"), ("a.sql", "--", ""), ("a.json", "", "")):
+                self.assertEqual(e.ask("code-open", name, "").decode().split("\n")[1:3], ["mark " + mark, "end " + end])
+            for name in ("a.xyz", "a", ""):
+                self.assertEqual(e.send("code-open", name, "x")[0], False, name)
+            self.assertEqual(e.send("code-lines", 0, 1)[0], False)
+
+    def test_changes(self):
+        """After any change the colours are those of a text that is read as a whole."""
+        rnd = random.Random(5)
+        words = ["begin", "end;", "{", "}", "'", "// x", "function F: T;", "", "  x := 1;", "\u0434\u0430", "type T = class end;"]
+        for name in ("a.pas", "a.md", "a.py"):
+            lines = [rnd.choice(words) for _ in range(40)]
+            with Engine() as e, Engine() as whole:
+                e.ask("code-open", name, "\n".join(lines))
+                for turn in range(60):
+                    at = rnd.randrange(len(lines) + 1)
+                    count = min(rnd.randrange(4), len(lines) - at)
+                    fresh = [rnd.choice(words) for _ in range(rnd.randrange(4))]
+                    if len(lines) - count + len(fresh) < 1:
+                        continue
+                    last = at + count == len(lines)
+                    if last and at > 0:
+                        at, count, fresh = at - 1, count + 1, [lines[at - 1]] + fresh
+                    lines[at:at + count] = fresh
+                    e.ask("code-edit", at, count, "\n".join(fresh) + ("" if last or not fresh else "\n"))
+                    if turn % 5 == 0:
+                        text = "\n".join(lines)
+                        whole.ask("code-open", name, text)
+                        self.assertEqual((name, turn, coloured(e, text)), (name, turn, coloured(whole, text)))
+                        self.assertEqual(defined(e), defined(whole))
+
+    def test_pieces(self):
+        text = "int f(int a) {\n  return g(a, 1);\n}\n"
+        with Engine() as e:
+            e.ask("code-open", "a.c", text)
+            place, seen = (1, 11, 1, 11), []
+            for _ in range(20):
+                good, new = e.send("code-around", *place)
+                if not good:
+                    self.assertEqual(place, (0, 0, 3, 0))
+                    break
+                new = tuple(int(x) for x in new.split())
+                self.assertTrue(new[:2] <= place[:2] and new[2:] >= place[2:], (place, new))
+                place = new
+                rows = text.split("\n")[place[0]:place[2] + 1]
+                rows[-1] = rows[-1][:place[3]]
+                rows[0] = rows[0][place[1]:]
+                seen.append("\n".join(rows))
+            for want in ("a", "(a, 1)", "g(a, 1)", "return g(a, 1);", "{\n  return g(a, 1);\n}"):
+                self.assertIn(want, seen)
+
+    def test_no_text_ends_it(self):
+        rnd = random.Random(7)
+        with Engine() as e:
+            for name, _, text, _, _ in programs.SAMPLES:
+                raw = bytearray(text.encode() * 4)
+                for _ in range(3):
+                    for _ in range(6):
+                        raw[rnd.randrange(len(raw))] = rnd.choice(b"\0\x01(){}[]<>\"'`\\ \n\xd0\xff#*/")
+                    for t in (raw.decode("utf-8", "replace"), raw.decode("latin-1")[:rnd.randrange(len(raw))]):
+                        if not e.send("code-open", name, t)[0]:
+                            continue    # its first line does not say any more what it is
+                        e.ask("code-lines", 0, 1000)
+                        e.ask("code-list")
+                        e.send("code-around", 1, 3, 2, 1)
+            for t in ("(" * 100000, "{" * 20000 + "\n" * 5, "a " * 200000, "\n" * 200000, "'" * 50001):
+                for name in ("a.c", "a.pas", "a.md"):
+                    t0 = time.monotonic()
+                    e.ask("code-open", name, t)
+                    e.ask("code-lines", 0, 60)
+                    e.ask("code-list")
+                    self.assertLess(time.monotonic() - t0, 20, (name, t[:9]))
+            # whatever was asked, the engine is there for the next one
+            self.assertIn(b"Pascal", e.ask("code-open", "a.pas", "begin end."))
+
+
+class GuiCode(Code):
+    def code(self, *steps, name="z.pas"):
+        return self.gui("text:" + name, "f4", "wait", *steps)
+
+    def test_colours(self):
+        self.program()
+        s = self.code("dump", "f7", "text:procedure Two", "enter", "home", "text:// ", "wait")
+        self.assertEqual((s["screen"], s["language"]), (["edit"] * 2, ["Pascal"] * 2))
+        self.assertIn("7 word:function func:One type:Integer type:Integer", s["code"])
+        self.assertIn("16 func:One number:3", s["code"])
+        self.assertIn("14 word:procedure func:Two", s["code"])
+        self.assertIn("14 comment:// procedure Two;", s["code"])
+
+    def test_in_the_preview(self):
+        self.program()
+        s = self.gui("text:z.pas", "f9", "wait")
+        self.assertEqual((s["screen"], s["language"]), (["panels"], ["Pascal"]))
+        self.assertIn("7 word:function func:One type:Integer type:Integer", s["code"])
+
+    def test_definitions(self):
+        self.program()
+        s = self.code("ctrl+end", "alt+f1", "wait", "dump", "text:on", "dump", "enter", "dump", "alt+f1", "wait", "text:nothing", "dump", "enter")
+        self.assertEqual(s["choice"], ["One 7 function", "Two 14 function [here]", "One 7 function [here]"])
+        self.assertEqual((s["overlay"], s["line"][2:]), (["heads", "heads", "none", "heads", "none"], ["7", "7", "7"]))
+        s = self.gui("text:z.pas", "f3", "wait", "alt+f1", "wait", "down", "enter")
+        self.assertEqual((s["screen"], s["line"]), (["view"], ["14"]))
+
+    def test_go_to_line(self):
+        self.program()
+        s = self.code("ctrl+l", "text:9:6", "enter", "dump", "ctrl+l", "text:0", "enter", "dump", "esc", "ctrl+l", "text:999", "enter")
+        self.assertEqual((s["line"], s["column"]), (["9", "9", "20"], ["6", "6", "1"]))
+        self.assertIn("1 to 20", s["error"][0])
+
+    def test_pieces(self):
+        self.program()
+        s = self.code("ctrl+l", "text:10:15", "enter", *["alt+up", "wait", "dump"] * 6, "alt+down", "dump", "alt+down", "text:x", "alt+down", "dump")
+        got = s["picked"]
+        self.assertIn("A + 2", got[:6])
+        self.assertTrue(all(len(a) < len(b) for a, b in zip(got, got[1:6])), got)
+        self.assertEqual((got[6], got[7]), (got[4], ""))
+        t0 = time.monotonic()
+        s = self.code("ctrl+a", *["alt+up", "wait"] * 3, "dump", "alt+down")
+        self.assertLess(time.monotonic() - t0, 10, "nothing is larger than everything")
+        self.assertEqual(len(s["picked"][0]), len(self.PROGRAM))
+
+    def test_comment(self):
+        p = self.program()
+        self.code("ctrl+l", "text:7", "enter", *["shift+down"] * 4, "wait", "ctrl+/", "f2")
+        lines = self.PROGRAM.split("\n")
+        self.assertEqual(self.text().split("\n"), lines[:6] + ["// " + x for x in lines[6:10]] + lines[10:])
+        s = self.code("ctrl+l", "text:7", "enter", *["shift+down"] * 4, "wait", "ctrl+/", "f2", "ctrl+/", "ctrl+z", "dump")
+        self.assertEqual((p.read_bytes().decode(), s["modified"][0]), (self.PROGRAM, "0"))
+        self.program("a {\n  color: red\n}\n", "z.css")
+        self.code("down", "ctrl+/", "f2", name="z.css")
+        self.assertEqual(self.text("z.css"), "a {\n  /* color: red */\n}\n")
+        self.program('{ "a": 1 }\n', "z.json")
+        self.assertIn("no comments", self.code("ctrl+/", name="z.json")["message"][0])
+
+    def test_unknown(self):
+        self.program("words\n", "z.xyz")
+        s = self.code("dump", "alt+f1", "wait", "dump", "alt+up", "wait", "ctrl+/", name="z.xyz")
+        self.assertNotIn("language", s)
+        self.assertEqual((s["screen"], s["overlay"][-1]), (["edit"] * 3, "none"))
+        self.assertIn("does not know the language", s["message"][1])
+
+    def test_large(self):
+        """What is typed in a large file does not wait for the colours."""
+        self.program("".join("procedure P%d;\nbegin\n  X(%d);\nend;\n\n" % (i, i) for i in range(20000)))
+        t0 = time.monotonic()
+        s = self.code("ctrl+end", *["text:x"] * 50, "wait", "dump", "alt+f1", "wait")
+        self.assertLess(time.monotonic() - t0, 25)
+        self.assertEqual((s["line"][0], len(s["choice"])), ("100001", 20000))
+
+
+class TuiCode(InTerminal, Code):
+    ALT_F1, UP, DOWN, COMMENT = "\x1b[1;3P", "\x1b[1;3A", "\x1b[1;3B", "\x1f"
+
+    def edit(self, text=Code.PROGRAM, name="z.pas"):
+        (self.l / "3.txt").unlink(missing_ok=True)
+        self.program(text, name)
+        return self.open_(F4, "Edit - ", "F2 Save", name=name.split(".")[0])
+
+    def test_definitions(self):
+        s = self.edit()
+        s.send(self.ALT_F1)
+        s.until(lambda: s.shows("Definitions", "One", "Two", "function"))
+        s.send("tw")
+        s.until(lambda: s.shows("Two") and not re.search(r"One +function", str(s.screen)))
+        s.send("\r")
+        s.until("14:1 [")
+        s.send("\x0c")
+        s.until("umber")
+        s.send("7\r")
+        s.until("7:1 [")
+
+    def test_comment_and_undo(self):
+        s = self.edit()
+        s.send("\x1b[B" * 6)
+        s.until("7:1 [")
+        s.send(self.COMMENT)
+        s.until("// function One")
+        s.send(self.COMMENT)
+        s.until(lambda: not s.shows("// function One"))
+        # the whole function, and back
+        for _ in range(3):
+            s.send(self.UP)
+        s.send(self.COMMENT)
+        s.until(lambda: s.shows("// begin", "//   if A > 1"))
+        s.send(F2)
+        s.drain(0.5)
+        self.assertIn("\n// function One(A: Integer): Integer;\n// begin\n//   if A > 1 then\n//     Result := A + 2;\n// end;\n\n{ of two }", self.text().replace("\r", ""))
+        s.send("\x1b\x7f")
+        s.until(lambda: not s.shows("// begin"))
+        s.send(F2)
+        s.drain(0.5)
+        self.assertEqual(self.text().replace("\r", ""), self.PROGRAM)
+
+    def test_unknown(self):
+        s = self.edit("words\n", "z.xyz")
+        s.send(self.ALT_F1)
+        s.until("does not know the language")
+        s.send("\r")
+        s.until(lambda: not s.shows("does not know the language"))
+
+    def test_colours(self):
+        s = self.edit()
+        s.until(lambda: s.screen.colour("function One") not in (None, s.screen.colour("A > 1")))
+        self.assertNotEqual(s.screen.colour("{ of two }"), s.screen.colour("One(3)"))
+        self.assertNotEqual(s.screen.colour("begin"), s.screen.colour("Result"))
 
 
 if __name__ == "__main__":

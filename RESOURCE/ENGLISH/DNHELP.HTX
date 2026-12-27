@@ -119,7 +119,7 @@ assisted by councils and ideas, as well as all who did not obstruct.
  ù {Screen Savers:Savers}
  ù {User Menus:UserMenu}
  ù {Point and shot:ExtFile} on [Enter], [Shift-Enter], [Alt-Enter]
- ù {CD Player:CDPlayer}
+ ù {Music:Music}, also while you work
  ù Games: {Tetris:Tetris} and {Pentix:Pentix}
 
 .topic WindowsFeature
@@ -140,7 +140,7 @@ assisted by councils and ideas, as well as all who did not obstruct.
   F8    {Delete     :DeleteFiles}{Single Del  :_}{UU Decode     :UUDecode}{Cmd history   :CmdHistory}
   F9    {Next Wnd   :WindowsFeature}{Prev Wnd    :WindowsFeature}{Print         :PrintManager}{Game          :Game}
   F10   {Main Menu  :MainMenu}{Ega Lines   :_}{VideoMode 1   :_}{VideoMode 2   :_}
-  F11              {Sprdsheet   :SpreadSheet}{CD player     :CDPlayer}{Link          :NavyLink}
+  F11              {Sprdsheet   :SpreadSheet}{Music         :Music}{Link          :NavyLink}
 
 
          Alt                        Ctrl
@@ -296,7 +296,7 @@ This menu offers you various functions for working with disks.
                            a character is chosen.
   {Phone Book        :Phone} - Telephone book
   {Open spreadsheet  :SpreadSheet} - Create/open spreadsheet
-  {CD Player         :CDPlayer} - Opens CD Player.
+  {Music             :Music} - Plays the songs of the panel.
 
   {Terminal          :Terminal} - Open terminal window.
   {Navigator Link    :NavyLink} - Run serial port link
@@ -789,6 +789,7 @@ To exchange data between them, the same Clipboard used.
 
  See also {"Editor commands":EditorCommands}
           {"Editor window":EditorWindow}
+          {"Programs in the editor":Programs}
 
 .topic EditorWindow = 10000
 .title Editor window
@@ -924,8 +925,11 @@ Another feature of the editor is multilevel undo.
                                   ³
    Search for a string            ³ Ctrl+Q F
    Search and replace             ³ Ctrl+Q A
-   Repeat the last search         ³ Ctrl+L
+   Repeat the last search         ³ Shift+F7
+   Go to a line                   ³ Ctrl+L or Alt+G
    Cancel operation               ³ Esc
+
+See also {Programs in the editor:Programs}
 
 .topic DiskOperations
 .title Working with disks
@@ -3050,4 +3054,220 @@ compression methods.
 
 .topic ArvidFindResults
 .title Arvid Find Results
+
+.topic MailList=48080, MailRead=48081, MailWrite=48082
+.title Mail
+
+ F11 opens your mail. The first time dn asks for the account.
+The keys are the same in the graphical interface.
+
+ In the list and in a message
+
+  Enter        Open the message, or follow the link
+  Esc          Back
+  Tab          Next link, Shift-Tab the one before
+  Alt-F1       Mailboxes and accounts, Backspace does the same
+  Ctrl-N       New message
+  F2           Forward
+  F4           Reply, or go on with a draft
+  Shift-F4     Reply to all
+  F5           Save the files into the folder of the panel
+  F6           Move to another mailbox
+  F7           Find. Words, or from:anna subject:boat
+               is:unread has:attachment date:3d
+  Shift-F7     Find the next place in a message
+  F8           Delete to the trash
+  Space        Mark, Ctrl-A marks all
+  Ctrl-D       Add or remove a star
+  Ctrl-U       Mark as unread or read
+  Ctrl-R       Refresh
+  Ctrl-Up/Down The message before or after this one
+
+ In the list a square is a new message, * a star, + files
+and < means that you have replied.
+
+ While you write
+
+  Tab          Next field, Shift-Tab the one before
+  F9           Send, Ctrl-Enter does the same
+  F2           Save as a draft
+  F5           Attach a file
+  Del          Take off a file that is chosen
+  Esc          Close, and choose what becomes of the text
+
+ The password is kept in the password store of your system,
+never in a file. Pictures that a message would load from
+elsewhere are not loaded, so nobody learns that you read it.
+
+.topic PdfRead=48083, PdfPages=48084
+.title PDF documents
+
+ F3 on a PDF reads it, F4 shows its pages. The keys are the
+same in the graphical interface, which shows the pages as they
+are printed. Here is their text.
+
+ While you read
+
+  PgUp, PgDn   Scroll, Space goes on
+  Left, Right  The page before or after
+  Ctrl-L       Go to a page
+  Alt-F1       Contents
+  Tab          Next link, Shift-Tab the one before
+  Enter        Follow the link, Alt-Left goes back
+  F7           Find, Shift-F7 finds the next place
+  F8           Lines as long as the window, or every word where
+               it stands on the page, for tables
+  Ctrl-C       Copy the text of the page
+  F4           The pages
+  F2           Save, Shift-F2 saves under another name
+  Esc          Close
+
+ In the list of pages
+
+  Space        Mark, the keys + and - mark by numbers
+  Ctrl-A       Mark all, * turns the marks round
+  F5           Copy the pages to a new file
+  Shift-F5     Add the pages of a PDF, JPEG or PNG file
+  F6           Move
+  F8           Delete
+  Ctrl-Right   Turn right, Ctrl-Left turns left
+  Ctrl-Z       Undo, Ctrl-Y does it again
+  F2           Save, Shift-F2 saves under another name
+  Enter        Read the page
+
+ The file is only changed when you save. To join files, mark
+them and choose Join into one PDF in the menu File.
+
+.topic OfficeRead=48085, OfficePages=48086
+.title Word and PowerPoint files
+
+ F3 on a Word or PowerPoint file (doc, docx, ppt, pptx) reads it
+like a PDF, with the same keys. It cannot be changed here. The
+graphical interface shows its pages and pictures. They look much
+like in Office, but the lines may break at other places.
+
+ While you read
+
+  PgUp, PgDn   Scroll, Space goes on
+  Left, Right  The page or slide before or after
+  Ctrl-L       Go to a page
+  Alt-F1       Contents
+  Tab          Next link, Shift-Tab the one before
+  Enter        Follow the link, Alt-Left goes back
+  F7           Find, Shift-F7 finds the next place
+  F8           Lines as long as the window, or every word where
+               it stands on the page
+  Ctrl-C       Copy the text of the page
+  F2           Save all pages as a PDF
+  F4           The pages
+  Esc          Close
+
+ In the list of pages
+
+  Space        Mark, the keys + and - mark by numbers
+  Ctrl-A       Mark all, * turns the marks round
+  F5           Copy the pages to a new PDF
+  F2           Save all pages as a PDF
+  Enter        Read the page
+
+.topic Sheet=48087
+.title Excel files
+
+ F3 on an Excel file (xls, xlsx, xlsb) shows its sheets. They can
+be read, found and copied, not changed. The last lines tell what
+is in the cell: all of its text, its formula, note and link.
+
+  Arrows       To another cell, with Shift they choose cells;
+               the last line tells how many and their sum
+  Ctrl-Arrows  To the end of the filled cells
+  Home, End    First or last column
+  Ctrl-Home    First cell, Ctrl-End goes to the last
+  Tab          Next sheet, Shift-Tab the one before
+  Alt-F1       List of sheets, also those that are hidden
+  Ctrl-L       Go to a cell like B12, a range like B2:D9 or a
+               sheet by its name
+  F7           Find in all sheets, Shift-F7 finds the next cell
+  F8           Narrow columns, or as wide as their contents
+  Ctrl-A       Choose the whole sheet
+  Ctrl-C       Copy the chosen cells, for Excel or a text
+  Enter        Follow the link of the cell
+  Esc          Close
+
+.topic Picture=48088
+.title Pictures
+
+ F3 on a picture shows it: png, jpg, gif, webp, tif, bmp, ico, svg,
+tga, pnm, qoi, dds, hdr. F4 opens the list of changes at once. The
+colours are as many as the terminal has.
+
+  Left, Right  Previous or next picture of the panel, also PgUp,
+               PgDn and Space. A picture larger than the window
+               is moved with the arrows
+  Home, End    First or last picture
+  +, -         Larger or smaller, 0 fits the window, 1 is the true
+               size, one pixel for each
+  F8           White or black background
+  Enter        Stops or plays a moving picture, or changes between
+               fitting the window and the true size
+  F4           Changes: cut out a part, size, brightness, contrast
+               and colour, shades of grey, turn, mirror
+  Ctrl-Left    Turn left, Ctrl-Right turns right
+  Ctrl-Z       Undo, Ctrl-Y does it again
+  F2           Save, Shift-F2 saves under another name; its ending
+               says which kind it will be
+  Esc          Close
+
+ Cutting out: the arrows move the frame, with Shift they change its
+size, with Ctrl by one pixel. The mouse draws a new one. Enter cuts,
+Esc leaves the picture as it was.
+
+ Brightness, contrast and colour: Up and Down choose, Left and Right
+change. Enter keeps it, Esc does not.
+
+ The file changes only when it is saved. What a camera wrote about
+the picture stays in it.
+
+.topic Programs=48090
+.title Programs in the editor
+
+ The editor knows about forty languages, from C, Pascal, Python,
+Java, Go and Rust to HTML, JSON, Markdown, SQL and makefiles. The
+name of the file says which one it is, or its first line, as in
+scripts.
+
+  Alt-F1       What is defined in the file: functions, classes,
+               headings. Type a part of a name, Enter goes there
+  Ctrl-L       Go to a line
+  Alt-Up       Choose the piece of the program around the cursor,
+               and again the next larger one
+  Alt-Down     Back to the smaller piece
+  Ctrl-/       Make a comment of the chosen lines, or of the one with
+               the cursor. Again, and it is no comment any more
+
+ Options|Syntax highlight switches the colours off and on. A file
+DN.HGL is used for the languages that dn does not know, see
+{Editor Highlight:EditorHilite}.
+
+.topic Music=48089
+.title Music
+
+ F3 on a song plays it and then the others of its folder, or only
+the marked ones: mp3, flac, ogg, opus, m4a, aac, wav, aiff, caf,
+mka, webm. Playlists open too: m3u, m3u8, pls. Ctrl-F11 opens the
+player from any panel.
+
+  Space        Play or pause
+  Enter        Play the song under the cursor
+  Ctrl-Left    Previous song, Ctrl-Right - next song
+  Left, Right  Ten seconds back or ahead
+  +, -         Louder or quieter
+  F8           Order: once, repeat all, repeat this song, mixed
+  Esc          Close. The music goes on, and its name stands at
+               the end of the bottom line when there is room
+
+ Close the player while the music is paused, and the music is put
+away. Leaving dn ends it as well.
+
+ With the mouse: a click on the time goes there, a click on the
+picture plays or pauses, a double click on a song plays it.
 
