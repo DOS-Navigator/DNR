@@ -168,6 +168,7 @@ type
     LastDir: Integer;
     MemEnough: Boolean;
     ForcedCRLF: TForceCRLF;
+    Keep: Pointer;            { the file as it was, see KEEPTEXT.PAS }
     Code: Pointer;            { what is known of the program text, see CODEVIEW.PAS }
     OwnHiLite: Boolean;       { DN.HGL says how to colour it }
     constructor Init(var Bounds: TRect; AHScrollBar, AVScrollBar: PScrollBar;
@@ -290,7 +291,7 @@ const
 implementation
 
 uses Gauge, FViewer, Histlist, Macro, Editor, WinClp, DNUtil, Histries,
-     xTime, FileCopy{$IFNDEF CPUI8086}, CodeView{$ENDIF};
+     xTime, FileCopy{$IFNDEF CPUI8086}, CodeView, KeepText{$ENDIF};
 
 const
     On          = True;
@@ -679,7 +680,7 @@ begin
  CheckForOver := S;
 end;
 
-procedure WriteBlock(Hint: String; S: PStream; C: PCollector; ForcedCRLF: TForceCRLF; AOptimalFill: Boolean);
+procedure WriteBlock(Keep: Pointer; S: PStream; C: PCollector; ForcedCRLF: TForceCRLF; AOptimalFill: Boolean);
  var I: Integer;
      M: LongInt;
      SST: String;
@@ -782,6 +783,9 @@ begin
       crlf := #13#10;
 
  I := 1; if (S = nil) or (C = nil) then Exit;
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+ if KeepWrite(Keep, C, S, CrLf, ForcedCRLF <> cfNone, AOptimalFill) then Exit;
+{$ENDIF}
  PP := WriteMsg(^M^M^C+GetString(dlWritingFile));
  while not Abort and (S^.Status = stOK) and (I < C^.Count) do
   begin
@@ -986,6 +990,7 @@ destructor TFileEditor.Done;
 begin
 {$IFNDEF CPUI8086}
   CodeStop(Code);
+  KeepStop(Keep);
 {$ENDIF}
   FreeObject(FileLines);
   FreeObject(UndoInfo);
@@ -1249,6 +1254,9 @@ procedure TFileEditor.LoadFile;
 begin
   FreeObject(FileLines);
   FreeObject(UndoInfo);
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+  KeepStop(Keep);
+{$ENDIF}
   UndoTimes := 0; LastDir := -1; DrawMode := 0;
   SearchOnDisplay := Off; ForcedCRLF := cfNone;
 1:
@@ -1256,6 +1264,10 @@ begin
                           Name := 'Untitled.TXT';
                           FileLines^.Insert(NewStr('')) end else
    begin
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+    Keep := KeepLoad(Name);
+    if not KeepFits(Keep) then begin isValid := Off; Name := ''; Exit end;
+{$ENDIF}
     FileLines := ReadBlock(Name, On);
     if not IsValid then Exit;
     if FileLines = nil then begin FileLines := GetCollector(10000, 100);
@@ -1371,11 +1383,14 @@ begin
     begin
       UnlockFile;
       FileName := FExpand(FileName);
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+      if not KeepMay(Keep, FileLines) then Exit;
+{$ENDIF}
       S := CheckForOver(FileName);
       if S = nil then Exit;
       EditName := FExpand(FileName);
       if EditName[Byte(EditName[0])]='.' then Dec(EditName[0]);
-      WriteBlock(EditName, S, FileLines, ForcedCRLF, OptimalFill); FreeObject(S);
+      WriteBlock(Keep, S, FileLines, ForcedCRLF, OptimalFill); FreeObject(S);
       FileChanged(EditName);
       DisposeStr(PWindow(Owner)^.Title);
       PWindow(Owner)^.Title := NewStr(GetString(dlEditTitle)+EditName);
@@ -2161,6 +2176,9 @@ begin
    if Msg(dlED_ModifyRO, @L, mfConfirmation+mfOKCancel)<>cmOK then Exit;
  end;
 
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+ if not KeepMay(Keep, FileLines) then begin LockFile; Exit end;
+{$ENDIF}
  ClrIO; if OldAttr <> Archive then SetFAttr(F, Archive); if Abort then Exit;
  if EditorDefaults.EdOpt and ebfCBF <> 0 then
   begin
@@ -2177,7 +2195,10 @@ begin
     LockFile;
     Exit;
    end;
- WriteBlock(EditName, S, FileLines, ForcedCRLF, OptimalFill); FreeObject(S);
+ WriteBlock(Keep, S, FileLines, ForcedCRLF, OptimalFill); FreeObject(S);
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+ KeepMode(Keep, EditName);
+{$ENDIF}
  Assign(F, EditName); ClrIO; if OldAttr <> Archive then SetFAttr(F, OldAttr or Archive); ClrIO;
  LockFile;
  Modified := Off;
@@ -2746,6 +2767,9 @@ L1:
   if EditorDefaults.NewLine = 1 then CrLf := #13 else
     if EditorDefaults.NewLine = 2 then CrLf := #10 else
        crlf := #13#10;
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+  if KeepEnd(Keep) <> '' then CrLf := KeepEnd(Keep);
+{$ENDIF}
 
   PI := WriteMsg(^M^M^C+GetString(dlWritingFile));
 
