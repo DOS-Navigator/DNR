@@ -110,6 +110,9 @@ uses
      Macro,
      DNFormat,
      Format,
+{$IFNDEF CPUI8086}
+     MusView, CodeView,
+{$ENDIF}
 
 {$ifdef CdPlayer}
      CdPlayer,
@@ -727,6 +730,10 @@ var
 begin
 
   TinySlice;
+{$IFNDEF CPUI8086}
+  MusicIdle;
+  CodeIdle;
+{$ENDIF}
 
   if StartupData.Slice and osuSleep <> 0 then
   case LSliceCnt of
@@ -745,6 +752,9 @@ begin
                EventQueue[EventsLen] := Event;
                Break;
              end;
+{$IFNDEF CPUI8086}
+             if MusicDue then Break;
+{$ENDIF}
            until TimerExpired(L_Tmr);
            L_On;
          end;
@@ -831,6 +841,8 @@ begin
      cmEnvEdit: if LoaderSeg <> 0 then EditDosEvironment(PByteArray(Ptr(PWordArray(Ptr(LoaderSeg, 0))^[$2C div 2], 0)));
 {$ELSE}
      cmEnvEdit: ;
+     { without a panel }
+     cmMusic: begin ClearEvent(Event); CM_Music(nil) end;
 {$ENDIF}
      else
      {

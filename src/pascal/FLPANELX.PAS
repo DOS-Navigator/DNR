@@ -133,7 +133,7 @@ uses
 
   CmdLine, ArcView, Archiver, UUcode, DiskImg, DiskInfo,
   FileCopy, DnUtil
-  {$IFNDEF CPUI8086}, TagMeta, MailView {$ENDIF}
+  {$IFNDEF CPUI8086}, TagMeta, MailView, PdfView, PicView, MusView {$ENDIF}
   {DNApp, Startup, Memory, FileCopy, DnMessages, Menus, DiskInfo, Validate,
   Dialogs, Commands, HistList, Tree, FBB, RStrings, UUCode, Swe,
   ArcView, CmdLine, Histries, Archiver, Gauges, Gauge, FileFind, FlPanel,
@@ -402,7 +402,7 @@ begin
         for J := 0 to Files^.Count - 1 do
          begin
            P := Files^.Items^[J];
-           if (P^.Name = PP^.Name) and (WasLoaded or (P^.Owner^ = PP^.Owner^)) then
+           if (P^.Name = PP^.Name) and (FileRecName(P) = FileRecName(PP)) and (WasLoaded or (P^.Owner^ = PP^.Owner^)) then
              begin
               TF := PP^;
               PP^ := P^;
@@ -444,7 +444,8 @@ begin
      for I := 0 to Files^.Count-1 do
       begin
         P := Files^.At(I);
-        if (CurP^.Name = P^.Name) and (CurP^.Owner^ = P^.Owner^) then
+        if (CurP^.Name = P^.Name) and (FileRecName(PFileRec(CurP)) = FileRecName(P)) and
+           (CurP^.Owner^ = P^.Owner^) then
            begin Pos := I; break; end;
       end;
     end;
@@ -641,6 +642,14 @@ var
   CE; if CurPos >= Files^.Count then Exit;
   P := Files^.At(CurPos);
   if P^.Attr and Directory <> 0 then Exit;
+{$IFNDEF CPUI8086}
+  { a PDF or a picture that is a file of its own is read, or it is edited; a song is played }
+  if ((Command = cmViewFile) or (Command = cmEditFile)) and (P^.Owner <> nil) and
+     (Drive^.DriveType in [dtDisk, dtTemp, dtFind, dtList]) then
+    if CM_Pdf(@Self, MakeNormName(P^.Owner^, FileRecName(P)), Command = cmEditFile) or
+       CM_Picture(@Self, MakeNormName(P^.Owner^, FileRecName(P)), Command = cmEditFile) or
+       (Command = cmViewFile) and CM_Song(@Self, MakeNormName(P^.Owner^, FileRecName(P))) then Exit;
+{$ENDIF}
   case Command of
     cmIntEditFile: Command := cmIntFileEdit;
     cmIntViewFile: Command := cmIntFileView;
@@ -1568,6 +1577,8 @@ begin
               cmWebPage: begin CM_WebPage(@Self); CE end;
               cmMail: begin CM_Mail(@Self); CE end;
               cmMailFiles: begin CM_MailFiles(@Self); CE end;
+              cmPdfJoin: begin CM_PdfJoin(@Self); CE end;
+              cmMusic: begin CM_Music(@Self); CE end;
 {$ENDIF}
               cmPanelLongCopy: begin CM_LongCopy(@Self); CE end;
               cmEnableView: begin ViewEnabled := On; SendLocated; end;

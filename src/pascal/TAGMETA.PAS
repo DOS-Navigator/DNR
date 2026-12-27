@@ -144,6 +144,12 @@ end;
 
 { UTF-8 to what the screen can show. Lossy: something could not be. }
 function ToDosEx(const S: AnsiString; out Lossy: Boolean): ShortString;
+const
+  { U+00C0 to U+017F without their accents }
+  Latin: array[0..191] of Char =
+    'AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty' +
+    'AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIiIiJjKkkLlLlLlL' +
+    'lLlNnNnNnnNnOoOoOoOoRrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzs';
 var
   I, N: Integer;
   B: Byte;
@@ -173,7 +179,17 @@ begin
         case U of
           $2010..$2015: C := '-';
           $2018, $2019: C := '''';
-          $201C, $201D: C := '"';
+          $201C..$201E, $AB, $BB: C := '"';
+          { the signs before the lines of a list }
+          $2022, $25CF, $25AA, $25A0, $2023, $F0B7: C := #249;
+          $25E6, $25CB: C := 'o';
+          $2192, $25BA, $27A2: C := '>';
+          $2190: C := '<';
+          $2713, $2714: C := #251;
+          $2212, $AD: C := '-';
+          $2026: C := '.';
+          $2000..$200A, $202F, $205F, $3000: C := ' ';
+          $C0..$17F: C := Latin[U - $C0];
           0..31: C := ' ';
         end;
       end;

@@ -55,14 +55,10 @@ if errorlevel 1 exit /b 1
 rem RCP is compiled from the units of dn, and some of them need the fonts
 "%HOST_DIR%\mkres.exe" --fonts RESOURCE/FONTS src/pascal/embedded_fonts.inc
 if errorlevel 1 exit /b 1
-if not exist "%HOST_DIR%\rcp.exe" (
-    fpc %FPC_COMMON% -FU"%HOST_DIR%" -o"%HOST_DIR%\rcp.exe" src\pascal\RCP.PAS
-    if errorlevel 1 exit /b 1
-)
-if not exist "%HOST_DIR%\tvhc.exe" (
-    fpc %FPC_COMMON% -FU"%HOST_DIR%" -o"%HOST_DIR%\tvhc.exe" src\pascal\TVHC.PAS
-    if errorlevel 1 exit /b 1
-)
+fpc %FPC_COMMON% %HOST_FPCFLAGS% -FU"%HOST_DIR%" -o"%HOST_DIR%\rcp.exe" src\pascal\RCP.PAS
+if errorlevel 1 exit /b 1
+fpc %FPC_COMMON% %HOST_FPCFLAGS% -FU"%HOST_DIR%" -o"%HOST_DIR%\tvhc.exe" src\pascal\TVHC.PAS
+if errorlevel 1 exit /b 1
 
 echo [2/4] Compiling English and Russian resources (.DLG, .LNG, .HLP)...
 "%HOST_DIR%\rcp.exe"
@@ -90,8 +86,14 @@ if exist "build\tools\%TARGET_OS%-%TARGET_CPU%\fd.pak" (
 ) else (
     echo NOTE: no built-in fd, TMSU, ExifTool, ELinks and Himalaya in this build, see tools\bundle.
 )
+rem PDFium, from the same place, is linked in
+if exist "build\tools\%TARGET_OS%-%TARGET_CPU%\libdnrpdf.a" (
+    set "TOOLS_FLAG=%TOOLS_FLAG% -dDN_PDF -Flbuild\tools\%TARGET_OS%-%TARGET_CPU%"
+) else (
+    echo NOTE: no PDF documents in this build, see tools\bundle.
+)
 rem Units compiled with and without the tools differ
-del /q "%UNIT_DIR%\dngpak.*" 2>nul
+del /q "%UNIT_DIR%\dngpak.*" "%UNIT_DIR%\dngpdf.*" 2>nul
 fpc -T%TARGET_OS% -P%TARGET_CPU% %FPC_COMMON% -Fibuild -dEMBED_RESOURCES -dDN_WIN_RES %TOOLS_FLAG% %EXTRA_FPCFLAGS% -FU"%UNIT_DIR%" -o"%OUT_BIN%" src\pascal\DN.PAS
 if errorlevel 1 exit /b 1
 

@@ -22,7 +22,7 @@ procedure PrintCommandHelp;
 implementation
 
 uses
-  SysUtils, Advance, TagMeta, dngfs, dngapp, dngcmd, dngtheme, dngfont, dngtool, dngpak, dngmail
+  SysUtils, Advance, TagMeta, dngfs, dngapp, dngcmd, dngtheme, dngfont, dngtool, dngpak, dngpdf, dngmail
 {$IFDEF MSWINDOWS}, Windows{$ENDIF};
 
 procedure PrintCommandHelp;
@@ -101,6 +101,7 @@ begin
   SetConsoleOutputCP(CP_UTF8);
 {$ENDIF}
   Out_('FONTS' + LineEnding + LineEnding + FontLicence);
+  Out_(PdfLicence);
   for P := Low(TPak) to High(TPak) do Out_(PakLicence(P));
 end;
 
@@ -141,6 +142,7 @@ begin
       Exit;
     end
     else if S = UnpackArg then begin PakAll; Halt(0) end
+    else if S = PdfArg then begin PdfEngine; Halt(1) end
     else if S = PasswordArg then
     begin
       { as it is, whatever the code page of the console }

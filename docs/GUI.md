@@ -31,6 +31,7 @@ Every action has a key, and the function keys are the ones DOS Navigator always 
 | Alt+F1, Alt+F2 | Choose drive or place | Alt+F7 | Find files |
 | Ctrl+L | Type a path | Ctrl+T | Run a command here |
 | Ctrl+E | Open a web page | F11 | Mail |
+| Ctrl+F11 | Music | Shift+F11, Alt+F11 | Play or pause, next song |
 | Ctrl+P | Find a command | F1 | Every key |
 | F2, F3, F4 | Rename, view, edit | Alt+X | Quit |
 
@@ -89,6 +90,100 @@ The reader is for reading: forms cannot be filled in, scripts do not run, and no
 
 While you write, **F9** or **Ctrl+Enter** sends, **F5** attaches a file and **F2** keeps a draft. **F4** in Drafts goes on with it. A message that the server refuses stays open with the reason, so nothing you wrote is lost. "Send files by mail" in the Tools menu begins a message with the files chosen in the panel.
 
+## PDF documents
+
+**F3** opens a PDF for reading, with [PDFium](https://pdfium.googlesource.com/pdfium/), which is part of `dn` itself.
+
+![A PDF in the reader](images/gui-pdf.png)
+
+| Key | Action | Key | Action |
+| :--- | :--- | :--- | :--- |
+| Left, Right | Previous, next page | Ctrl+= and Ctrl+- | Larger, smaller |
+| Space, PgDn, PgUp | Go on, go back | Ctrl+0 | Fit the page again |
+| Ctrl+L | Go to a page | F7, Shift+F7 | Find, find again |
+| Alt+F1 | Contents | Ctrl+C | Copy the selection or the page |
+| Tab, Enter | Next link, follow it | F8 | Dark or white paper |
+| Alt+Left, Alt+Right | Back, forward | F4 | All pages |
+
+**F4**, there or in the panel, shows all pages side by side. Mark some with **Space** or **Shift+arrows**, as you mark files. Then **F5** copies them into a new file, **F6** moves them, **F8** deletes them and **Ctrl+Left** and **Ctrl+Right** turn them. **Shift+F5** adds the pages of another PDF.
+
+![All pages of a PDF](images/gui-pdf-pages.png)
+
+**Ctrl+Z** takes back any step, and nothing changes on the disk until you save with **F2** or **Shift+F2**. "Join into one PDF" in the File menu makes one document of the chosen files. The [README](../README.md#pdf-documents) has the limits.
+
+## Word, Excel and PowerPoint files
+
+**F3** opens them with [office_oxide](https://github.com/yfedoseev/office_oxide), which is part of `dn` itself. Word and PowerPoint files have pages and the keys of a PDF. They cannot be changed, and **F2** saves them as a PDF.
+
+![A Word file in the reader](images/gui-word.png)
+
+An Excel file shows its sheets. The line above the cells tells all about the chosen one: its text, formula, note and link.
+
+![A workbook in the reader](images/gui-excel.png)
+
+| Key | Action | Key | Action |
+| :--- | :--- | :--- | :--- |
+| Tab, Shift+Tab | Next, previous sheet | Shift+arrows, Ctrl+A | Choose cells and see their sum |
+| Alt+F1 | List of sheets, with the hidden ones | Ctrl+C | Copy, for a spreadsheet or as text |
+| Ctrl+L | Go to `B12`, `B2:D9` or a sheet | F7, Shift+F7 | Find, find again |
+| Ctrl+arrows | To the end of the filled cells | Enter | Follow the link |
+| Ctrl+Home, Ctrl+End | First, last cell | F8 | White paper, or the colours of the theme |
+
+The [README](../README.md#word-excel-and-powerpoint) has the limits.
+
+## Pictures
+
+**F3** shows a picture, and the arrows go through the others of the folder. **F4** opens the list of changes. The preview (**F9**) shows pictures as well.
+
+![Cutting out a part of a picture](images/gui-picture.png)
+
+| Key | Action | Key | Action |
+| :--- | :--- | :--- | :--- |
+| Left, Right, Space | Previous, next picture | F4 | Changes: cut out, size, light, grey, mirror |
+| Home, End | First, last picture | Ctrl+Left, Ctrl+Right | Turn |
+| Ctrl+=, Ctrl+- or +, - | Larger, smaller | Ctrl+Z, Ctrl+Y | Undo, redo |
+| Ctrl+0, Ctrl+1 or 0, 1 | Fit the window, true size | F2, Shift+F2 | Save, save as |
+| Arrows, when it is larger than the window | Move it | F8 | Background: plain, white or black |
+| Enter | Stop or play a moving picture | Esc | Close |
+
+To cut out a part, move the frame with the arrows, and change its size with **Shift** and the arrows. **Ctrl** makes steps of one pixel. **Enter** cuts it out. For brightness, contrast and colour, **Up** and **Down** choose, **Left** and **Right** change, **Enter** keeps it.
+
+With the mouse, the wheel goes to the next picture, or with **Ctrl** makes it larger. Dragging moves a large picture, or draws the frame.
+
+The [README](../README.md#pictures) has the formats and limits.
+
+## Music
+
+**F3** on a song plays it and then the rest of its folder, or only the marked songs. **Ctrl+F11** opens the player from the panels. When you close it, the music goes on, and the bottom bar shows the song. **Shift+F11** pauses it there and **Alt+F11** goes to the next one.
+
+![The music player](images/gui-music.png)
+
+| Key | Action | Key | Action |
+| :--- | :--- | :--- | :--- |
+| Space | Play or pause | Ctrl+Left, Ctrl+Right | Previous, next song |
+| Up, Down, Enter | Choose a song and play it | Left, Right | Ten seconds back, ahead |
+| +, - | Louder, quieter | F8 | In order, repeat all, repeat this song, mixed |
+| Esc | Close; the music goes on | | |
+
+With the mouse, drag the time or the loudness, and turn the wheel to go through the list. Closing the player while it is paused puts the music away.
+
+The [README](../README.md#music) has the formats and limits.
+
+## Editing programs
+
+**F4** edits a file and **F3** shows it. Programs have colours by what each word is, and so has the preview in the panels.
+
+![The editor](images/gui-editor.png)
+
+| Key | Action | Key | Action |
+| :--- | :--- | :--- | :--- |
+| Alt+F1 | List what is defined; type to find a name | Ctrl+L | Go to a line |
+| Alt+Up | Choose the next larger piece | Alt+Down | Back to the smaller one |
+| Ctrl+/ | Make the lines a comment, and back | Tab, Shift+Tab | Move the chosen lines right, left |
+| F7, Shift+F7 | Find, find next | Ctrl+Z, Ctrl+Y | Undo, redo |
+
+The [README](../README.md#programs) has the languages and limits.
+
 ## Themes and size
 
 **Ctrl+F9** changes the theme: Night Watch, Paper Chart, Classic Blue (the colours of DN 1.51) and High Contrast. The accent colour has one meaning everywhere: you are here. `dn --selftest` checks that text in every theme meets the WCAG AA contrast ratio.
@@ -129,8 +224,12 @@ The sources are in `src/pascal/gui`, in plain Free Pascal.
 | `dngfs.pas`, `dngjob.pas` | Files, trash, copy and move |
 | `dngtool.pas`, `dngmeta.inc`, `dngweb.inc` | Running fd, TMSU, ExifTool and ELinks, and the dialogs for them. `../TAGMETA.PAS` has those of the terminal interface |
 | `dngmail.pas`, `dngmbox.inc` | Accounts, passwords and messages through Himalaya, and the screens for them. `../MAILVIEW.PAS` has those of the terminal interface |
+| `dngpdf.pas`, `dngpages.inc` | PDF documents through PDFium, and the screens for them. `../PDFVIEW.PAS` has those of the terminal interface |
+| `dngsheet.pas`, `dngsheets.inc` | A workbook, and the screen for it. `../SHEETVW.PAS` has that of the terminal interface |
 | `dngpak.pas` | The programs carried inside the binary, see `tools/bundle` |
 | `dngcli.pas` | The command line |
+
+PDFium is a library inside the binary, made by `tools/bundle/pdf.py`. A damaged document must not take the file manager down with it, so `dn` starts itself a second time to read PDFs and talks to that process through a pipe. The same process reads Office files: `tools/bundle/office` lays out Word and PowerPoint files and hands them to PDFium as a PDF in memory.
 
 Each platform only has to show a pixel buffer and report events, so everything above that layer is the same code on every system. X11 is spoken directly over its socket, which keeps the Linux binary static.
 
