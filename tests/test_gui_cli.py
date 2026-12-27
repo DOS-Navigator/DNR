@@ -2520,11 +2520,13 @@ class Loudspeakers(Songs):
             os.environ[k] = v
             self.addCleanup(os.environ.pop, k, None)
         with Engine() as e:
+            begin = time.time()
             self.state(e, "music", self.put("a.wav", songs.wav(songs.tones(3))))
             self.state(e, "music-next", self.put("b.wav", songs.wav(songs.tones(3, 48000), 48000)))
             time.sleep(1.5)
-            s, begin = self.state(e), time.time()
-            self.assertTrue(0.7 < float(s["at"]) <= 1.8, s)
+            s, late = self.state(e), time.time() - begin
+            begin += late
+            self.assertTrue(late - 1 < float(s["at"]) <= late + 0.15, (s, late))
             time.sleep(1)
             t = self.state(e)
             self.assertAlmostEqual(float(t["at"]) - float(s["at"]), time.time() - begin, delta=0.3)

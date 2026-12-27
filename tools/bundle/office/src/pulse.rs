@@ -20,6 +20,20 @@ enum Line {
     Far(TcpStream),
 }
 
+unsafe extern "C" {
+    fn setsockopt(socket: i32, level: i32, name: i32, value: *const i32, size: u32) -> i32;
+}
+
+/// Linux tells the server which user sends something only when one of the two sides wants that. The
+/// server does, but it may say so after our first message has gone
+fn introduce(s: UnixStream) -> Line {
+    const SOL_SOCKET: i32 = 1;
+    const SO_PASSCRED: i32 = if cfg!(any(target_arch = "powerpc64", target_arch = "powerpc")) { 20 } else { 16 };
+    // without it the server still has the cookie to go by
+    unsafe { setsockopt(std::os::fd::AsRawFd::as_raw_fd(&s), SOL_SOCKET, SO_PASSCRED, &1, 4) };
+    Line::Here(s)
+}
+
 impl Line {
     fn calm(&self, patient: bool) -> std::io::Result<()> {
         let wait = patient.then_some(Duration::from_secs(3));
@@ -151,7 +165,7 @@ fn connect() -> Result<Line, String> {
             let s = s.rsplit('}').next().unwrap_or(s);
             if let Some(p) = s.strip_prefix("unix:").or(s.starts_with('/').then_some(s)) {
                 if let Ok(c) = UnixStream::connect(p) {
-                    return Ok(Line::Here(c));
+                    return Ok(introduce(c));
                 }
                 continue;
             }
@@ -166,7 +180,7 @@ fn connect() -> Result<Line, String> {
         }
         return Err(NONE.into());
     }
-    places().iter().find_map(|p| UnixStream::connect(p).ok()).map(Line::Here).ok_or(NONE.into())
+    places().iter().find_map(|p| UnixStream::connect(p).ok()).map(introduce).ok_or(NONE.into())
 }
 
 /// Servers let their own user in without it, others want to see this file
@@ -374,7 +388,9 @@ impl Pulse {
         if let Some((device, running, left)) = read() {
             let waiting = left.max(0) as f64 / FRAME as f64 + device as f64 / 1e6 * self.rate;
             // some devices guess, and then correct themselves: time stands still then, but never goes back
-            let (was, is) = (self.now(), (sent as f64 - waiting).max(0.0));
+            // and none plays faster than time goes: what is ahead of that is not known to the device yet
+            let most = self.heard.0 + (self.heard.1.elapsed().as_secs_f64() + 0.01) * self.rate;
+            let (was, is) = (self.now(), (sent as f64 - waiting).clamp(0.0, most));
             let back = was - is > self.rate / 20.0;
             self.running = running && !self.paused && !back;
             self.heard = (if back { was } else { is }, Instant::now());
