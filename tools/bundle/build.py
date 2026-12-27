@@ -32,6 +32,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import tomllib
 import urllib.request
 import zlib
 from concurrent.futures import ThreadPoolExecutor
@@ -738,9 +739,24 @@ endian = 'little'
 
 # ---- everything together
 
+MIT = """Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+"""
+
+
 def crates(src, rust, apache):
     """The licences of the libraries in a Rust program, those with the same text together. Some come without
-    a text, and all of those can be had under the Apache licence."""
+    a text. Most of those can be had under the Apache licence, and the text of MIT is always the same."""
     tree = run(["cargo", "tree", "--locked", "--no-default-features", "--target", rust,
                 "-e", "normal", "--prefix", "none", "--format", "{p}|{l}"], cwd=src)
     home = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
@@ -753,9 +769,14 @@ def crates(src, rust, apache):
         folder = next(home.glob(f"registry/src/*/{name}-{version[1:]}"))
         files = sorted(f for f in folder.iterdir() if f.is_file() and f.name.lower().startswith(("licen", "copying", "notice")))
         if not files:
-            if "Apache-2.0" not in licence:
-                sys.exit(f"{name} has no text of its licence, {licence}")
             files = [apache]
+            if licence == "MIT":
+                authors = tomllib.loads((folder / "Cargo.toml").read_text("utf-8"))["package"]["authors"]
+                files = [WORK / "licences" / f"{name}.txt"]
+                files[0].parent.mkdir(parents=True, exist_ok=True)
+                files[0].write_text("".join(f"Copyright (c) {a}\n" for a in authors) + "\n" + MIT, "utf-8")
+            elif "Apache-2.0" not in licence:
+                sys.exit(f"{name} has no text of its licence, {licence}")
         # one licence is enough where there is a choice, and Apache is the long one
         short = [f for f in files if "apache" not in f.name.lower()] if " OR " in licence or "/" in licence else files
         texts = tuple(f.read_text("utf-8", "replace").strip() for f in short or files)
