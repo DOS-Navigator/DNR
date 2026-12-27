@@ -587,7 +587,7 @@ CONST
   cmMailFiles       = 11115;
   cmPdfJoin         = 11116;  { PDFium }
   { 11120..11124 belong to the dialogs in TAGMETA.PAS }
-  { Keys of MAILVIEW.PAS, PDFVIEW.PAS and SHEETVW.PAS that can be clicked in the bottom line }
+  { Keys of MAILVIEW.PAS, PDFVIEW.PAS, SHEETVW.PAS and PICVIEW.PAS that can be clicked in the bottom line }
   cmMailKeys        = 11130;
   cmMailF2          = 11132;
   cmMailF4          = 11134;
@@ -610,7 +610,11 @@ CONST
   cmPdfAdd          = 11154;
   cmSheetCopy       = 11155;
   cmSheetNext       = 11156;
-  cmMailLast        = 11156;
+  cmPicNext         = 11157;
+  cmPicPrev         = 11158;
+  cmPicBigger       = 11159;
+  cmPicSmaller      = 11160;
+  cmMailLast        = 11160;
 
   {  Additional Commands   }
   cmRunAmin         = 11202;

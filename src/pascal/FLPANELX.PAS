@@ -133,7 +133,7 @@ uses
 
   CmdLine, ArcView, Archiver, UUcode, DiskImg, DiskInfo,
   FileCopy, DnUtil
-  {$IFNDEF CPUI8086}, TagMeta, MailView, PdfView {$ENDIF}
+  {$IFNDEF CPUI8086}, TagMeta, MailView, PdfView, PicView {$ENDIF}
   {DNApp, Startup, Memory, FileCopy, DnMessages, Menus, DiskInfo, Validate,
   Dialogs, Commands, HistList, Tree, FBB, RStrings, UUCode, Swe,
   ArcView, CmdLine, Histries, Archiver, Gauges, Gauge, FileFind, FlPanel,
@@ -643,10 +643,11 @@ var
   P := Files^.At(CurPos);
   if P^.Attr and Directory <> 0 then Exit;
 {$IFNDEF CPUI8086}
-  { a PDF that is a file of its own is read, or its pages are edited }
+  { a PDF or a picture that is a file of its own is read, or it is edited }
   if ((Command = cmViewFile) or (Command = cmEditFile)) and (P^.Owner <> nil) and
      (Drive^.DriveType in [dtDisk, dtTemp, dtFind, dtList]) then
-    if CM_Pdf(@Self, MakeNormName(P^.Owner^, FileRecName(P)), Command = cmEditFile) then Exit;
+    if CM_Pdf(@Self, MakeNormName(P^.Owner^, FileRecName(P)), Command = cmEditFile) or
+       CM_Picture(@Self, MakeNormName(P^.Owner^, FileRecName(P)), Command = cmEditFile) then Exit;
 {$ENDIF}
   case Command of
     cmIntEditFile: Command := cmIntFileEdit;
