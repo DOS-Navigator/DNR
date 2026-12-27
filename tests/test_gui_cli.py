@@ -52,8 +52,15 @@ os.environ.pop("TMSU_DB", None)
 CACHE = tempfile.mkdtemp(prefix="dnr-cache-")
 os.environ["LOCALAPPDATA" if WIN else "XDG_CACHE_HOME"] = CACHE
 # and settings are not mixed with the user's either
-os.environ["APPDATA" if WIN else "XDG_CONFIG_HOME"] = os.path.join(CACHE, "config")
+MAC = sys.platform == "darwin"
+CONFIG = "APPDATA" if WIN else "HOME" if MAC else "XDG_CONFIG_HOME"
+os.environ[CONFIG] = os.path.join(CACHE, "config")
 atexit.register(shutil.rmtree, CACHE, ignore_errors=True)
+
+
+def settings(base):
+    """Where dn keeps its settings when CONFIG is this folder"""
+    return Path(base) / ("DNR" if WIN else "Library/Application Support/DNR" if MAC else "dnr")
 
 
 def find_binary():
@@ -1035,9 +1042,9 @@ class Mail(Tools):
         (self.l / "chart north.txt").write_bytes(b"north\n")
         (self.l / "log.csv").write_bytes(b"1;2\n")
         cfg = self.tmp / "cfg"
-        self.set("APPDATA" if WIN else "XDG_CONFIG_HOME", str(cfg))
+        self.set(CONFIG, str(cfg))
         self.set("DNR_KEYRING", "off")
-        self.cfg = cfg / ("DNR" if WIN else "dnr") / "mail"
+        self.cfg = settings(cfg) / "mail"
         self.cfg.mkdir(parents=True)
         self.open_()
 
@@ -1835,6 +1842,21 @@ class TuiTags(Tui):
 
 
 class TuiStart(Tui):
+    def test_folders_with_a_long_path(self):
+        for n in (81, 130, 230):
+            d = self.l
+            while len(str(d)) < n:
+                d = d / ("d" * min(max(n - len(str(d)) - 1, 1), 60))
+            os.makedirs(d, exist_ok=True)
+            (d / "plain.png").write_bytes(png())
+            s = Terminal(self.exe, d)
+            self.addCleanup(s.close)
+            s.until(lambda: s.shows("F10", "plain"))
+            s.send("abc")
+            s.until("ddd>abc")
+            s.send("\x19")
+            self.assertTrue(s.close(), n)
+
     TOOL = "fd"
 
     def test_opens_the_folders_and_the_file_it_is_given(self):
@@ -2107,9 +2129,8 @@ class TuiWeb(Tui):
             s.until(lambda: s.shows("F10", "plain"))
             self.assertTrue(s.close())
         self.assertEqual([p for p, _ in site.seen], ["/moved", "/end"])
-        if sys.platform != "darwin":
-            kept = Path(CACHE) / "config" / ("DNR" if WIN else "dnr") / "elinks" / "globhist"
-            self.assertIn("Harbour guide", kept.read_text(encoding="utf-8"))
+        kept = settings(Path(CACHE, "config")) / "elinks" / "globhist"
+        self.assertIn("Harbour guide", kept.read_text(encoding="utf-8"))
 
 
 class TuiMail(Mail):

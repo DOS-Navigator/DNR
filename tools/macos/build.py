@@ -137,16 +137,21 @@ def cross_flags(cpu, bindir):
 
 def build_rtl(cpu, ppc, src, bindir):
     out = WORK / f"rtl-{cpu}"
+    # Free Pascal 3.2.2 asks for AARCH64 in darwin/ptypes.inc where it means CPUAARCH64. Without it the number of a
+    # file has half its size, and the size and the times of every file are read from the wrong place.
+    define = ["-dAARCH64"] if cpu == "aarch64" else []
+    want = [*RTL_UNITS, *define]
     done = out / "done"
-    if done.exists() and done.read_text().split() == RTL_UNITS:
+    if done.exists() and done.read_text().split() == want:
         return out
-    out.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
     rtl = src / "rtl"
     cpudirs = [cpu, "x86"] if cpu == "x86_64" else [cpu]
     inc = [rtl / "inc", *[rtl / c for c in cpudirs], rtl / "unix", rtl / "bsd", rtl / "bsd" / cpu,
            rtl / "darwin" / cpu, rtl / "darwin", rtl / "objpas", rtl / "objpas/sysutils", rtl / "objpas/classes"]
     units = [rtl / "darwin", rtl / "unix", rtl / "bsd", rtl / "inc", *[rtl / c for c in cpudirs], rtl / "objpas"]
-    base = [ppc, *cross_flags(cpu, bindir), "-dFPC_USE_LIBC", "-O2", "-Xs", f"-FU{out}", f"-FE{out}",
+    base = [ppc, *cross_flags(cpu, bindir), *define, "-dFPC_USE_LIBC", "-O2", "-Xs", f"-FU{out}", f"-FE{out}",
             *[f"-Fi{d}" for d in inc if d.is_dir()]]
     run([*base, "-Us", "-Sg", rtl / "bsd/system.pp"])
     run([*base, rtl / "darwin/sysinit.pas"])
@@ -154,9 +159,12 @@ def build_rtl(cpu, ppc, src, bindir):
     fu = [f"-Fu{d}" for d in units if d.is_dir()]
     run([*base, *fu, rtl / "objpas/objpas.pp"])
     every = out / "every.pas"
-    every.write_text("unit every;\ninterface\nuses " + ", ".join(RTL_UNITS) + ";\nimplementation\nend.\n")
+    size = 144 if cpu == "aarch64" else 120     # of struct stat; on Intel dn calls the older one
+    every.write_text("unit every;\ninterface\nuses " + ", ".join(RTL_UNITS) + ";\n"
+                     "type TFile = baseunix.stat;\n{$if sizeof(TFile) <> %d}{$fatal the record for files is wrong}{$endif}\n"
+                     "implementation\nend.\n" % size)
     run([*base, "-Sg", *fu, every])
-    done.write_text(" ".join(RTL_UNITS))
+    done.write_text(" ".join(want))
     return out
 
 

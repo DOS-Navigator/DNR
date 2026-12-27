@@ -199,6 +199,8 @@ begin
   end;
 
   if GuiOnly then Fail('--theme, --headless, --scale and --script need --gui');
+  S := FullPath('.', '');
+  if Length(S) > 240 then Fail(S + ' cannot be shown in the terminal interface, use --gui');
   for I := 0 to High(Paths) do
   begin
     Name := ToPanel(Paths[I]);
