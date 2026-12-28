@@ -205,7 +205,7 @@ begin
   U8Off;
   if (Small <> nil) and (Small^.Text = S) and (Application^.First = PView(Small)) then Exit;
   X := Application^.Size.X; Y := StatusLine^.Origin.Y;
-  R.Assign(X - Length(S), Y, X, Y + 1);
+  R.Assign(X - StrCells(S), Y, X, Y + 1);
   if Small = nil then
   begin
     Small := New(PSongView, Init(R));
@@ -216,7 +216,7 @@ begin
   end
   else begin
     Small^.Text := S;
-    if (Small^.Size.X <> Length(S)) or (Small^.Origin.X <> R.A.X) or (Small^.Origin.Y <> Y) then Small^.Locate(R);
+    if (Small^.Size.X <> StrCells(S)) or (Small^.Origin.X <> R.A.X) or (Small^.Origin.Y <> Y) then Small^.Locate(R);
     { a window that was opened is over it }
     if Application^.First <> PView(Small) then Small^.MakeFirst;
     Small^.DrawView;
@@ -603,7 +603,7 @@ begin
         U8On;
         K := KeyOf(E, M, Ch);
         { help and leaving dn belong to the program }
-        if (E.KeyCode = kbAltX) or (E.KeyCode = kbF1) or ((K = 0) and (Ch = '') and not KeyHalf) then begin U8Off; Exit end;
+        if (E.KeyCode = kbAltX) or (E.KeyCode = kbF1) or ((K = 0) and (Ch = '')) then begin U8Off; Exit end;
         ClearEvent(Event);
         if (Ch = '+') or (Ch = '=') then K := kkPlus else if Ch = '-' then K := kkMinus else if Ch = ' ' then K := kkSpace;
         if K <> 0 then Key(K, M);

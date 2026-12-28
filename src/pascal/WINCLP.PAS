@@ -284,7 +284,13 @@ end;
           13,0:;
          else
           begin
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+           if (Length(TmStr)>=250) and (Buf^[BufPos] and $C0<>$80) then
+            begin PC^.Insert(NewStr(TmStr)); TmStr:='' end;
+           if Length(TmStr)<255 then TmStr:=TmStr+char(Buf^[BufPos]);
+{$ELSE}
            if Length(TmStr)<200 then AddStr(TmStr,char(Buf^[BufPos]));
+{$ENDIF}
           end;
          end; { case }
          inc(BufPos);

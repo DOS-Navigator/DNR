@@ -843,6 +843,15 @@ procedure TProgram.Idle;
  label 1;
 begin
 {$IFNDEF CPUI8086}
+  { more different characters than the table of them can hold }
+  if PlatLooksFull then
+  begin
+    PlatForgetLooks;
+    Message(@Self, evBroadcast, cmForgetCells, nil);
+    ReDraw;
+  end;
+{$ENDIF}
+{$IFNDEF CPUI8086}
   CheckScreenResize;
   if ConsumeScreenResize then
   begin

@@ -46,10 +46,11 @@ type
 
 var
   PlatUseCP866: Boolean = False;
-  { A terminal of Unix types UTF-8, byte by byte. When this is set a letter comes as
-    one key instead, in the code page of the screen, or as ? if it is not there.
-    The console of Windows always does that. }
-  PlatKeysToPage: Boolean = False;
+  { A key gives one byte in the code page of the screen, or ? if the letter is not there. For the
+    parts that know more than that, PlatLetter is what was really typed when that was beyond ASCII,
+    and 0 with every other key. PlatLetterKey is the code that this key has got }
+  PlatLetter: LongWord = 0;
+  PlatLetterKey: Word = 0;
 
 const
   PlatPicAttr = $07;
@@ -63,6 +64,7 @@ var
   two cells, and the second one has the next number. 0: there is no more room, see PlatLooksLost }
 function  PlatLook(const Text: ShortString; Fg, Bg: LongWord; Style: Byte; Wide: Boolean): Word;
 procedure PlatForgetLooks;
+function  PlatLooksFull: Boolean;
 { Bytes from 128 on at the beginning of P are UTF-8, and not of the code page. Bytes: how many }
 function  PlatIsUtf8(P: PChar; Len: LongInt; out Bytes: LongInt): Boolean;
 function  PlatPutUtf8(D: PPlatCells; P: PChar; Len, Room: LongInt; Attr: Byte): LongInt;
@@ -71,6 +73,9 @@ function  PlatWidth(Cp: LongWord): Integer;
 { The character of the code page that is this one, or #0 }
 function  PlatToPage(Cp: LongWord): Char;
 function  PlatUtf8(Cp: LongWord): ShortString;
+{ The capital of a Latin, Greek or Cyrillic letter, and anything else as it is }
+function  PlatUpper(Cp: LongWord): LongWord;
+function  PlatLower(Cp: LongWord): LongWord;
 { The character at P: how many bytes, 0 when it is not UTF-8 }
 function  PlatChar(P: PChar; Left: LongInt; out Cp: LongWord): Integer;
 
@@ -98,6 +103,7 @@ procedure PlatDoneEvents;
 function  PlatPollKey(var KeyCode: Word; var Shift: Byte): Boolean;
 { Puts back a key, ahead of those still waiting. Return the last one read first. }
 procedure PlatReturnKey(KeyCode: Word; Shift: Byte);
+procedure PlatReturnLetter(Letter: LongWord);
 function  PlatKeyPressed: Boolean;
 function  PlatPollMouse(var Ev: TPlatMouseEv): Boolean;
 function  PlatGetShiftState: Byte;
@@ -230,6 +236,7 @@ type
   TQueuedKey = record
     KeyCode: Word;
     Shift: Byte;
+    Letter: LongWord;                   { when it is one beyond ASCII }
   end;
 
 var
@@ -264,6 +271,7 @@ begin
   begin
     KeyQ[KeyTail].KeyCode := KeyCode;
     KeyQ[KeyTail].Shift := Shift;
+    KeyQ[KeyTail].Letter := 0;
     KeyTail := (KeyTail + 1) mod EventQueueCap;
     Inc(KeyCount);
   end;
@@ -275,7 +283,58 @@ begin
   KeyHead := (KeyHead + EventQueueCap - 1) mod EventQueueCap;
   KeyQ[KeyHead].KeyCode := KeyCode;
   KeyQ[KeyHead].Shift := Shift;
+  KeyQ[KeyHead].Letter := 0;
+  if (PlatLetter <> 0) and (KeyCode = PlatLetterKey) then KeyQ[KeyHead].Letter := PlatLetter;
   Inc(KeyCount);
+end;
+
+procedure PlatReturnLetter(Letter: LongWord);
+begin
+  PlatReturnKey(Ord('?'), 0);
+  if KeyCount > 0 then KeyQ[KeyHead].Letter := Letter;
+end;
+
+{ Takes the next key out of the queue. A terminal of Unix sends a letter as the bytes of UTF-8,
+  and they may come in parts }
+function NextKey(var KeyCode: Word; var Shift: Byte): Boolean;
+var
+  U: LongWord;
+  N: Integer;
+begin
+  PlatLetter := 0;
+  NextKey := KeyCount > 0;
+  if KeyCount = 0 then
+  begin
+    KeyCode := 0;
+    Shift := CurShiftState;
+    Exit;
+  end;
+  KeyCode := KeyQ[KeyHead].KeyCode;
+  Shift := KeyQ[KeyHead].Shift;
+  U := KeyQ[KeyHead].Letter;
+  KeyHead := (KeyHead + 1) mod EventQueueCap;
+  Dec(KeyCount);
+  if (U = 0) and (KeyCode >= $C2) and (KeyCode <= $F4) then
+  begin
+    if KeyCode >= $F0 then begin N := 3; U := KeyCode and 7 end
+    else if KeyCode >= $E0 then begin N := 2; U := KeyCode and 15 end
+    else begin N := 1; U := KeyCode and 31 end;
+    while N > 0 do
+    begin
+      if KeyCount = 0 then PlatWaitEvent(25);
+      if not PlatKeyPressed or (KeyQ[KeyHead].KeyCode < $80) or (KeyQ[KeyHead].KeyCode > $BF) then Break;
+      U := U shl 6 or KeyQ[KeyHead].KeyCode and $3F;
+      KeyHead := (KeyHead + 1) mod EventQueueCap;
+      Dec(KeyCount);
+      Dec(N);
+    end;
+    if N > 0 then U := $FFFD;
+  end;
+  if U = 0 then Exit;
+  KeyCode := Ord(PlatToPage(U));
+  if KeyCode = 0 then KeyCode := Ord('?');
+  PlatLetter := U;
+  PlatLetterKey := KeyCode;
 end;
 
 procedure EnqueueMouse(What: Word; Buttons: Byte; Dbl: Boolean; X, Y: Integer);
@@ -1016,7 +1075,8 @@ begin
   DecodeWinKey := 0;
   VK := KR.wVirtualKeyCode;
   Scan := KR.wVirtualScanCode;
-  Ch := KR.AsciiChar;
+  Ch := #0;
+  if Word(KR.UnicodeChar) < 128 then Ch := Chr(Word(KR.UnicodeChar));
   CtrlState := KR.dwControlKeyState;
 
   IsAlt := (CtrlState and (LEFT_ALT_PRESSED or RIGHT_ALT_PRESSED)) <> 0;
@@ -1136,6 +1196,28 @@ begin
   end;
 end;
 
+var
+  HighHalf: Word = 0;
+
+{ A letter beyond ASCII. The rare ones come in two halves }
+procedure WinLetter(const KR: TKeyEventRecord);
+var
+  U: LongWord;
+  C: DWORD;
+begin
+  U := Word(KR.UnicodeChar);
+  if (U >= $D800) and (U < $DC00) then begin HighHalf := U; Exit end;
+  if (U >= $DC00) and (U < $E000) then
+    if HighHalf = 0 then Exit else U := $10000 + (LongWord(HighHalf) - $D800) shl 10 + U - $DC00;
+  HighHalf := 0;
+  C := KR.dwControlKeyState;
+  { with Alt or Ctrl alone it is a command; both together are AltGr }
+  if KR.bKeyDown and ((C and (LEFT_ALT_PRESSED or RIGHT_ALT_PRESSED) <> 0) <> (C and (LEFT_CTRL_PRESSED or RIGHT_CTRL_PRESSED) <> 0)) then Exit;
+  if (U < 32) or (KeyCount >= EventQueueCap) then Exit;
+  EnqueueKey(Ord('?'), 0);
+  KeyQ[(KeyTail + EventQueueCap - 1) mod EventQueueCap].Letter := U;
+end;
+
 procedure WinPumpInput;
 var
   HIn, HOut: THandle;
@@ -1158,7 +1240,7 @@ begin
     NumWaiting := 0;
     if (not GetNumberOfConsoleInputEvents(HIn, NumWaiting)) or (NumWaiting = 0) then Break;
     NumRead := 0;
-    if (not ReadConsoleInputA(HIn, Rec, 1, NumRead)) or (NumRead = 0) then Break;
+    if (not ReadConsoleInputW(HIn, Rec, 1, NumRead)) or (NumRead = 0) then Break;
 
     case Rec.EventType of
       KEY_EVENT:
@@ -1168,10 +1250,14 @@ begin
             Sh := 0;
             KC := DecodeWinKey(Rec.Event.KeyEvent, Sh);
             CurShiftState := Sh;
-            if KC <> 0 then EnqueueKey(KC, Sh);
+            if KC <> 0 then EnqueueKey(KC, Sh)
+            else WinLetter(Rec.Event.KeyEvent);
           end
-          else
+          else begin
             CurShiftState := WinQueryShift;
+            { Alt and digits of the pad: the character comes when Alt goes up }
+            if Rec.Event.KeyEvent.wVirtualKeyCode = VK_MENU then WinLetter(Rec.Event.KeyEvent);
+          end;
         end;
       _MOUSE_EVENT:
         begin
@@ -1266,20 +1352,7 @@ end;
 function PlatPollKey(var KeyCode: Word; var Shift: Byte): Boolean;
 begin
   WinPumpInput;
-  if KeyCount > 0 then
-  begin
-    KeyCode := KeyQ[KeyHead].KeyCode;
-    Shift := KeyQ[KeyHead].Shift;
-    KeyHead := (KeyHead + 1) mod EventQueueCap;
-    Dec(KeyCount);
-    PlatPollKey := True;
-  end
-  else
-  begin
-    KeyCode := 0;
-    Shift := CurShiftState;
-    PlatPollKey := False;
-  end;
+  PlatPollKey := NextKey(KeyCode, Shift);
 end;
 
 function PlatKeyPressed: Boolean;
@@ -1569,28 +1642,59 @@ begin
   PlatClipboardAvailable := True;
 end;
 
+{ Text of dn, where every run of letters is UTF-8 or of the code page }
+function MixedToWide(const S: AnsiString): UnicodeString;
+var
+  I, J, N, K: LongInt;
+  Cp: LongWord;
+begin
+  MixedToWide := '';
+  I := 1;
+  while I <= Length(S) do
+  begin
+    if S[I] < #128 then begin MixedToWide := MixedToWide + WideChar(S[I]); Inc(I); Continue end;
+    if PlatIsUtf8(@S[I], Length(S) - I + 1, N) then
+    begin
+      J := I;
+      while J < I + N do
+      begin
+        K := PlatChar(@S[J], I + N - J, Cp);
+        if K = 0 then Break;
+        if Cp < $10000 then MixedToWide := MixedToWide + WideChar(Cp)
+        else MixedToWide := MixedToWide + WideChar($D800 + (Cp - $10000) shr 10) + WideChar($DC00 + (Cp - $10000) and 1023);
+        Inc(J, K);
+      end;
+    end
+    else
+      for J := I to I + N - 1 do MixedToWide := MixedToWide + DosByteToWideChar(Ord(S[J]));
+    Inc(I, N);
+  end;
+end;
+
 function PlatClipboardSet(const Data: AnsiString): Boolean;
 var
+  W: UnicodeString;
   HMem: HGLOBAL;
   Ptr: Pointer;
   Len: SizeUInt;
 begin
   FallbackClip := Data;
   PlatClipboardSet := False;
+  W := MixedToWide(Data);
   if not OpenClipboard(0) then Exit;
   try
     EmptyClipboard;
-    Len := Length(Data);
-    HMem := GlobalAlloc(GMEM_MOVEABLE, Len + 1);
+    Len := Length(W) * 2;
+    HMem := GlobalAlloc(GMEM_MOVEABLE, Len + 2);
     if HMem <> 0 then
     begin
       Ptr := GlobalLock(HMem);
       if Ptr <> nil then
       begin
-        if Len > 0 then Move(Data[1], Ptr^, Len);
-        PByte(Ptr)[Len] := 0;
+        if Len > 0 then Move(W[1], Ptr^, Len);
+        PWord(PByte(Ptr) + Len)^ := 0;
         GlobalUnlock(HMem);
-        if SetClipboardData(CF_TEXT, HMem) <> 0 then
+        if SetClipboardData(CF_UNICODETEXT, HMem) <> 0 then
           PlatClipboardSet := True
         else
           GlobalFree(HMem);
@@ -1606,8 +1710,7 @@ end;
 function PlatClipboardGet: AnsiString;
 var
   HMem: HGLOBAL;
-  Ptr: PAnsiChar;
-  Len: SizeUInt;
+  Ptr: PWideChar;
   Res: AnsiString;
 begin
   Res := FallbackClip;
@@ -1617,15 +1720,14 @@ begin
     Exit;
   end;
   try
-    HMem := GetClipboardData(CF_TEXT);
+    HMem := GetClipboardData(CF_UNICODETEXT);
     if HMem <> 0 then
     begin
-      Ptr := PAnsiChar(GlobalLock(HMem));
+      Ptr := PWideChar(GlobalLock(HMem));
       if Ptr <> nil then
       begin
-        Len := StrLen(Ptr);
-        SetLength(Res, Len);
-        if Len > 0 then Move(Ptr^, Res[1], Len);
+        Res := UTF8Encode(UnicodeString(Ptr));
+        SetCodePage(RawByteString(Res), CP_ACP, False);
         GlobalUnlock(HMem);
       end;
     end;
@@ -2373,52 +2475,10 @@ begin
     TCSetAttr(0, TCSANOW, OrigTermios);
 end;
 
-{ The rest of the character that begins with Lead. Its other bytes are the next keys. }
-function RestOfLetter(Lead: Byte): Byte;
-var
-  U: LongWord;
-  N, I: Integer;
-begin
-  if Lead >= $F0 then begin N := 3; U := Lead and 7 end
-  else if Lead >= $E0 then begin N := 2; U := Lead and 15 end
-  else begin N := 1; U := Lead and 31 end;
-  while N > 0 do
-  begin
-    if KeyCount = 0 then
-    begin
-      if UnixInLen = 0 then UnixFillInput(25);
-      UnixPumpInput;
-    end;
-    if (KeyCount = 0) or (KeyQ[KeyHead].KeyCode < $80) or (KeyQ[KeyHead].KeyCode > $BF) then Break;
-    U := (U shl 6) or (KeyQ[KeyHead].KeyCode and $3F);
-    KeyHead := (KeyHead + 1) mod EventQueueCap;
-    Dec(KeyCount);
-    Dec(N);
-  end;
-  RestOfLetter := Ord('?');
-  if N = 0 then
-    for I := 128 to 255 do
-      if Ord(DosByteToWideChar(I)) = U then begin RestOfLetter := I; Break end;
-end;
-
 function PlatPollKey(var KeyCode: Word; var Shift: Byte): Boolean;
 begin
   UnixPumpInput;
-  if KeyCount > 0 then
-  begin
-    KeyCode := KeyQ[KeyHead].KeyCode;
-    Shift := KeyQ[KeyHead].Shift;
-    KeyHead := (KeyHead + 1) mod EventQueueCap;
-    Dec(KeyCount);
-    if PlatKeysToPage and (KeyCode >= $C2) and (KeyCode <= $F4) then KeyCode := RestOfLetter(KeyCode);
-    PlatPollKey := True;
-  end
-  else
-  begin
-    KeyCode := 0;
-    Shift := CurShiftState;
-    PlatPollKey := False;
-  end;
+  PlatPollKey := NextKey(KeyCode, Shift);
 end;
 
 function PlatKeyPressed: Boolean;

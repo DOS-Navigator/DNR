@@ -760,7 +760,7 @@ begin
   if Delta < 0 then
     CanScroll := FirstPos > 0 else
   if Delta > 0 then
-    CanScroll := Length(Data^) - FirstPos + 2 > Size.X else
+    CanScroll := StrCells(Data^) - CellsTo(Data^, FirstPos) + 2 > Size.X else
     CanScroll := False;
 end;
 
@@ -791,7 +791,7 @@ begin
     Color := GetColor(1) else
     Color := GetColor(2);
   MoveChar(B, ' ', Color, Size.X);
-  S := Copy(Data^, FirstPos + 1, Size.X - 2 * DrawShift);
+  S := CutCells(Copy(Data^, FirstPos + 1, 255), Size.X - 2 * DrawShift);
   MoveStr(B[DrawShift], S, Color);
   if Options and ofSecurity <> 0 then MoveChar(B[DrawShift], 'þ', Color, Length(S));
   if DrawShift > 0 then
@@ -803,14 +803,14 @@ begin
   if State and sfSelected <> 0 then
   begin
     if (DrawShift > 0) and CanScroll(-1) then MoveChar(B[0], #17, GetColor(4), 1);
-    L := SelStart - FirstPos;
-    R := SelEnd - FirstPos;
+    L := CellsTo(Data^, SelStart) - CellsTo(Data^, FirstPos);
+    R := CellsTo(Data^, SelEnd) - CellsTo(Data^, FirstPos);
     if L < 0 then L := 0;
     if R > Size.X - 2 * DrawShift then R := Size.X - 2 * DrawShift;
     if L < R then MoveChar(B[L + 1], #0, GetColor(3), R - L);
   end;
   WriteLine(0, 0, Size.X, Size.Y, B);
-  SetCursor(CurPos - FirstPos + DrawShift, 0);
+  SetCursor(CellsTo(Data^, CurPos) - CellsTo(Data^, FirstPos) + DrawShift, 0);
 end;
 
 procedure TInputLine.GetData(var Rec);
@@ -860,10 +860,14 @@ var
 begin
   MakeLocal(Event.Where, Mouse);
   if Mouse.X < DrawShift then Mouse.X := DrawShift;
-  Pos := Mouse.X + FirstPos - DrawShift;
+  Pos := Mouse.X + CellsTo(Data^, FirstPos) - DrawShift;
   if Pos < 0 then Pos := 0;
-  if Pos > Length(Data^) then Pos := Length(Data^);
-  MousePos := Pos;
+  MousePos := AtCell(Data^, Pos);
+end;
+
+procedure Scroll(Delta: Integer);
+begin
+  if Delta < 0 then FirstPos := PrevAt(Data^, FirstPos) else FirstPos := NextAt(Data^, FirstPos);
 end;
 
 procedure DeleteSelect;
@@ -953,7 +957,7 @@ begin
             repeat
               if CanScroll(Delta) then
               begin
-                Inc(FirstPos, Delta);
+                Scroll(Delta);
                 DrawView;
               end;
             until not MouseEvent(Event, evMouseAuto);
@@ -965,7 +969,7 @@ begin
               if Event.What = evMouseAuto then
               begin
                 Delta := MouseDelta;
-                if CanScroll(Delta) then Inc(FirstPos, Delta);
+                if CanScroll(Delta) then Scroll(Delta);
               end;
               CurPos := MousePos;
               AdjustSelectBlock;
@@ -1024,14 +1028,16 @@ begin
                     SelStart := CurPos; SelEnd := CurPos + Length(S);
                     OldData := Data^;
                     Insert(S, OldData, CurPos + 1);
-                    Data^ := Copy(OldData, 1, MaxLen);
+                    if Length(OldData) > MaxLen then OldData := Copy(OldData, 1, PrevAt(OldData, MaxLen + 1));
+                    Data^ := OldData;
+                    if SelEnd > Length(OldData) then SelEnd := Length(OldData);
                     DrawView;
                     Exit;
                   end;
             kbLeft:
-              if CurPos > 0 then Dec(CurPos);
+              CurPos := PrevAt(Data^, CurPos);
             kbRight:
-              if CurPos < Length(Data^) then Inc(CurPos);
+              CurPos := NextAt(Data^, CurPos);
             kbHome:
               CurPos := 0;
             kbEnd:
@@ -1039,9 +1045,10 @@ begin
             kbBack:
               if CurPos > 0 then
               begin
-                Delete(Data^, CurPos, 1);
-                Dec(CurPos);
-                if FirstPos > 0 then Dec(FirstPos);
+                I := PrevAt(Data^, CurPos);
+                Delete(Data^, I + 1, CurPos - I);
+                CurPos := I;
+                FirstPos := PrevAt(Data^, FirstPos);
                 CheckValid(True);
               end;
             kbDel:
@@ -1050,7 +1057,7 @@ begin
                   if CurPos < Length(Data^) then
                   begin
                     SelStart := CurPos;
-                    SelEnd := CurPos + 1;
+                    SelEnd := NextAt(Data^, CurPos);
                   end;
                 DeleteSelect;
                 CheckValid(True);
@@ -1062,14 +1069,15 @@ begin
               ' '..#254:
                 begin
 ebem:             if (State and sfCursorIns <> 0) xor (InterfaceData.Options and ouiBlockInsertCursor <> 0) then
-                    Delete(Data^, CurPos + 1, 1) else DeleteSelect;
+                    Delete(Data^, CurPos + 1, NextAt(Data^, CurPos) - CurPos) else DeleteSelect;
                   if CheckValid(True) then
                   begin
-                    if Length(Data^) < MaxLen then
+                    S := TypedText(Event);
+                    if Length(Data^) + Length(S) <= MaxLen then
                     begin
                       if FirstPos > CurPos then FirstPos := CurPos;
-                      Inc(CurPos);
-                      Insert(Event.CharCode, Data^, CurPos);
+                      Insert(S, Data^, CurPos + 1);
+                      Inc(CurPos, Length(S));
                     end;
                     CheckValid(False);
                   end;
@@ -1099,8 +1107,8 @@ ebem:             if (State and sfCursorIns <> 0) xor (InterfaceData.Options and
             SelEnd := CurPos;
           end;
           if FirstPos > CurPos then FirstPos := CurPos;
-          I := CurPos - Size.X + 2 * DrawShift;
-          if FirstPos < I then FirstPos := I;
+          while (FirstPos < CurPos) and (CellsTo(Data^, CurPos) - CellsTo(Data^, FirstPos) > Size.X - 2 * DrawShift) do
+            FirstPos := NextAt(Data^, FirstPos);
           Message(Owner, evBroadcast, 11111, nil);
           DrawView;
           ClearEvent(Event);
@@ -2041,9 +2049,22 @@ var
   I, J, L, P, Y: Integer;
   B: TDrawBuffer;
   S: String;
+  M: TCellMap;
+
+  { Cells from byte A to before byte Z }
+  function Wide(A, Z: Integer): Integer;
+  var
+    N: Integer;
+  begin
+    N := 0;
+    while A < Z do begin if M[A] <> NoStart then Inc(N, M[A]); Inc(A) end;
+    Wide := N;
+  end;
+
 begin
   Color := GetColor(1);
   GetText(S);
+  MapCells(S, M);
   L := Length(S);
   P := 1;
   Y := 0;
@@ -2063,11 +2084,12 @@ begin
         J := P;
         while (P <= L) and (S[P] = ' ') do Inc(P);
         while (P <= L) and (S[P] <> ' ') and (S[P] <> #13) do Inc(P);
-      until (P > L) or (P >= I + Size.X) or (S[P] = #13);
-      if P > I + Size.X then
-        if J > I then P := J else P := I + Size.X;
-      if Center then J := (Size.X - P + I) div 2 else J := 0;
-      MoveBuf(B[J], S[I], Color, P - I);
+      until (P > L) or (Wide(I, P) >= Size.X) or (S[P] = #13);
+      if Wide(I, P) > Size.X then
+        if J > I then P := J
+        else while (P > I + 1) and ((Wide(I, P) > Size.X) or (M[P] = NoStart)) do Dec(P);
+      if Center then J := (Size.X - Wide(I, P)) div 2 else J := 0;
+      MoveStr(B[J], Copy(S, I, P - I), Color);
       while (P <= L) and (S[P] = ' ') do Inc(P);
       if (P <= L) and (S[P] = #13) then
       begin
@@ -2549,7 +2571,7 @@ begin
  S := Copy(InputLine^.Data^, DeltaX + 1, 255);
  S := Copy(DumpStr(S[1], 0, 16, 0), 11, Length(S)*3);
  SetCursor(1 + 3 * (CurX - DeltaX) + Byte(Sec), 0); ShowCursor;
- MoveStr(B[1], Copy(S, 1, Size.X - 2), C);
+ MoveStr(B[1], CutCells(S, Size.X - 2), C);
  WriteLine(0, 0, Size.X, Size.Y, B);
 end;
 

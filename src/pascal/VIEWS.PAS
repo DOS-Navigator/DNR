@@ -203,6 +203,9 @@ const
 
   cmListItemSelected  = 56;
 
+{ A window draws itself again and not what it has kept: the numbers of cells have another meaning now }
+  cmForgetCells       = 58;
+
 { Color palettes }
 
   CFrame      = #1#1#2#2#3;
@@ -1869,12 +1872,11 @@ begin
   else Title := '';
   if Title <> '' then
   begin
-    L := Length(Title);
-    if L > Width - 10 then L := Width - 10;
-    if L < 0 then L := 0;
+    if Width < 10 then Title := '' else Title := CutCells(Title, Width - 10);
+    L := StrCells(Title);
     I := (Width - L) shr 1;
     MoveChar(B[I - 1], ' ', CTitle, 1);
-    MoveBuf(B[I], Title[1], CTitle, L);
+    MoveStr(B[I], Title, CTitle);
     MoveChar(B[I + L], ' ', CTitle, 1);
   end;
   if State and sfActive <> 0 then
@@ -2651,6 +2653,7 @@ begin
 end;
 
 begin
+  if (Event.What = evBroadcast) and (Event.Command = cmForgetCells) then FreeBuffer;
   TView.HandleEvent(Event);
   if Event.What = evNothing then Exit;
   if Event.What and FocusedEvents <> 0 then

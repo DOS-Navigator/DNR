@@ -171,6 +171,10 @@ type
     Keep: Pointer;            { the file as it was, see KEEPTEXT.PAS }
     Code: Pointer;            { what is known of the program text, see CODEVIEW.PAS }
     OwnHiLite: Boolean;       { DN.HGL says how to colour it }
+    WishCell: Integer;        { the column to keep on the way up and down; it was set at WishPos }
+    WishPos: TPoint;
+    Exact: Boolean;           { ScrollTo is at work, not a key }
+    OldPage: Boolean;         { the letters of the text are not UTF-8 but in the code page }
     constructor Init(var Bounds: TRect; AHScrollBar, AVScrollBar: PScrollBar;
       var FileName: PathStr);
     constructor Load(var S: TStream);
@@ -200,6 +204,11 @@ type
     procedure SetLimits;
     procedure ChangeBounds(var R: TRect); virtual;
     procedure ScrollTo(DeltaX, DeltaY: Integer);
+    procedure PutX(X: Integer);
+    procedure Settle(OldX, OldY: Integer);
+    function ShownLine(Y: Integer): String;
+    function DocText(const S: String): String;
+    procedure FindPage;
     procedure StoreUndoInfo(What: Word; Where: TPoint; var Info);
     procedure DoHighlite(var B; S: String; Y: Integer;
                          Comments, Keywords1C, KeyWords2C,
@@ -290,7 +299,7 @@ const
 
 implementation
 
-uses Gauge, FViewer, Histlist, Macro, Editor, WinClp, DNUtil, Histries,
+uses {$IFNDEF CPUI8086} DnPlat, {$ENDIF} Gauge, FViewer, Histlist, Macro, Editor, WinClp, DNUtil, Histries,
      xTime, FileCopy{$IFNDEF CPUI8086}, CodeView, KeepText{$ENDIF};
 
 const
@@ -458,16 +467,16 @@ end;
 }
 
 function CapCaseStr(S: String): String;
- var I: Integer;
+ var I, J: Integer;
 begin
   I := 1; S := LowCaseStr(S);
   while I < Length(S) do
    begin
      while (I <= Length(S)) and not (S[I] in ['A'..'Z', 'a'..'z', #128..#255]) do Inc(I);
-     if I <= Length(S) then S[I] := UpCaseArray[S[I]];
+     J := NextAt(S, I - 1);
+     if I <= Length(S) then S := Copy(S, 1, I - 1) + UpCaseStr(Copy(S, I, J - I + 1)) + Copy(S, J + 1, 255);
      while (I <= Length(S)) and (S[I] in ['A'..'Z', 'a'..'z', #128..#255]) do Inc(I);
    end;
-   S[1] := UpCaseArray[S[1]];
    CapCaseStr := S;
 end;
 
@@ -849,7 +858,7 @@ begin
        With P^ do
         begin
           S := 'อออ';
-          S := S + ItoS(Delta.Y + 1) + ':' + ItoS(Delta.X + 1);
+          S := S + ItoS(Delta.Y + 1) + ':' + ItoS(CellOf(ShownLine(Delta.Y), Delta.X) + 1);
         end;
        Event.What := evCommand;
        if (T.X > 2) and (T.X < Length(S)) then Event.Command := cmGotoLineNumber else
@@ -864,7 +873,9 @@ end;
 procedure TInfoLine.Draw;
  var P: PFileEditor;
      X,Y: Word;
-     C: Char;
+     N: LongWord;
+     L: LongInt;
+     Line: String;
      S: String[40];
 begin
  P := PFileEditor(PEditWindow(Owner)^.Intern);
@@ -872,10 +883,15 @@ begin
   begin
    X := Delta.X + 1;
    Y := Delta.Y + 1;
-   if X <= Byte(WorkString[0]) then C := WorkString[X] else C := #0;
+   N := 0;
+   Line := ShownLine(Delta.Y);
+   if X <= Length(Line) then
+    if (Line[X] < #128) or not PlatIsUtf8(@Line[X], Length(Line) - X + 1, L) then N := Byte(Line[X])
+     else PlatChar(@Line[X], L, N);
+   X := CellOf(Line, Delta.X) + 1;
   end;
  if P^.Modified then S := #15'ออ' else S := 'อออ';
- S := S + ItoS(Y) + ':' + ItoS(X) + ' ['+SStr(Byte(C),3,'0')+'] ';
+ S := S + ItoS(Y) + ':' + ItoS(X) + ' ['+SStr(N,3,'0')+'] ';
  if P^.DrawMode = 1 then S := S + '{ล}' else
    if P^.DrawMode = 2 then S := S + '{ฮ}' else
      if P^.VertBlock then S := S + '('#18')' else S := S + '('#29')';
@@ -1286,6 +1302,7 @@ begin
   RulerVisible := Off;
   EnableMarking := On;
   WorkString := GetLine(0);
+  FindPage;
   if Name <> 'Untitled.TXT' then Name := FExpand(Name);
   EditName := Name; DisposeStr(PWindow(Owner)^.Title);
   if SmartPad then
@@ -1300,9 +1317,109 @@ begin
 end;
 
 procedure TFileEditor.ScrollTo;
+var
+  Was: Boolean;
 begin
+ Was := Exact; Exact := True;
  if HScroll <> nil then HScroll^.SetValue(DeltaX);
  if VScroll <> nil then VScroll^.SetValue(DeltaY);
+ Exact := Was;
+ if Exact then Exit;
+ { not into the middle of a letter }
+ if Delta.X < Length(ShownLine(Delta.Y)) then PutX(PrevAt(ShownLine(Delta.Y), Delta.X + 1));
+ WishPos := Delta;
+ WishCell := CellOf(ShownLine(Delta.Y), Delta.X);
+end;
+
+{ The place in the line, without a key that would mean it }
+procedure TFileEditor.PutX(X: Integer);
+var
+  Was: Boolean;
+begin
+ if (X = Delta.X) or (HScroll = nil) then Exit;
+ Was := Exact; Exact := True;
+ Delta.X := X;
+ HScroll^.SetValue(X);
+ Exact := Was;
+end;
+
+{ A key has moved the scroll bars from OldX, OldY to where Delta is, and they count bytes }
+procedure TFileEditor.Settle(OldX, OldY: Integer);
+var
+  S: String;
+  X: Integer;
+begin
+ S := ShownLine(Delta.Y);
+ X := Delta.X;
+ if OldY <> Delta.Y then
+  begin
+   if X = OldX then
+    begin
+     if (WishPos.X <> OldX) or (WishPos.Y <> OldY) then WishCell := CellOf(GetLine(OldY), OldX);
+     X := ByteOf(S, WishCell);
+    end;
+  end;
+ if X < Length(S) then
+  if PrevAt(S, X + 1) <> X then if X > OldX then X := NextAt(S, X) else X := PrevAt(S, X);
+ PutX(X);
+ WishPos := Delta;
+ if OldY = Delta.Y then WishCell := CellOf(S, Delta.X);
+end;
+
+function TFileEditor.ShownLine(Y: Integer): String;
+begin
+ if WorkModified and (Y = LastLine) then ShownLine := WorkString else ShownLine := GetLine(Y);
+end;
+
+{ Text from elsewhere in the letters of this file. It stays as it is when a line cannot hold it }
+function TFileEditor.DocText(const S: String): String;
+var
+  R: String;
+  I, K: Integer;
+  Cp: LongWord;
+  C: Char;
+begin
+ DocText := S;
+ R := '';
+ if OldPage = OneByOne(S) then Exit;
+ if not OldPage then
+  begin
+   for I := 1 to Length(S) do
+    begin
+     if Length(R) > 250 then Exit;
+     if S[I] < #128 then R := R + S[I] else R := R + PlatUtf8(Ord(PlatByteToWide(Ord(S[I]))));
+    end;
+   DocText := R;
+   Exit;
+  end;
+ I := 1;
+ while I <= Length(S) do
+  begin
+   K := PlatChar(@S[I], Length(S) - I + 1, Cp);
+   if K < 2 then begin R := R + S[I]; Inc(I); Continue end;
+   C := PlatToPage(Cp);
+   if C = #0 then C := '?';
+   R := R + C;
+   Inc(I, K);
+  end;
+ DocText := R;
+end;
+
+{ The first letters beyond ASCII tell what the file is. One that has none is UTF-8 }
+procedure TFileEditor.FindPage;
+var
+  I, J: Integer;
+  S: String;
+begin
+ OldPage := False;
+ I := 0;
+ while I < FileLines^.Count do
+  begin
+   S := GetLine(I);
+   for J := 1 to Length(S) do
+    if S[J] >= #128 then begin OldPage := OneByOne(S); Exit end;
+   Inc(I);
+  end;
 end;
 
 procedure TFileEditor.OpenFile;
@@ -1406,9 +1523,8 @@ begin
    S := GetLine(I);
    if VertBlock or (Mark.A.Y = Mark.B.Y) then
      begin
-      S := Copy(S, Mark.A.X + 1, Mark.B.X - Mark.A.X);
-      if VertBlock and (Mark.B.X - Mark.A.X > Byte(S[0])) then
-         S := S + Strg(' ', Mark.B.X - Mark.A.X - Byte(S[0]));
+      if VertBlock then S := Columns(S, Mark.A.X, Mark.B.X)
+                   else S := Copy(S, Mark.A.X + 1, Mark.B.X - Mark.A.X);
      end
     else if I = Mark.A.Y then S := Copy(S, Mark.A.X + 1, 255)
          else if I = Mark.B.Y then S := Copy(S, 1, Mark.B.X);
@@ -1466,7 +1582,7 @@ function TFileEditor.Search;
  var I, J, TrX, StX: Integer;
      D,DD: TPoint;
      T: TRect;
-     W, S, S1: String;
+     W, S, S1, What: String;
      F, Prompt: Boolean;
      OldMark: TRect;
      NumRep: LongInt;
@@ -1491,7 +1607,8 @@ begin
  OldMark := Mark;
  if (SearchData.Scope = 1) and not (BlockVisible and ValidBlock) then goto LExit;
  Search := Off; F := On; Prompt := SearchData.Options and 4 <> 0;
- D := Delta; W := SearchData.Line; if W = '' then goto LExit;
+ What := DocText(SearchData.What);
+ D := Delta; W := DocText(SearchData.Line); if W = '' then goto LExit;
  if SearchData.Options and 1 = 0 then W := UpCaseStr(W);
  UnMark := Off;
  NumRep := 0;
@@ -1500,6 +1617,7 @@ begin
        (Dir < 0) and (D.Y >= 0) do
     begin
 1:   S1 := GetLine(D.Y); TrX := Length(S1); S := S1;
+     if SearchData.Options and 1 = 0 then S := UpCaseStr(S);
      PBlocker(FileLines)^.UseCache := True;
      if (Dir < 0) then
        begin
@@ -1516,7 +1634,7 @@ begin
                if TrX > Mark.B.X then TrX := Mark.B.X;
          end;
         if TrX < StX then I := 0
-                     else I := BackSearchFor(W, S1[StX], TrX - StX + 1, SearchData.Options and 1 <> 0);
+                     else I := BackSearchFor(W, S[StX], TrX - StX + 1, True);
        end else
            begin
              StX := D.X + 1;
@@ -1530,7 +1648,7 @@ begin
                if (D.Y = Mark.B.Y) or VertBlock then TrX := Mark.B.X;
               end;
               if TrX < StX then I := 0
-                           else I := SearchFor(W, S1[StX], TrX - StX + 1, SearchData.Options and 1 <> 0);
+                           else I := SearchFor(W, S[StX], TrX - StX + 1, True);
            end;
 
      if (I > 0) and (SearchData.Options and 2 <> 0) then
@@ -1585,13 +1703,13 @@ begin
           begin
            Modified := On;
            S := Copy(S1, DD.X + 1, Length(W));
-           Insert(Char(Length(SearchData.What)), S, 1);
+           Insert(Char(Length(What)), S, 1);
            StoreUndoInfo(udReplace, DD, S);
            Delete(S1, DD.X+1, Length(W));
-           Insert(SearchData.What, S1, DD.X+1);
+           Insert(What, S1, DD.X+1);
            PBlocker(FileLines)^.UseCache := False;
            ModifyLine(Delta.Y, S1, On); WorkModified := Off;
-           if Dir > 0 then Dec(Delta.X, Length(W) - Length(SearchData.What));
+           if Dir > 0 then Dec(Delta.X, Length(W) - Length(What));
            if (SearchData.What = #0) or Prompt then ScrollTo(Delta.X, Delta.Y);
            D := Delta;
            if (SearchData.What = #0) or Prompt then _DrawViews;
@@ -1631,6 +1749,7 @@ procedure TFileEditor.InsertBlock;
      S, S1, S2: String;
      P: PString;
      L: LongInt;
+     CX, BX: Integer;
      LL: PCollection;
 begin
  if (ABlock = nil) or (ABlock^.Count = 0) then Exit;
@@ -1644,8 +1763,9 @@ begin
   begin
    P := ABlock^.At(0);
    if P <> nil then S := P^ else S := '';
-   I := Byte(S[0]);
+   I := StrCells(S);
    L := LongInt(I);
+   CX := CellOf(GetLine(Delta.Y), Delta.X);
    L := L shl 16;
    L := L or ABlock^.Count;
    if SaveUndo then
@@ -1657,19 +1777,21 @@ begin
         if LL <> nil then
          begin
            for I := 0 to ABlock^.Count do
-             LL^.Insert(NewStr(AddSpace(Copy(GetLine(I+Delta.Y), Delta.X+1, Length(S)),Length(S))));
+             LL^.Insert(NewStr(Columns(GetLine(I+Delta.Y), CX, CX + StrCells(S))));
            StoreUndoInfo(udReplaceBlock, Delta, LL)
          end;
        end;
    for I := 1 to ABlock^.Count do
     begin
      P := ABlock^.At(I-1); if P <> nil then S1 := P^ else S1 := '';
-     if SaveUndo then Mark.B.X := Mark.A.X + Length(S1);
+     if SaveUndo then S1 := DocText(S1);
+     if SaveUndo then begin Mark.A.X := CX; Mark.B.X := CX + StrCells(S1) end;
      if I + Delta.Y - 1 = FileLines^.Count then FileLines^.Insert(NewStr(''));
      S2 := GetLine(I+Delta.Y-1);
-     if not InsertMode then Delete(S2, Delta.X + 1, Byte(S1[0]));
-     if Byte(S2[0]) < Delta.X then S2 := S2 + Strg(' ', Delta.X - Byte(S2[0]));
-     Insert(S1, S2, Delta.X + 1);
+     BX := ByteOf(S2, CX);
+     if not InsertMode then Delete(S2, BX + 1, ByteOf(S2, CX + StrCells(S1)) - BX);
+     if Byte(S2[0]) < BX then S2 := S2 + Strg(' ', BX - Byte(S2[0]));
+     Insert(S1, S2, BX + 1);
      ModifyLine(I+Delta.Y-1, S2, On);
     end
    end
@@ -1685,6 +1807,7 @@ begin
    for I := 1 to ABlock^.Count do
     begin
      P := ABlock^.At(I-1); if P <> nil then S := P^ else S := '';
+     if SaveUndo then S := DocText(S);
      if I = 1 then S := S1 + S;
      if I = ABlock^.Count then
        begin if SaveUndo then Mark.B.X := Length(S); S := S + S2; end;
@@ -1981,8 +2104,14 @@ var
 
   procedure DrawBlock;
   begin
-   X1 := Mark.A.X - Pos.X; if X1 < 0 then X1 := 0;
-   X2 := Mark.B.X - Pos.X; if X2 < 0 then X2 := 0;
+   X1 := Mark.A.X; X2 := Mark.B.X;
+   if not VertBlock then
+    begin
+     if A = Mark.A.Y then X1 := CellOf(S, X1);
+     if A = Mark.B.Y then X2 := CellOf(S, X2);
+    end;
+   Dec(X1, Pos.X); if X1 < 0 then X1 := 0;
+   Dec(X2, Pos.X); if X2 < 0 then X2 := 0;
    if VertBlock or (Mark.A.Y = Mark.B.Y) then
     begin
       if (X1 = X2) or (X1 > Size.X) then Exit;
@@ -1999,7 +2128,35 @@ var
         end;
   end;
 
+  { colours of a line that has more bytes than cells: made for the bytes, and then moved }
+  procedure PaintLetters;
+   var
+     M: TCellMap;
+     BY: array[0..600] of TCell;
+     N, K, Col, WasX, WasW: Integer;
+  begin
+   MoveChar(BY, ' ', C, 600);
+   MoveBuf(BY, S[1], C, Length(S));
+   WasX := Pos.X; WasW := Size.X; Pos.X := 0; Size.X := 255;
+   Told := False;
+   if Code <> nil then begin MakeLook; Told := CodePaint(Code, BY, A, 0, 255, Look) end;
+   if OwnHiLite and not Told then
+      DoHighlite(BY, S, A, Comments, $1F, $1A, (CC[8] and 15) or (C and $F0), (CC[9] and 15) or (C and $F0), (CC[10] and 15) or (C and $F0));
+   Pos.X := WasX; Size.X := WasW;
+   MapCells(S, M);
+   Col := -Pos.X;
+   for N := 1 to Length(S) do
+    if M[N] <> NoStart then
+     begin
+      for K := Col to Col + M[N] - 1 do
+       if (K >= 0) and (K < Size.X) then CellRec(B[K]).Hi := CellRec(BY[N - 1]).Hi;
+      Inc(Col, M[N]);
+     end;
+  end;
+
   var BB: TPoint;
+      CX, X0: Integer;
+      WasSel: TRect;
 
 begin
   BB := Pos;
@@ -2010,8 +2167,9 @@ begin
   if Delta.X > 254 then Delta.X := 254;
   if Delta.Y >= FileLines^.Count then Delta.Y := FileLines^.Count - 1;
   if Delta.Y < 0 then Delta.Y := 0;
-  if Pos.X > Delta.X then Pos.X := Delta.X;
-  if Delta.X - Pos.X >= Size.X then Pos.X := Delta.X - Size.X + 8;
+  CX := CellOf(ShownLine(Delta.Y), Delta.X);
+  if Pos.X > CX then Pos.X := CX;
+  if CX - Pos.X >= Size.X then Pos.X := CX - Size.X + 8;
   if Pos.Y > Delta.Y then Pos.Y := Delta.Y;
   if Delta.Y - Pos.Y >= Size.Y then Pos.Y := Delta.Y - Size.Y + 1;
   if (BB.X <> Pos.X) or (BB.Y <> Pos.Y) then ChPosition := Off;
@@ -2019,12 +2177,18 @@ begin
      begin
        ChPosition := Off;
        Sel.B.X := Delta.X; Sel.B.Y := Delta.Y;
+       WasSel := Sel;
        if LineMarking and (Sel.B.Y < FileLines^.Count - 1) then
         begin
          if Sel.B.Y >= Sel.A.Y then Inc(Sel.B.Y);
          Sel.B.X := 0;
         end;
        Mark := Sel;
+       if VertBlock then
+        begin
+         Sel.A.X := CellOf(GetLine(Sel.A.Y), Sel.A.X); Sel.B.X := CellOf(ShownLine(Sel.B.Y), Sel.B.X);
+         Mark := Sel;
+        end;
        if not VertBlock then
         if (Mark.A.Y > Mark.B.Y) or ((Mark.A.Y = Mark.B.Y) and (Mark.A.X > Mark.B.X))
         then begin Mark.A := Sel.B; Mark.B := Sel.A; end else
@@ -2032,6 +2196,7 @@ begin
         begin
          if Mark.A.X > Mark.B.X then begin Mark.B.X := Mark.A.X; Mark.A.X := Sel.B.X; end;
          if Mark.A.Y > Mark.B.Y then begin Mark.B.Y := Mark.A.Y; Mark.A.Y := Sel.B.Y; end;
+         Sel := WasSel;
         end;
      end;
   BV := BlockVisible and ValidBlock and not SearchActive;
@@ -2081,10 +2246,14 @@ begin
     if A < FileLines^.Count then
     begin
       if WM or (A <> Delta.Y) then S := GetLine(A) else S := WorkString;
-      MoveStr(B, Copy(S, Pos.X + 1, Size.X), C);
+      X0 := AtCell(S, Pos.X);
+      { half of a wide character is on the left of the window }
+      if (X0 < Length(S)) and (CellsTo(S, X0) < Pos.X) then X0 := NextAt(S, X0);
+      if X0 < Length(S) then MoveStr(B[CellsTo(S, X0) - Pos.X], CutCells(Copy(S, X0 + 1, 255), Size.X), C);
 {$IFNDEF CPUI8086}
-      Told := False;
-      if (HiLite > 0) and (Code <> nil) then
+      Told := (HiLite > 0) and not OneByOne(S);
+      if Told then PaintLetters
+      else if (HiLite > 0) and (Code <> nil) then
         begin MakeLook; Told := CodePaint(Code, B, A, Pos.X, Size.X, Look) end;
       if (HiLite > 0) and OwnHiLite and not Told then
 {$ELSE}
@@ -2103,23 +2272,23 @@ begin
                  FreeStr := FreeStr+'~'+Ch+'~'+Copy(FreeStr, 1, 9);
                  Inc(Ch); if Ch > '9' then Ch := '0';
                end;
-             MoveCStr(B[Delta.X-Pos.X],FreeStr, Application^.GetColor($4240));
+             MoveCStr(B[CX-Pos.X],FreeStr, Application^.GetColor($4240));
           end;
     end;
     if BV and (A >= Mark.A.Y) and (A <= Mark.B.Y) then DrawBlock;
     if SearchActive and (A = Delta.Y) then
      begin
-      X2 := Length(SearchData.Line);
-      X1 := Delta.X - Pos.X;
+      X2 := StrCells(SearchData.Line);
+      X1 := CX - Pos.X;
       if SearchData.Dir = 0 then Dec(X1, X2);
       if X1 < 0 then begin Inc(X2, X1); X1 := 0; end;
       MoveColor(B[X1], X2, BC);
       SearchOnDisplay := On;
      end;
-    if HiliteColumn then CellRec(B[Delta.X - Pos.X]).Hi := CC[7];
+    if HiliteColumn then CellRec(B[CX - Pos.X]).Hi := CC[7];
     WriteLine(0, I, Size.X, 1, B);
   end;
- SetCursor(Delta.X - Pos.X, Delta.Y - Pos.Y);
+ SetCursor(CX - Pos.X, Delta.Y - Pos.Y);
  if InsertMode xor (InterfaceData.Options and ouiBlockInsertCursor <> 0)
     then NormalCursor else BlockCursor;
  ShowCursor;
@@ -2217,6 +2386,17 @@ procedure TFileEditor.HandleEvent;
   Mark.B := Mark.A; BlockVisible := Off;
  end;
 
+ { S1 in the place of the letter at LastX, where one of the two has more than one byte }
+ procedure PutOver(const S1: String);
+  var P: TPoint;
+ begin
+  P.X := LastX; P.Y := LastY;
+  StoreUndoInfo(udSubDel, P, WorkString);
+  if LastX > WL then WorkString := WorkString + Strg(' ', LastX - WL);
+  Delete(WorkString, LastX + 1, NextAt(WorkString, LastX) - LastX);
+  Insert(S1, WorkString, LastX + 1);
+ end;
+
  procedure InsertSpace;
   var P: TPoint;
  begin
@@ -2232,8 +2412,11 @@ procedure TFileEditor.HandleEvent;
        if LastX< WL then
         begin
          P.X := LastX;
-         StoreUndoInfo(udReplaceChar, P, WorkString[LastX + 1]);
-         WorkString[LastX + 1] := ' ';
+         if NextAt(WorkString, LastX) > LastX + 1 then PutOver(' ') else
+          begin
+           StoreUndoInfo(udReplaceChar, P, WorkString[LastX + 1]);
+           WorkString[LastX + 1] := ' ';
+          end;
         end;
       end;
   Inc(LastX);
@@ -2368,6 +2551,27 @@ procedure TFileEditor.HandleEvent;
       end;
     end;
   T.X := LastX; T.Y := LastY;
+  I := LastX; if I > WL then I := WL;
+  I := PrevAt(WorkString, I);
+  if (LastX <= WL) and (LastX - I > 1) then
+   begin
+    if InsertMode then
+     while T.X > I do
+      begin
+       StoreUndoInfo(udBackDel, T, WorkString[T.X]);
+       Delete(WorkString, T.X, 1);
+       Dec(T.X);
+      end else
+     begin
+      LastX := I;
+      PutOver(' ');
+     end;
+    ChangeLine;
+    ScrollTo(I, Delta.Y);
+    DrawView;
+    EnableMarking := On;
+    Exit;
+   end;
   if LastX <= WL then
     if InsertMode then
       begin
@@ -2385,27 +2589,30 @@ procedure TFileEditor.HandleEvent;
  end;
 
  procedure BlockDelete(ChangePos: Boolean);
-  var I: Integer;
+  var I, J, X1: Integer;
       S, S1, S2: String;
  begin
   Modified := On;
+  X1 := -1;
   if VertBlock then
    begin
     if ChangePos and InsertMode then
      begin
-       if (Delta.Y >= Mark.A.Y) and (Delta.X >= Mark.A.X) and
-          (Delta.Y <= Mark.B.Y) then
+      if (Delta.Y >= Mark.A.Y) and (CellOf(GetLine(Delta.Y), Delta.X) >= Mark.A.X) and
+(Delta.Y <= Mark.B.Y) then
         begin
-          Delta.X := Max(Mark.A.X, Delta.X-(Mark.B.X-Mark.A.X));
+          X1 := Max(Mark.A.X, CellOf(GetLine(Delta.Y), Delta.X)-(Mark.B.X-Mark.A.X));
         end;
      end;
     for I := Mark.A.Y to Mark.B.Y do
     begin
      S := GetLine(I);
-     Delete(S, Mark.A.X + 1, Mark.B.X - Mark.A.X);
-     if not InsertMode then Insert(Strg(' ', Mark.B.X - Mark.A.X), S, Mark.A.X + 1);
+     J := ByteOf(S, Mark.A.X);
+     Delete(S, J + 1, ByteOf(S, Mark.B.X) - J);
+     if not InsertMode then Insert(Strg(' ', Mark.B.X - Mark.A.X), S, J + 1);
      ModifyLine(I, S, On);
     end;
+    if X1 >= 0 then Delta.X := ByteOf(GetLine(Delta.Y), X1);
    end else
    begin
     if ChangePos then
@@ -2467,6 +2674,7 @@ L1:
   if ChangePos then
     begin
       Delta := Mark.A;
+      if VertBlock then Delta.X := ByteOf(GetLine(Delta.Y), Mark.A.X);
       Mark.A := Mark.B;
     end;
   LastX := Delta.X; LastY := Delta.Y;
@@ -2545,6 +2753,27 @@ L1:
   if SystemData.Options and ossUseSysClip <> 0 then SyncClipIn;
  end;
 
+ function MarkX(P: TPoint): Integer;
+ begin
+  if VertBlock then MarkX := ByteOf(GetLine(P.Y), P.X) else MarkX := P.X;
+ end;
+
+ { There are letters beyond ASCII in the text }
+ function Letters: Boolean;
+  var I, J: Integer;
+      S: String;
+ begin
+  Letters := True;
+  I := 0;
+  while I < FileLines^.Count do
+   begin
+    S := GetLine(I);
+    for J := 1 to Length(S) do if S[J] >= #128 then Exit;
+    Inc(I);
+   end;
+  Letters := False;
+ end;
+
  procedure CenterScreen;
  begin
   Pos.X := Delta.X - Size.X div 2;
@@ -2599,7 +2828,7 @@ L1:
   TabStep := StoI(EditorDefaults.TabSize);
   if TabStep = 0 then TabStep := 8;
   WorkModify;
-  repeat InsertSpace; until (LastX) mod TabStep = 0;
+  repeat InsertSpace; until CellOf(WorkString, LastX) mod TabStep = 0;
   ScrollTo(LastX, Delta.Y); DrawView;
  end;
 
@@ -2608,7 +2837,7 @@ L1:
   Modified := On;
   if LastY > 0 then s := GetLine(LastY - 1)
                else s := '';
-  if (LastY = 0) then MakeTab
+  if (LastY = 0) or not OneByOne(s) or not OneByOne(WorkString) then MakeTab
    else
    if (LastY > 0) and (LastX < Byte(S[0])) then
    begin
@@ -2756,7 +2985,8 @@ L1:
 
   for I := Mark.A.Y to Mark.B.Y do
     begin
-      if VB then SST := Copy(GetLine(I), Mark.A.X+1, Mark.B.X-Mark.A.X)
+      if VertBlock then SST := Copy(GetLine(I), ByteOf(GetLine(I), Mark.A.X)+1, ByteOf(GetLine(I), Mark.B.X)-ByteOf(GetLine(I), Mark.A.X))
+            else if VB then SST := Copy(GetLine(I), Mark.A.X+1, Mark.B.X-Mark.A.X)
             else if I = Mark.A.Y then SST := Copy(GetLine(I), Mark.A.X+1, 255)
                    else if I = Mark.B.Y then SST := Copy(GetLine(I), 1, Mark.B.X)
                      else SST := GetLine(I);
@@ -2793,12 +3023,12 @@ L1:
   if WL - 1 = LastX then OldX := 1
      else if WL - 1 < LastX then OldX := 0
        else OldX := 1;
-  if WL > RightSide then
+  if StrCells(WorkString) > RightSide then
    begin
     New(P, Init(1,1)); P^.Insert(NewStr(WorkString));
     TP.Y := Delta.Y; TP.X := 0;
     StoreUndoInfo(udDelBlock, TP, P);
-    while (WL > 1) and (WL > RightSide) do
+    while (WL > 1) and (StrCells(WorkString) > RightSide) do
      begin S := WorkString[WL] + S; Dec(WL); end;
     while (WL > 1) and not (WorkString[WL] in [' ',',',':','.','?','!','+',';']) do
      begin S := WorkString[WL] + S; Dec(WL); end;
@@ -2810,7 +3040,7 @@ L1:
      While WorkString[WL] = ' ' do Dec(WL);
      I := 1;
      if AutoJustify then
-     while WL < RightSide do
+     while (StrCells(WorkString) < RightSide) and (WL < 255) do
       begin
        while (WorkString[I] = ' ') do Inc(I);
        while (WorkString[I] <> ' ') and (I < WL) do Inc(I);
@@ -2844,42 +3074,47 @@ L1:
 
  procedure InputChar;
   var I1, I2, I3: Byte;
-      Ch: Char;
-      S1: String[2];
- begin
+       Ch: Char;
+       Letter: String[9];
+       S1: String[9];
+begin
    Ch := Event.CharCode;
-   if AutoBrackets and ((LastX >= WL) or (WorkString[LastX+1] = ' ')) then
+   S1 := '';
+   if OldPage then begin if Ch < ' ' then S1 := Ch else S1 := DocText(TypedText(Event)) end
+              else S1 := TypedText(Event);
+   if S1 = '' then S1 := Ch;
+   if Length(S1) = 1 then Ch := S1[1];
+   Letter := S1;
+   if (Length(S1) = 1) and AutoBrackets and ((LastX >= WL) or (WorkString[LastX+1] = ' ')) then
     case Ch of
       '(': S1 := '()';
       '{': S1 := '{}';
-      '[': S1 := '[]';
-        else S1 := Ch;
-    end else S1 := Ch;
-   EnableMarking := Off;
+       '[': S1 := '[]';
+    end;
+EnableMarking := Off;
    if EditorDefaults.EdOpt and (ebfPbl+ebfObl)=ebfObl
      then DeleteBlock(On);
    LastY := Delta.Y;
    LastX := Delta.X;
    BlockOff;
    EnableMarking := Off;
-   T := Delta; Inc(T.X);
-   if LastX < 255 then
+   if (Max(LastX, WL) + Length(S1) < 255) or (Length(Letter) = 1) and (LastX < 255) then
     begin
      WorkModify;
      if InsertMode then
       begin
        if LastX <= WL then Insert(S1, WorkString, LastX + 1)
                       else WorkString := WorkString + Strg(' ', LastX - WL) + S1;
-       StoreUndoInfo(udInsChar, Delta, Delta);
-       if S1[0] = #2 then
-         StoreUndoInfo(udInsChar, T, T);
+       T := Delta;
+       for I1 := 1 to Length(S1) do begin StoreUndoInfo(udInsChar, T, T); Inc(T.X) end;
       end else
+      if (Length(Letter) > 1) or (LastX < WL) and (NextAt(WorkString, LastX) > LastX + 1) then PutOver(Letter) else
       begin
        if LastX >= WL then WorkString := WorkString + Strg(' ', LastX - WL + 1);
        StoreUndoInfo(udReplaceChar, Delta, WorkString[LastX+1]);
        WorkString[LastX+1] := Ch
       end;
-     if (not AutoWrap or (LastX < RightSide)) and (LastX < 254) then HScroll^.SetValue(LastX + 1)
+     if (not AutoWrap or (CellOf(WorkString, LastX) < RightSide)) and (LastX < 254) then HScroll^.SetValue(LastX + Length(Letter))
       else if LastX < 254 then SplitString else
              begin
               ChangeLine;
@@ -2972,6 +3207,7 @@ L1:
 
  begin
    ChangeLine;
+   if not OldPage then begin FindPage; if not OldPage and Letters then ShiftState := ShiftState and not 7 else OldPage := True end;
    if ShiftState and 3 <> 0 then DMode := 1
      else if ShiftState and 4 <> 0 then DMode := 2 else DMode := 0;
    _In := AddSpace(WorkString, LastX+2);         L_In := _In[0]; _In[0] := ' ';
@@ -3163,8 +3399,8 @@ begin
                               else begin Mark.B.Y := Delta.Y+1; Mark.B.X := 0 end;
                             BlockVisible := On; CED
                            end;
-              cmMoveBlockStart: begin ScrollTo(Mark.A.X, Mark.A.Y); CE end;
-              cmMoveBlockEnd: begin ScrollTo(Mark.B.X, Mark.B.Y); CE end;
+              cmMoveBlockStart: begin ScrollTo(MarkX(Mark.A), Mark.A.Y); CE end;
+              cmMoveBlockEnd: begin ScrollTo(MarkX(Mark.B), Mark.B.Y); CE end;
               cmSwitchHiLine: begin HiliteLine := not HiliteLine; CED end;
               cmSwitchHiColumn: begin HiliteColumn := not HiliteColumn; CED end;
               cmSwitchWrap: begin AutoJustify := not AutoJustify; CE end;
@@ -3184,8 +3420,8 @@ begin
                               AutoWrap := not AutoWrap; CE
                             end;
               cmGetName: PString(Event.InfoPtr)^ := PWindow(Owner)^.Title^;
-              cmCtrlHome: begin ScrollTo(Delta.X, Pos.Y); CED end;
-              cmCtrlEnd: begin ScrollTo(Delta.X, Pos.Y+Size.Y-1); CED end;
+              cmCtrlHome: begin VScroll^.SetValue(Pos.Y); CED end;
+              cmCtrlEnd: begin VScroll^.SetValue(Pos.Y+Size.Y-1); CED end;
               cmDeltoEOLN: begin WorkModify; StoreUndoInfo(udSubDel, Delta, WorkString);
                                  WL := LastX; CED; end;
               cmCopyBlock: begin
@@ -3286,7 +3522,11 @@ begin
               cmBlockWrite: begin BlockWrite; CE end;
               cmDelChar: begin
                            if (EditorDefaults.EdOpt and (ebfPbl+ebfObl)=ebfObl)
-                             and ValidBlock then DeleteBlock(On) else MakeDel;
+                             and ValidBlock then DeleteBlock(On) else
+                              begin
+                                I := NextAt(ShownLine(LastY), LastX) - LastX;
+                                repeat MakeDel; Dec(I) until I <= 0;
+                              end;
                            CED
                          end;
               cmEnter: begin BlockOff; MakeEnter; ScrollTo(Delta.X, Delta.Y); CED end;
@@ -3316,22 +3556,26 @@ begin
               cmScrollUp: if Pos.Y > 0 then
                           begin
                            UnMark := On;
-                           if not (Delta.Y - Pos.Y + 1 < Size.Y) then Dec(Delta.Y);
+                           I := Delta.Y;
+                           if not (Delta.Y - Pos.Y + 1 < Size.Y) then Dec(I);
                            Dec(Pos.Y);
-                           ScrollTo(Delta.X, Delta.Y);
+                           VScroll^.SetValue(I);
                            Delta.Y := VScroll^.Value; DrawView;
                           end;
               cmScrollDn: if Pos.Y < FileLines^.Count - 1 then
                           begin
                            UnMark := On;
-                           if not (Delta.Y > Pos.Y) then Inc(Delta.Y);
+                           I := Delta.Y;
+                           if not (Delta.Y > Pos.Y) then Inc(I);
                            Inc(Pos.Y);
-                           ScrollTo(Delta.X, Delta.Y);
+                           VScroll^.SetValue(I);
                            Delta.Y := VScroll^.Value; DrawView;
                           end;
               cmBlockStart: begin UnMark := On; Marking := Off; Mark.A := Delta;
+                                  if VertBlock then Mark.A.X := CellOf(ShownLine(Delta.Y), Delta.X);
                                   BlockVisible := On; DrawView; CE end;
               cmBlockEnd: begin UnMark := On; Marking := Off; Mark.B := Delta;
+                                if VertBlock then Mark.B.X := CellOf(ShownLine(Delta.Y), Delta.X);
                                 BlockVisible := On; DrawView; CE end;
               cmPlaceMarker: begin UnMark := On;  MarkPos[Event.InfoChar] := Delta; CE end;
               cmGotoMarker: begin ChangeLine;
@@ -3427,6 +3671,7 @@ begin
                                      if HScroll <> nil then Delta.X := HScroll^.Value;
                                      if VScroll <> nil then Delta.Y := VScroll^.Value;
                                      if LastY <> Delta.Y then ChangeLine;
+                                     if not Exact then Settle(LastX, LastY);
                                      ChPosition := (not HiliteColumn or
                                                    (LastPos.X = Delta.X)) and (LastPos.X >= 0);
                                      BMarking;
@@ -3446,8 +3691,9 @@ begin
                   ChangeLine;
                   EnableMarking := Off;
                   MakeLocal(Event.Where, Delta);
-                  Delta.X := Pos.X + Delta.X;
-                  Delta.Y := Pos.Y + Delta.Y;
+                  T := Delta;
+                  Delta.Y := Pos.Y + T.Y;
+                  Delta.X := ByteOf(GetLine(Delta.Y), Pos.X + T.X);
                   BlockOff;
                   Sel.A := Delta; Sel.B := Delta;
                   ScrollTo(Delta.X, Delta.Y);
@@ -3467,14 +3713,15 @@ begin
                    MakeLocal(Event.Where, T);
                    if MouseInView(Event.Where) then
                     begin
-                     Delta.X := Pos.X + T.X;
                      Delta.Y := Pos.Y + T.Y;
+                     Delta.X := ByteOf(GetLine(Delta.Y), Pos.X + T.X);
                      ScrollTo(Delta.X, Delta.Y);
                      OldDelta := Delta;
                     end else
                     begin
-                     if T.X < 0 then Dec(Delta.X) else
-                        if (T.X >= Size.X) then Inc(Delta.X);
+                     S := GetLine(Delta.Y);
+                     if T.X < 0 then begin if Delta.X > Length(S) then Dec(Delta.X) else Delta.X := PrevAt(S, Delta.X) end else
+                        if (T.X >= Size.X) then if Delta.X >= Length(S) then Inc(Delta.X) else Delta.X := NextAt(S, Delta.X);
                      if T.Y < 0 then Dec(Delta.Y) else
                         if (T.Y >= Size.Y) then Inc(Delta.Y);
                      ScrollTo(Delta.X, Delta.Y);

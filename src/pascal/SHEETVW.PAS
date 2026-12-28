@@ -311,10 +311,10 @@ var
     else begin
       if Q^.Align = 'r' then Inc(X0, Len - N) else if Q^.Align = 'c' then Inc(X0, (Len - N) div 2);
       if X0 < NumW then begin T := Copy(T, 1 + AtCol(T, NumW - X0), MaxInt); X0 := NumW end;
-      S := ToDos(Copy(T, 1, 1000));
+      S := Cut(T, 250);
     end;
     Put(B, X0, W - X0, S, C2);
-    if Q^.Note and (X0 + Length(S) < W) then Put(B, X0 + Length(S), 1, '*', GetColor(7));
+    if Q^.Note and (X0 + StrCells(S) < W) then Put(B, X0 + StrCells(S), 1, '*', GetColor(7));
   end;
 
 begin
@@ -426,7 +426,7 @@ begin
     S := ' ' + Cut(Bk.S[I].Name, 22) + ' ';
     if I = Bk.Cur then Put(B, X, W - X, S, GetColor(6)) else Put(B, X, W - X, S, GetColor(5));
     SetLength(Tabs, Length(Tabs) + 1);
-    Tabs[High(Tabs)].N := I; Tabs[High(Tabs)].X := X; Tabs[High(Tabs)].W := Length(S);
+    Tabs[High(Tabs)].N := I; Tabs[High(Tabs)].X := X; Tabs[High(Tabs)].W := StrCells(S);
     Inc(X, Size_(I));
   end;
 end;
@@ -555,7 +555,7 @@ begin
     S := Cut(Bk.S[I].Name, 40);
     if Bk.S[I].Hidden then S := S + Tr(' (hidden)', ' (скрыт)');
     T := Many(Bk.S[I].Rows, 'row', 'rows', 'строк');
-    while Length(S) + Length(T) < 60 do S := S + ' ';
+    while StrCells(S) + Length(T) < 60 do S := S + ' ';
     Rows_[I] := S + T;
   end;
   U8Off;
@@ -569,7 +569,7 @@ begin
   W^.Button(Tr('Close', 'Закрыть'), cmCancel, bfNormal);
   W^.List^.Fill(Rows_, Bk.Cur);
   W^.List^.Select;
-  C := Exec_(W);
+  C := Desktop^.ExecView(W);
   I := W^.List^.Focused;
   W^.List^.Rows := nil;
   Dispose(W, Done);
@@ -728,7 +728,7 @@ begin
         U8On;
         K := KeyOf(E, M, Ch);
         { help and leaving dn belong to the program }
-        if (E.KeyCode = kbAltX) or (E.KeyCode = kbF1) or ((K = 0) and (Ch = '') and not KeyHalf) then begin U8Off; Exit end;
+        if (E.KeyCode = kbAltX) or (E.KeyCode = kbF1) or ((K = 0) and (Ch = '')) then begin U8Off; Exit end;
         ClearEvent(Event);
         if K <> 0 then Key(K, M);
         U8Off;

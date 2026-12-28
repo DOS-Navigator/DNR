@@ -859,7 +859,7 @@ begin
       then S := GetString( dlUpDir )
       else S := GetString( dlSubDir );
   MakeDate(DateMode, P^.Day, P^.Month, P^.Yr, P^.Hour, P^.Minute, S1);
-  MoveStr(TCellArray(B), P^.Name, C);
+  MoveStr(TCellArray(B), ShortName(P), C);
   if AFlags and psShowSize <> 0 then
    begin
     MoveStr(TCellArray(B)[22-Length(S)+CountryInfo.TimeFmt], S, C);

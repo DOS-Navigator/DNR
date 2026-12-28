@@ -308,10 +308,8 @@ procedure MoveCStr(var Dest; const Str: String; Attrs: Word);
 procedure FillCells(var Dest; Count: LongInt; C: TCell);
 { The same for bytes; the answer is how many cells they have taken }
 function  MoveText(var Dest; P: PChar; Len: LongInt; Attr: Byte): LongInt;
-{ Cells that a text takes, which is not its length when it has letters of other alphabets }
-function  TextCells(P: PChar; Len: LongInt): LongInt;
-function  StrCells(const S: String): Integer;
-function  CutCells(const S: String; Cells: Integer): String;
+{ What a key puts into a text: '' for one that is no text }
+function  TypedText(const Event: TEvent): String;
 {$ENDIF}
 procedure MoveStr(var Dest; const Str: String; Attr: Byte);
 function CStrLen(const S: String): Integer;
@@ -2621,61 +2619,13 @@ begin
   if Str <> '' then MoveText(Dest, @Str[1], Length(Str), Attr);
 end;
 
-{ Cells that a text takes }
-function TextCells(P: PChar; Len: LongInt): LongInt;
-var
-  I, J, N, K, Sum: LongInt;
-  Cp: LongWord;
+function TypedText(const Event: TEvent): String;
 begin
-  I := 0; Sum := 0;
-  while I < Len do
-  begin
-    if P[I] < #128 then begin Inc(Sum); Inc(I); Continue end;
-    if not PlatIsUtf8(P + I, Len - I, N) then begin Inc(Sum, N); Inc(I, N); Continue end;
-    J := I;
-    while J < I + N do
-    begin
-      K := PlatChar(P + J, I + N - J, Cp);
-      if K = 0 then Break;
-      if (PlatWidth(Cp) = 0) and (J = I) then Inc(Sum) else Inc(Sum, PlatWidth(Cp));
-      Inc(J, K);
-    end;
-    Inc(I, N);
-  end;
-  TextCells := Sum;
-end;
-
-function StrCells(const S: String): Integer;
-begin
-  if S = '' then StrCells := 0 else StrCells := TextCells(@S[1], Length(S));
-end;
-
-{ The beginning of S that fits into Cells }
-function CutCells(const S: String; Cells: Integer): String;
-var
-  I, N, K, W: LongInt;
-  Cp: LongWord;
-begin
-  I := 1; W := 0;
-  while I <= Length(S) do
-  begin
-    if S[I] < #128 then N := 1
-    else if PlatIsUtf8(@S[I], Length(S) - I + 1, N) then
-    begin
-      Inc(N, I);
-      while I < N do
-      begin
-        K := PlatChar(@S[I], N - I, Cp);
-        if (K = 0) or (W + PlatWidth(Cp) > Cells) then Exit(Copy(S, 1, I - 1));
-        Inc(W, PlatWidth(Cp));
-        Inc(I, K);
-      end;
-      Continue;
-    end;
-    if W + N > Cells then Exit(Copy(S, 1, I - 1 + Cells - W));
-    Inc(W, N); Inc(I, N);
-  end;
-  CutCells := S;
+  TypedText := '';
+  if (Event.What <> evKeyDown) or (Event.CharCode < ' ') then Exit;
+  if (Event.CharCode < #128) and ((PlatLetter = 0) or (Event.KeyCode <> PlatLetterKey)) then TypedText := Event.CharCode
+  else if (PlatLetter <> 0) and (Event.KeyCode = PlatLetterKey) then TypedText := PlatUtf8(PlatLetter)
+  else TypedText := PlatUtf8(Ord(PlatByteToWide(Ord(Event.CharCode))));
 end;
 
 function CStrLen(const S: String): Integer;

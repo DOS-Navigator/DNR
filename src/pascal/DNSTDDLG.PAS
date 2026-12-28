@@ -360,14 +360,14 @@ end;
 { The shape of a name in a column of W characters, cut like in the panels }
 function CutName(const S: String; W: Integer): String;
 begin
-  if Length(S) <= W then CutName := S
-  else CutName := Copy(S, 1, W - 1) + '~';
+  if StrCells(S) <= W then CutName := S
+  else CutName := CutCells(S, W - 1) + '~';
 end;
 
 { Capitals are the same as small letters, on every system }
-function Fits(const Name, Mask: String): Boolean;
+function Fits(const Name, AMask: String): Boolean;
 var
-  N: String;
+  N, Mask: String;
 
   function Match(I, J: Integer): Boolean;
   begin
@@ -388,20 +388,21 @@ var
         Exit;
       end;
       if J > Length(N) then Exit;
-      if (Mask[I] <> '?') and (UpCase(Mask[I]) <> UpCase(N[J])) then Exit;
+      if (Mask[I] <> '?') and (Mask[I] <> N[J]) then Exit;
       Inc(I); Inc(J);
     end;
     Match := J > Length(N);
   end;
 
 begin
-  N := Name;
+  N := UpText(Name);
+  Mask := UpText(AMask);
   Fits := True;
   if Match(1, 1) then Exit;
   { *.* is every file, and *. those without a dot }
   Fits := False;
   if (Pos('.', Name) > 0) or (Length(Name) = 255) then Exit;
-  N := Name + '.';
+  N := N + '.';
   Fits := Match(1, 1);
 end;
 
@@ -513,7 +514,7 @@ begin
   Equal := False;
   if (Length(S1) < Count) or (Length(S2) < Count) then Exit;
   for I := 1 to Count do
-    if UpCase(S1[I]) <> UpCase(S2[I]) then Exit;
+    if S1[I] <> S2[I] then Exit;
   Equal := True;
 end;
 
@@ -526,7 +527,7 @@ begin
   if List = nil then Exit;
   L := Length(S);
   PSortedCollection(List)^.Search(GetKey(S), Value);
-  if Value < Range then Find := Equal(GetText(Value, 255), S, L);
+  if Value < Range then Find := Equal(UpText(GetText(Value, 255)), UpText(S), L);
 end;
 
 begin
@@ -545,9 +546,10 @@ begin
     if Event.KeyCode = kbBack then
     begin
       if SearchPos = 0 then Exit;
-      if Find(Copy(CurString, 1, SearchPos - 1)) then Dec(SearchPos);
+      I := PrevAt(CurString, SearchPos);
+      if Find(Copy(CurString, 1, I)) then SearchPos := I;
     end
-    else if Find(Copy(CurString, 1, SearchPos) + Ch) then Inc(SearchPos)
+    else if (TypedText(Event) <> '') and Find(Copy(CurString, 1, SearchPos) + TypedText(Event)) then Inc(SearchPos, Length(TypedText(Event)))
     else if Ch = '.' then
     begin
       { on to the next dot in this name }
@@ -565,10 +567,10 @@ begin
         SearchPos := NewPos;
         { Assumes ListControl will set the cursor to the first character }
         { of the sfFocused item }
-        SetCursor(Cursor.X+SearchPos, Cursor.Y);
+        SetCursor(Cursor.X+CellsTo(GetText(Value, 255), SearchPos), Cursor.Y);
       end
-      else SetCursor(Cursor.X+(SearchPos-OldPos), Cursor.Y);
-    if (SearchPos <> OldPos) or (Ch in ['A'..'Z','a'..'z']) then
+      else SetCursor(Cursor.X+CellsTo(CurString, SearchPos)-CellsTo(CurString, OldPos), Cursor.Y);
+    if (SearchPos <> OldPos) or (Ch in ['A'..'Z','a'..'z',#128..#255]) then
       ClearEvent(Event)
     else if (Ch = ' ') and (OldPos > 0) then TListBox.HandleEvent(Event);
   end;
@@ -793,8 +795,11 @@ var
 begin
   { Display path; its end says more than its beginning }
   Path := Expand(PFileDialog(Owner)^.Directory^+PFileDialog(Owner)^.WildCard);
-  if Length(Path) > Size.X - 2 then
-    Path := '...' + Copy(Path, Length(Path) - Size.X + 6, 255);
+  if StrCells(Path) > Size.X - 2 then
+  begin
+    while (Path <> '') and (StrCells(Path) > Size.X - 5) do Delete(Path, 1, NextAt(Path, 0));
+    Path := '...' + Path;
+  end;
   Color := GetColor($01);
   MoveChar(B, ' ', Color, Size.X);
   MoveStr(B[1], Path, Color);
@@ -813,7 +818,7 @@ begin
     Line := AddSpace(D, 10) + '  ' + M;
     if CountryInfo.TimeFmt <> 1 then Line := Line + 'm';
     Path := CutName(S.Name, Size.X - Length(Line) - 3);
-    MoveStr(B[1], AddSpace(Path, Size.X - Length(Line) - 3) + ' ' + Line, Color);
+    MoveStr(B[1], FitCells(Path, Size.X - Length(Line) - 3) + ' ' + Line, Color);
   end;
   WriteLine(0, 1, Size.X, 1, B);
 

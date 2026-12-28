@@ -311,7 +311,7 @@ begin
   W^.Button(Tr('Close', 'Закрыть'), cmCancel, bfNormal);
   W^.List^.Fill(Rows_, 0);
   W^.List^.Select;
-  C := Exec_(W);
+  C := Desktop^.ExecView(W);
   I := W^.List^.Focused;
   W^.List^.Rows := nil;
   Dispose(W, Done);
@@ -561,7 +561,7 @@ begin
         U8On;
         K := KeyOf(E, M, Ch);
         { help and leaving dn belong to the program }
-        if (E.KeyCode = kbAltX) or (E.KeyCode = kbF1) or ((K = 0) and (Ch = '') and not KeyHalf) then begin U8Off; Exit end;
+        if (E.KeyCode = kbAltX) or (E.KeyCode = kbF1) or ((K = 0) and (Ch = '')) then begin U8Off; Exit end;
         ClearEvent(Event);
         if Ch = '+' then K := kkPlus else if Ch = '-' then K := kkMinus
         else if (K = 0) and (Length(Ch) = 1) and (Ch[1] in ['0', '1', '=']) then K := Ord(Ch[1]);

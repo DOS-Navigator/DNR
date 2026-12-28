@@ -385,7 +385,7 @@ begin
   W^.Typed := '';
   W^.Show_(Now_);
   W^.Line^.Select;
-  if Exec_(W) = tcGoto then
+  if Desktop^.ExecView(W) = tcGoto then
   begin
     I := W^.List^.Focused;
     if (I >= 0) and (I < W^.List^.Range) then Result := T.Code.List[W^.Which[I]].Line;

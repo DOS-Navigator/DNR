@@ -26,6 +26,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import unittest
 import zlib
 from pathlib import Path
@@ -1717,6 +1718,79 @@ class GuiPdf(Pdf):
         self.assertIn("plain bytes", s["message"][-1])
 
 
+class GuiLetters(Pdf):
+    """Lines in every alphabet. A cell of the editor is 8 wide here, a line 20 high, and the text begins at 64, 86."""
+
+    def setUp(self):
+        super().setUp()
+        self.f.unlink()
+
+    def edit(self, text, *steps):
+        (self.l / "f.txt").write_text(text, encoding="utf-8", newline="")
+        s = self.gui("down", "f4", *steps)
+        return (self.l / "f.txt").read_text(encoding="utf-8"), s
+
+    @staticmethod
+    def at(cell, line=0):
+        return "%d:%d" % (64 + 8 * cell, 96 + 20 * line)
+
+    def looks(self, *lines):
+        """What the lines look like in the editor, as rows of colours"""
+        self.edit("\n" + "\n".join(lines), "shot:" + str(self.tmp / "s.png"))
+        w, rows = read_png(self.tmp / "s.png")
+        return [[r[60 * 3:700 * 3] for r in rows[106 + 20 * i:126 + 20 * i]] for i in range(len(lines))]
+
+    def test_right_to_left_is_drawn_that_way(self):
+        a, b, c, d = self.looks("ab \u05e9\u05dc\u05d5\u05dd cd", "ab \u202d\u05dd\u05d5\u05dc\u05e9\u202c cd",
+                                "ab \u05e9\u05dc\u05d5 45 cd", "ab \u202d45 \u05d5\u05dc\u05e9\u202c cd")
+        self.assertEqual(a, b)
+        self.assertEqual(c, d)
+        self.assertNotEqual(a, c)
+
+    def test_caret_and_keys_go_by_the_text(self):
+        text = "ab \u05e9\u05dc\u05d5\u05dd cd"
+        t, s = self.edit(text, *["right"] * 4, "text:X", "f2")
+        self.assertEqual(t, "ab \u05e9X\u05dc\u05d5\u05dd cd")
+        t, s = self.edit(text, "end", *["left"] * 3, "back", "f2")
+        self.assertEqual(t, "ab \u05e9\u05dc\u05d5 cd")
+
+    def test_clicks_find_the_letter(self):
+        text = "ab \u05e9\u05dc\u05d5\u05dd cd"
+        for cell, want in ((1.1, "aXb \u05e9\u05dc\u05d5\u05dd cd"), (6.8, "ab X\u05e9\u05dc\u05d5\u05dd cd"),
+                           (6.1, "ab \u05e9X\u05dc\u05d5\u05dd cd"), (4.9, "ab \u05e9\u05dcX\u05d5\u05dd cd"),
+                           (8.1, "ab \u05e9\u05dc\u05d5\u05dd Xcd")):
+            with self.subTest(cell):
+                t, _ = self.edit(text, "click:" + self.at(cell), "text:X", "f2")
+                self.assertEqual(t, want)
+
+    def test_dragging_marks_letters(self):
+        _, s = self.edit("ab \u05e9\u05dc\u05d5\u05dd cd", "click:" + self.at(6.9), "drag:" + self.at(5.1))
+        self.assertEqual(s["picked"], ["\u05e9\u05dc"])
+
+    def test_a_mark_stays_with_its_letter(self):
+        text = "\u0e17\u0e35\u0e48\u0e19\u0e35\u0e48."
+        t, _ = self.edit(text, "right", "text:X", "f2")
+        self.assertEqual(t, "\u0e17\u0e35\u0e48X\u0e19\u0e35\u0e48.")
+        t, _ = self.edit(text, "right", "del", "f2")
+        self.assertEqual(t, "\u0e17\u0e35\u0e48.")
+
+    @unittest.skipUnless(WIN or sys.platform == "darwin", "the fonts for it may be missing")
+    def test_letters_join(self):
+        a, b, c = self.looks("\u0633\u0644\u0627\u0645", "\u0633\u200c\u0644\u200c\u0627\u200c\u0645", "\u0645\u0627\u0644\u0633")
+        self.assertNotEqual(a, b)
+        self.assertNotEqual(a, c)
+        a, b = self.looks("\u0915\u094d\u0937", "\u0915\u094d\u200c\u0937")
+        self.assertNotEqual(a, b)
+
+    def test_names_everywhere(self):
+        name = "\u0633\u0644\u0627\u0645 \u05e9\u05dc\u05d5\u05dd \u0939\u093f\u0928\u094d\u0926\u0940.txt"
+        (self.l / name).write_text("x")
+        s = self.gui("down", "f5", "enter", "wait", "await:screen=panels")
+        self.assertEqual(self.names(self.r), [name])
+        s = self.gui("down", "f2", "end", "text:\u06a9", "enter", "wait")
+        self.assertEqual(self.names(self.l), [name + "\u06a9"])
+
+
 class Office(Case):
     """The same few things in Word, Excel and PowerPoint files, made by offices.py."""
 
@@ -1882,12 +1956,28 @@ class Screen:
             else:
                 self.y += 1
         elif ch >= " ":
-            if self.x >= self.cols:
+            row = self.cells[self.y]
+            if unicodedata.category(ch) in ("Mn", "Me", "Cf"):      # it stands on the one before
+                x = self.x - 1
+                while x > 0 and row[x] == "":
+                    x -= 1
+                if x >= 0:
+                    row[x] += ch
+                return
+            wide = unicodedata.east_asian_width(ch) in "WF"
+            if self.x + wide >= self.cols:
                 self.x = 0
                 self.put("\n")
-            self.cells[self.y][self.x] = ch
-            self.pens[self.y, self.x] = self.pen
-            self.x += 1
+                row = self.cells[self.y]
+            for x in range(self.x, self.x + 1 + wide):
+                if row[x] == "" and x == self.x > 0:
+                    row[x - 1] = " "                                # the left half of one that is gone
+                if x + 1 < self.cols and row[x + 1] == "":
+                    row[x + 1] = " "
+                row[x] = ""
+                self.pens[self.y, x] = self.pen
+            row[self.x] = ch
+            self.x += 1 + wide
 
     def code(self, kind, n):
         first = n[0] or 1
@@ -2113,6 +2203,31 @@ class TuiTags(Tui):
         self.assertTrue(s.close())
 
 
+class TuiTagLetters(Tui):
+    """The windows of the tools show and take every alphabet."""
+
+    TOOL = "tmsu"
+
+    def test_tag_and_find(self):
+        sea, isle = "\u03b8\u03ac\u03bb\u03b1\u03c3\u03c3\u03b1", "\u5cf6 \u0627\u0628"
+        s = self.start()
+        s.send(F12)
+        s.until("no tags")
+        s.send("\r")
+        s.until("Tags of")
+        for x in (sea, isle):
+            s.send(x + "\r")
+        s.until(lambda: s.shows(sea, "\u5cf6"))
+        s.send("\r")
+        s.until(lambda: self.tags("plain.png") == sorted([sea, isle]))
+        s.send(ALT_F12)
+        s.until("Find by tag")
+        s.send(sea + "\r")
+        s.until("1 found")
+        s.send("\r")
+        self.assertTrue(s.close())
+
+
 class TuiStart(Tui):
     def test_folders_with_a_long_path(self):
         for n in (81, 130, 230):
@@ -2319,6 +2434,182 @@ class TuiSpaces(Tui):
         s.until(lambda: s.shows("IN SIDE"))
         self.size(s, 1, "in side", "1,000")
         self.assertTrue(s.close())
+
+
+class TuiLetters(Tui):
+    """Names, texts and keys in alphabets that no code page of DOS has together."""
+
+    UP, LEFT, RIGHT, UNDO = "\x1b[A", "\x1b[D", "\x1b[C", "\x1b\x7f"
+
+    def setUp(self):
+        super().setUp()
+        (self.t / "plain.png").unlink()
+
+    def start(self, *names, text="x\n"):
+        for n in names:
+            (self.t / n).write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
+        s = Terminal(self.exe, self.t)
+        self.addCleanup(s.close)
+        s.until(lambda: s.shows("F10", *(n[0] for n in names)))
+        s.drain(0.5)
+        return s
+
+    def names(self):
+        return sorted(p.name for p in self.t.iterdir() if not p.name.endswith((".bak", ".BAK")))
+
+    def edit(self, text, name="zeta.txt"):
+        s = self.start(name, text=text)
+        s.send(END + F4)
+        s.until("F2 Save")
+        s.drain(0.4)
+        return s
+
+    def saved(self, s, name="zeta.txt"):
+        s.send(F2)
+        s.drain(0.6)
+        return (self.t / name).read_bytes().decode("utf-8").replace("\r", "")
+
+    def row(self, s, words):
+        return next((l for l in str(s.screen).splitlines() if words in l), "")
+
+    def test_names(self):
+        s = self.start("\u0395\u03bb\u03bb\u03ac\u03b4\u03b1.txt", "\u0420\u0443\u0441\u0441\u043a\u0438\u0439.txt", "caf\u00e9.txt", "\u6f22\u5b57.txt")
+        # the column of the names ends where it does for others
+        ends = {l.index("txt") for l in str(s.screen).splitlines() if "txt" in l and "\u6f22" not in l}
+        self.assertEqual(ends, {10}, s.screen)
+        s.send(F7)
+        s.until("irectory")
+        s.send("\u0633\u0644\u0627\u0645 \u0938\u0915\r")
+        s.until(lambda: (self.t / "\u0633\u0644\u0627\u0645 \u0938\u0915").is_dir())
+        self.assertTrue(s.close())
+
+    def test_copy_and_delete(self):
+        s = self.start("\u0416\u0443\u043a \u03a9.txt", text="abc")
+        s.send(END + F5)
+        s.until("opy")
+        s.drain(0.5)
+        s.send(HOME + "\x19")
+        s.send("z\u00fc\u5317.txt\r")
+        s.until(lambda: (self.t / "z\u00fc\u5317.txt").exists())
+        self.assertEqual((self.t / "z\u00fc\u5317.txt").read_text(), "abc")
+        self.assertTrue(s.close())
+        self.assertEqual(self.names(), sorted(["\u0416\u0443\u043a \u03a9.txt", "z\u00fc\u5317.txt"]))
+
+    def test_input_line(self):
+        """The keys go over whole letters."""
+        s = self.start("a.txt")
+        s.send(F7)
+        s.until("irectory")
+        s.send("\u0436\u6f22\u03b1\u0628x")
+        s.send(self.LEFT * 2 + "\x7f")           # the alpha goes
+        s.send(self.LEFT + DEL)                  # the wide one goes
+        s.send("\u00f1" + END + "\u05d0" + HOME + "1\r")
+        s.until(lambda: (self.t / "1\u0436\u00f1\u0628x\u05d0").is_dir() or len(self.names()) > 1)
+        self.assertEqual(self.names(), sorted(["a.txt", "1\u0436\u00f1\u0628x\u05d0"]))
+        self.assertTrue(s.close())
+
+    def test_command_line(self):
+        s = self.start("a.txt")
+        s.send("\u0436\u03b1\u05d0")
+        s.until(lambda: s.shows("\u0436\u03b1\u05d0"))
+        s.send("\x7f")
+        s.until(lambda: s.shows("\u0436\u03b1") and not s.shows("\u05d0"))
+        s.send("\x1b")
+        self.assertTrue(s.close())
+
+    def test_edit(self):
+        s = self.edit("\u041f\u0440\u0438\u0432\u0435\u0442, \u03ba\u03cc\u03c3\u03bc\u03b5\nabcdefgh\n\u6f22\u5b57 kana\n")
+        s.until(lambda: s.shows("\u041f\u0440\u0438\u0432\u0435\u0442, \u03ba\u03cc\u03c3\u03bc\u03b5", "abcdefgh"))
+        s.send(self.RIGHT * 3)
+        s.until("1:4 [")
+        s.send(DOWN)                              # the same column in cells
+        s.until("2:4 [")
+        s.send(DOWN)
+        s.until("3:3 [")                          # not into a wide letter
+        s.send(self.UP)
+        s.until("2:4 [")
+        s.send(self.UP + "\x7f" + DEL + "\u0628\u00e9")
+        self.assertEqual(self.saved(s), "\u041f\u0440\u0628\u00e9\u0435\u0442, \u03ba\u03cc\u03c3\u03bc\u03b5\nabcdefgh\n\u6f22\u5b57 kana\n")
+
+    def test_undo(self):
+        was = "\u041f\u0440\u0438\u0432\u0435\u0442\nabc\n"
+        s = self.edit(was)
+        s.send(self.RIGHT * 2 + "\u05d0\u05d1" + DEL + "\x7f")
+        self.assertEqual(self.saved(s), "\u041f\u0440\u05d0\u0432\u0435\u0442\nabc\n")
+        for _ in range(8):
+            s.send(self.UNDO)
+        self.assertEqual(self.saved(s), was)
+
+    def test_old_code_page(self):
+        """A file that is not UTF-8 stays that way."""
+        s = self.edit("caf\u00e9 na\u00efve\n".encode("cp437"))
+        s.until(lambda: s.shows("caf\u00e9 na\u00efve"))
+        s.send(END + "\u00fc\u05d0")
+        s.send(F2)
+        s.drain(0.6)
+        self.assertEqual((self.t / "zeta.txt").read_bytes().replace(b"\r", b""), "caf\u00e9 na\u00efve\u00fc?\n".encode("cp437"))
+
+    def test_find_without_case(self):
+        s = self.edit("one\n\u043f\u0440\u0438\u0432\u0435\u0442 \u03ba\u03cc\u03c3\u03bc\u03bf\u03c2\n")
+        s.send(F7)
+        s.until("ind")
+        s.drain(0.4)
+        s.send("\u039a\u038c\u03a3\r")
+        s.until("2:11 [")
+
+    def view(self, text, *words):
+        s = self.start("zeta.txt", text=text)
+        s.send(END + F3)
+        s.until(lambda: s.shows(*words))
+        return s
+
+    def test_viewer(self):
+        """Long lines go on where the window ends, between two letters."""
+        s = self.view("\u0436" * 150 + "\n" + "one \u03b1\u03b2\u03b3\tx\n" + "\u6f22" * 70 + "\nlast \u05d0\n", "last \u05d0")
+        s.send(F2)
+        s.until(lambda: str(s.screen).count("\u6f22") == 70)
+        rows = [l.strip("\u2551\u2502 \u2592\u25b2\u25bc\u25a0") for l in str(s.screen).splitlines()]
+        n = [r.count("\u0436") for r in rows if "\u0436" in r]
+        self.assertEqual(sum(n), 150, s.screen)
+        self.assertGreater(n[0], 90, s.screen)
+        self.assertEqual(sum(r.count("\u6f22") for r in rows), 70, s.screen)
+        self.assertTrue(s.shows("one \u03b1\u03b2\u03b3 x"), s.screen)
+
+    def test_viewer_up_and_down(self):
+        text = "".join("%03d %s\n" % (i, "\u0436\u03b1 " * 60) for i in range(60)) + "end\n"
+        s = self.view(text, "000 \u0436")
+        s.send(F2)
+        s.drain(0.8)
+        first = str(s.screen)
+        s.send(DOWN * 9)
+        s.until(lambda: not s.shows("000 "))
+        s.send(self.UP * 9)
+        s.until(lambda: s.shows("000 "))
+        s.drain(0.5)
+        cut = lambda x: [l[:90] for l in x.splitlines()[1:-3]]
+        self.assertEqual(cut(str(s.screen)), cut(first))
+
+    def test_many_different_letters(self):
+        """More than the table of them holds: the oldest are forgotten, and nothing shows the wrong one."""
+        os.environ["DNR_LOOKS"] = "500"
+        self.addCleanup(os.environ.pop, "DNR_LOOKS", None)
+        marks = [chr(c) for c in range(0x300, 0x334)]
+        every = [chr(b) + m for m in marks for b in range(0x3b1, 0x3c5)]
+        lines = ["".join(every[i:i + 10]) for i in range(0, len(every), 10)]
+        s = self.view("\n".join(lines) + "\nlast \u05d0\u6f22\n", lines[0])
+        for i in (0, 25, 50):
+            s.until(lambda: s.shows(lines[i + 5]) and s.shows(lines[i + 20]))
+            s.send("\x1b[6~")
+        s.send("\x1b[1;5H")
+        s.until(lambda: s.shows(lines[0]) and s.shows(lines[20]))
+
+    def test_viewer_find(self):
+        s = self.view("one\n" * 80 + "\u043f\u0440\u0438\u0432\u0435\u0442 \u03ba\u03cc\u03c3\u03bc\u03bf\u03c2\n", "one")
+        s.send(F7)
+        s.until("ind")
+        s.drain(0.4)
+        s.send("\u041f\u0420\u0418\u0412\r")
+        s.until(lambda: s.shows("\u043f\u0440\u0438\u0432\u0435\u0442 \u03ba\u03cc\u03c3\u03bc\u03bf\u03c2"))
 
 
 class TuiFind(Tui):

@@ -451,7 +451,7 @@ begin
     S := S + Cut(Heads[I].Title, 52 - Length(S));
     T := '';
     if Heads[I].Page > 0 then T := Num(Heads[I].Page);
-    while Length(S) + Length(T) < 60 do S := S + ' ';
+    while StrCells(S) + Length(T) < 60 do S := S + ' ';
     Rows[I] := S + T;
     H := At_.Page;
     if Over then H := Cur;
@@ -468,7 +468,7 @@ begin
   W^.Button(Tr('Close', 'Закрыть'), cmCancel, bfNormal);
   W^.List^.Fill(Rows, Now_);
   W^.List^.Select;
-  C := Exec_(W);
+  C := Desktop^.ExecView(W);
   I := W^.List^.Focused;
   W^.List^.Rows := nil;
   Dispose(W, Done);
@@ -635,8 +635,7 @@ begin
       if I > Wide then Wide := I;
       Off := 1;
       if Left_ > 0 then Off := 1 + AtCol(Text, Left_);
-      S := ToDos(Copy(Text, Off, 1000));
-      Put(B, 1, W - 2, S, C);
+      PutLong(B, 1, W - 2, Copy(Text, Off, MaxInt), C);
       if I - Left_ > W - 2 then Put(B, W - 1, 1, #16, GetColor(7));
       for I := 0 to High(Spans) do
       begin
@@ -756,7 +755,7 @@ begin
       if I > 0 then S[0] := Chr(I - 1);
       S := Tr('Page ', 'Страница ') + S;
     end;
-    if Length(S) + Length(T) > W - 4 then T := '';
+    if StrCells(S) + StrCells(T) > W - 4 then T := '';
   end;
   Put(B, 1, W - 2, S, C);
   Put(B, W - 1 - Length(T), Length(T), T, C);
@@ -1312,7 +1311,7 @@ begin
         U8On;
         K := KeyOf(E, M, Ch);
         { help and leaving dn belong to the program }
-        if (E.KeyCode = kbAltX) or (E.KeyCode = kbF1) or ((K = 0) and (Ch = '') and not KeyHalf) then begin U8Off; Exit end;
+        if (E.KeyCode = kbAltX) or (E.KeyCode = kbF1) or ((K = 0) and (Ch = '')) then begin U8Off; Exit end;
         ClearEvent(Event);
         if Ch = '+' then K := kkPlus else if Ch = '-' then K := kkMinus else if Ch = '*' then K := kkStar;
         if K <> 0 then Key(K, M);

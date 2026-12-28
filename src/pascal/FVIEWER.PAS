@@ -114,6 +114,9 @@ type
     function GetPalette: PPalette; virtual;
   private
     procedure AdjustBufSize;
+{$IFNDEF CPUI8086}
+    function LineAt(At_: LongInt; var Len: Byte): LongInt;
+{$ENDIF}
   end;
 
   PHFileViewer = ^THFileViewer;
@@ -201,7 +204,7 @@ function SearchFileStr(F: PStream; What: String; Pos: LongInt;
 
 implementation
 
-uses Memory, DnMessages, DNApp, Advance, Startup, Dialogs, RStrings,
+uses {$IFNDEF CPUI8086} DnPlat, {$ENDIF} Memory, DnMessages, DNApp, Advance, Startup, Dialogs, RStrings,
      Gauge, Microed, DNStdDlg, Histries, xTime, Drives;
 
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
@@ -721,14 +724,14 @@ var
   PB: PCellArray;
   PS: PByteArray;
   Ln, Idx, Bx: Word;
+  N: LongInt;
   Ch: Byte;
 begin
   PB := PCellArray(@B);
   PS := PByteArray(@S);
   Ln := PS^[0];
-  if Ln = 0 then Exit;
-  Bx := 0;
-  for Idx := 1 to Ln do
+  Bx := 0; Idx := 1;
+  while Idx <= Ln do
   begin
     Ch := PS^[Idx];
     if Ch = 9 then
@@ -737,6 +740,12 @@ begin
         PB^[Bx] := (Word(C) shl 8) or Word(Ord(' '));
         Inc(Bx);
       until (Bx and 7) = 0;
+    end
+    else if (Ch >= 128) and (Flt <> 1) and not UseXlat and PlatIsUtf8(@PS^[Idx], Ln - Idx + 1, N) then
+    begin
+      Inc(Bx, PlatPutUtf8(@PB^[Bx], @PS^[Idx], N, N, C));
+      Inc(Idx, N);
+      Continue;
     end
     else
     begin
@@ -750,7 +759,31 @@ begin
       PB^[Bx] := (Word(C) shl 8) or Word(Ch);
       Inc(Bx);
     end;
+    Inc(Idx);
   end;
+end;
+
+{ The numbers beside have fixed columns: one cell for each byte }
+procedure RawStr(var B; S: String);
+begin
+  if S <> '' then MoveBuf(B, S[1], C, Length(S));
+end;
+
+{ Cells from one place of the buffer to another, in one line }
+function CellsBetween(A, Z: LongInt): Integer;
+var
+  K, N: LongInt;
+begin
+  K := 0;
+  while A < Z do
+  begin
+    if Buf^[A] = 9 then begin K := (K + 8) and not 7; Inc(A); Continue end;
+    N := A;
+    while (N < Z) and (Buf^[N] <> 9) do Inc(N);
+    if UseXlat or (Filter = 1) then Inc(K, N - A) else Inc(K, TextCells(@Buf^[A], N - A));
+    A := N;
+  end;
+  CellsBetween := K;
 end;
 {$ELSE}
 procedure MoveStr(var B, S; C, Flt: Byte); assembler;
@@ -899,12 +932,12 @@ begin
      if L + LongInt(HexPos) > FileSize then J := FileSize - L else J := HexPos;
      if J > 0 then
       begin
-       if J = HexPos then Drivers.MoveStr(B, DumpStr(Buf^[W], L, J, Filter), C)
+       if J = HexPos then RawStr(B, DumpStr(Buf^[W], L, J, Filter))
         else
          begin
           S := DumpStr(Buf^[W], L, J, Filter);
-          Drivers.MoveStr(B, Copy(S, 1, J*3+10), C);
-          Drivers.MoveStr(B[10+HexPos*3], Copy(S, J*3+11, 255), C);
+          RawStr(B, Copy(S, 1, J*3+10));
+          RawStr(B[10+HexPos*3], Copy(S, J*3+11, 255));
          end;
        if SearchActive then
          begin
@@ -949,7 +982,7 @@ begin
         begin
           XDumpStr(S, Buf^[W], L, J, Filter);
           if UseXlat then XLatBuf(S[10], Length(S)-9, XLat);
-          Drivers.MoveStr(B, S, C);
+          RawStr(B, S);
           if SearchActive then
             begin
              if (L <= SearchX) and (L+J > SearchX) then
@@ -981,9 +1014,7 @@ begin
       if SearchActive and (Lines[I].Pos <= SearchX - FilePos) and
          (Lines[I+1].Pos >= SearchX - FilePos) then
           begin
-           K := 0; M := Lines[I].Pos;
-           While M < J + Lines[I].Pos do
-            begin repeat Inc(K) until (Buf^[M] <> 9) or (K and 7 = 0); Inc(M); end;
+           K := CellsBetween(Lines[I].Pos, Lines[I].Pos + J);
            if (XDelta + Size.X < K) or (XDelta > K ) then XDelta := K - Size.X div 2;
            if XDelta < 0 then XDelta := 0;
           end;
@@ -997,10 +1028,8 @@ begin
       if SearchActive and (Lines[I].Pos <= SearchX - FilePos) and
          (Lines[I+1].Pos >= SearchX - FilePos) then
           begin
-           K := 0; M := Lines[I].Pos;
-           While M < J + Lines[I].Pos do
-            begin repeat Inc(K) until (Buf^[M] <> 9) or (K and 7 = 0); Inc(M); end;
-           MoveColor(B[K], Length(SearchString.What), GetColor(2));
+           K := CellsBetween(Lines[I].Pos, Lines[I].Pos + J);
+           MoveColor(B[K], CellsBetween(Lines[I].Pos + J, Lines[I].Pos + J + Length(SearchString.What)), GetColor(2));
           end;
       WriteLine(0, I, Size.X, 1, B[XDelta]);
     end;
@@ -1088,6 +1117,39 @@ begin
  Message(SB, evCommand, cmChangeValue, Pointer(FilePos+BufPos));
 end;
 
+{$IFNDEF CPUI8086}
+{ Bytes of the line that begins at At_, with its end, and Len without. A long line is continued on
+  the next one: with Wrap where the window ends, and always before it has 256 bytes }
+function TFileViewer.LineAt(At_: LongInt; var Len: Byte): LongInt;
+var
+  I, N, W, Col, MaxX, L: LongInt;
+  Cp: LongWord;
+begin
+  if Wrap then MaxX := Size.X else MaxX := 255;
+  I := At_; Col := 0; L := 0;
+  while I < BufSize do
+  begin
+    if Buf^[I] in [10, 13] then
+    begin
+      Inc(I);
+      if (Buf^[I - 1] = 13) and (I < BufSize) and (Buf^[I] = 10) then Inc(I);
+      Break;
+    end;
+    N := 1; W := 1;
+    if Buf^[I] = 9 then W := 8 - Col and 7
+    else if (Buf^[I] >= $C2) and not UseXlat and (Filter <> 1) then
+    begin
+      N := PlatChar(@Buf^[I], BufSize - I, Cp);
+      if N > 1 then W := PlatWidth(Cp) else N := 1;
+    end;
+    if (L + N > 255) or (L > 0) and (Col + W > MaxX) then Break;
+    Inc(I, N); Inc(L, N); Inc(Col, W);
+  end;
+  Len := L;
+  LineAt := I - At_;
+end;
+{$ENDIF}
+
 procedure TFileViewer.MakeLines;
  var P1, P2: Pointer;
      I, J, K, Hx: longInt;
@@ -1115,41 +1177,10 @@ begin
         if I > 0 then
          begin
            Lines[K].Pos := J;
-           if I > MaxX then I := MaxX;
            {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
-            B := 0;
-            Col := 0;
-            Consumed := 0;
-            Limit := I;
-            while Consumed < Limit do
-            begin
-              Ch := Buf^[J + Consumed];
-              Inc(Consumed);
-              if Ch = 9 then
-              begin
-                Col := (Col + 8) and (not 7);
-                Inc(B);
-                if Col > Limit then Break;
-              end
-              else if Ch = 13 then
-              begin
-                if (J + Consumed < BufSize) and (Buf^[J + Consumed] = 10) then
-                  Inc(Consumed);
-                Break;
-              end
-              else if Ch = 10 then
-              begin
-                Break;
-              end
-              else
-              begin
-                Inc(B);
-                Inc(Col);
-                if Col > Limit then Break;
-              end;
-            end;
-            Inc(J, Consumed);
+            Inc(J, LineAt(J, B));
             {$ELSE}
+            if I > MaxX then I := MaxX;
             asm
             les di, P1
             add di, word ptr J
@@ -1750,51 +1781,26 @@ procedure TFileViewer.CountUp;
   var I: Word;
       P: Pointer;
       MaxX: Integer;
-      Step: Integer;
-      ah_val: Byte;
+      E, S0: LongInt;
+      Len: Byte;
  begin
   if J <= 0 then Exit;
   I := J; P := Buf;
   if Wrap then MaxX := Size.X - 1 else MaxX := 254;
   {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
-  Dec(I);
-  if Integer(I) >= 0 then
-  begin
-    ah_val := Buf^[I];
-    Dec(I);
-    if (Integer(I) >= 0) and ((ah_val = 10) or (ah_val = 13)) then
-    begin
-      if Buf^[I] = ah_val then
-      begin
-        Inc(I);
-      end
-      else
-      begin
-        Step := MaxX;
-        while (Step > 0) and (Integer(I) >= 0) do
-        begin
-          if (Buf^[I] = 13) or (Buf^[I] = 10) then Break;
-          Dec(I);
-          Dec(Step);
-        end;
-        Inc(I);
-      end;
-    end
-    else
-    begin
-      Step := MaxX;
-      while (Step > 0) and (Integer(I) >= 0) do
-      begin
-        if (Buf^[I] = 13) or (Buf^[I] = 10) then Break;
-        Dec(I);
-        Dec(Step);
-      end;
-      Inc(I);
-    end;
-  end
-  else
-    I := 0;
-  J := I;
+  { back to where this text began, and forward again by lines as they are shown }
+  E := J;
+  if Buf^[E - 1] = 10 then begin Dec(E); if (E > 0) and (Buf^[E - 1] = 13) then Dec(E) end
+  else if Buf^[E - 1] = 13 then Dec(E);
+  S0 := E;
+  while (S0 > 0) and not (Buf^[S0 - 1] in [10, 13]) and (E - S0 < 8000) do Dec(S0);
+  if (S0 > 0) and not (Buf^[S0 - 1] in [10, 13]) then
+    while (S0 < E) and (Buf^[S0] and $C0 = $80) do Inc(S0);
+  repeat
+    E := S0;
+    Inc(S0, LineAt(E, Len));
+  until (S0 >= J) or (S0 = E);
+  J := E;
   {$ELSE}
   asm
    les di, P

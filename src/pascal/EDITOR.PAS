@@ -142,7 +142,7 @@ var  LastX, LastY: Integer;
    var P: PUndoRec;
        S, S1: String;
        V: Boolean;
-       I, J: Integer;
+       I, J, CX: Integer;
        PS: PString;
        RPT: Boolean;
   begin
@@ -153,7 +153,12 @@ var  LastX, LastY: Integer;
      if (UndoInfo = nil) or (UndoInfo^.Count = 0) then Exit;
      P := UndoInfo^.At(UndoInfo^.Count - 1);
      if (P^.Where.X <> Delta.X) or (P^.Where.Y <> Delta.Y) then
-      begin ScrollTo(P^.Where.X, P^.Where.Y); Exit; end;
+      begin
+       S1 := '';
+       OldDelta := Delta;
+       ScrollTo(P^.Where.X, P^.Where.Y);
+       if (OldDelta.X <> Delta.X) or (OldDelta.Y <> Delta.Y) then Exit;
+      end;
      case P^.What of
       udDelBlock: begin
                    V := VertBlock; VertBlock := P^.Vertical;
@@ -191,7 +196,9 @@ var  LastX, LastY: Integer;
                        for I := 1 to P^.Count do
                        begin
                         S := GetLine(I+Delta.Y-1);
-                        Delete(S, Delta.X+1, P^.Width);
+                        if I = 1 then CX := CellOf(S, Delta.X);
+                        J := ByteOf(S, CX);
+                        Delete(S, J+1, ByteOf(S, CX + P^.Width) - J);
                         ModifyLine(I+Delta.Y-1, S, Off);
                        end;
                       end;
@@ -256,10 +263,12 @@ var  LastX, LastY: Integer;
                    begin
                     S := GetLine(I); PS := P^.Lines^.At(I-Delta.Y);
                     if PS <> nil then S1 := PS^ else S1 := '';
-                    Delete(S, Delta.X+1, Length(S1));
-                    if Length(S) < Delta.X + 1 then
-                       S := S + Strg(' ', Delta.X + 1 - Length(S));
-                    Insert(S1, S, Delta.X+1);
+                    if I = Delta.Y then CX := CellOf(S, Delta.X);
+                    J := ByteOf(S, CX);
+                    Delete(S, J+1, ByteOf(S, CX + StrCells(S1)) - J);
+                    if Length(S) < J + 1 then
+                       S := S + Strg(' ', J + 1 - Length(S));
+                    Insert(S1, S, J+1);
                     ModifyLine(I, S, Off);
                    end;
                  end;

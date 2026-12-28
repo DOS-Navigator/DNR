@@ -265,7 +265,7 @@ begin
       then S := GetString( dlUpDir )
       else S := GetString( dlSubDir );
   MakeDate(DateMode, P^.Day, P^.Month, P^.Yr, P^.Hour, P^.Minute, S1);
-  MoveStr(TCellArray(B), P^.Name, C);
+  MoveStr(TCellArray(B), ShortName(P), C);
   if AFlags and psShowSize <> 0 then
    begin
     MoveStr(TCellArray(B)[22 - Length(S) + CountryInfo.TimeFmt], S, C);
@@ -582,7 +582,7 @@ begin
         then S := GetString( dlUpDir )
         else S := GetString( dlSubDir );
     MakeDate(DateMode, FR.Day, FR.Month, FR.Yr, FR.Hour, FR.Minute, S1);
-    MoveStr(B, Copy(FileRecName(P), 1, 15), C);
+    MoveStr(B, CutCells(FileRecName(P), 15), C);
     MoveStr(TCellArray(B)[22-Length(S)+CountryInfo.TimeFmt],S , C);
     MoveStr(TCellArray(B)[23+CountryInfo.TimeFmt],S1, C);
 end;

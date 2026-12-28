@@ -30,8 +30,8 @@ function  Chars(const S: AnsiString; P: Integer): Integer;
 function  Cut(const S: AnsiString; W: Integer): ShortString;
 function  Many(N: Integer; const One, More, Ru: ShortString): ShortString;
 procedure Put(var B: TDrawBuffer; X, W: Integer; const S: ShortString; Color: Byte);
+procedure PutLong(var B: TDrawBuffer; X, W: Integer; const S: AnsiString; Color: Byte);  { UTF-8 }
 function  KeyOf(const E: TEvent; out M: Byte; out Ch: AnsiString): Word;
-function  KeyHalf: Boolean;              { more of the character is to come }
 function  AskLine(const ATitle, ALabel: ShortString; var S: AnsiString; Hist: Word): Boolean;
 function  Confirm(const Text: ShortString; Buttons: Word): Word;
 { Dir: where the files are shown first, and then where one was chosen; '' = none was }
@@ -132,25 +132,31 @@ type
 var
   Ml: TMail = nil;
   LastAcc: AnsiString;
-  Half: ShortString = '';                { the beginning of a character that is being typed }
   PickDir: AnsiString;                   { where a file was attached from }
 
 { ---- small things ---- }
 
-{ Characters before byte P, which is how ToDos counts them }
+{ Cells before byte P }
 function Chars(const S: AnsiString; P: Integer): Integer;
 var
-  I: Integer;
+  I, N: Integer;
+  Cp: LongWord;
 begin
   Result := 0;
-  if P > Length(S) then P := Length(S);
-  for I := 1 to P do if Ord(S[I]) and $C0 <> $80 then Inc(Result);
+  I := 1;
+  while (I <= P) and (I <= Length(S)) do
+  begin
+    N := PlatChar(@S[I], Length(S) - I + 1, Cp);
+    if N = 0 then begin N := 1; Cp := 32 end;
+    if (I > 1) or (PlatWidth(Cp) > 0) then Inc(Result, PlatWidth(Cp)) else Inc(Result);
+    Inc(I, N);
+  end;
 end;
 
 function Cut(const S: AnsiString; W: Integer): ShortString;
 begin
   Result := ToDos(S);
-  if (Length(Result) > W) and (W > 3) then Result := Copy(Result, 1, W - 3) + '...';
+  if (StrCells(Result) > W) and (W > 3) then Result := CutCells(Result, W - 3) + '...';
 end;
 
 function Many(N: Integer; const One, More, Ru: ShortString): ShortString;
@@ -160,7 +166,12 @@ end;
 
 procedure Put(var B: TDrawBuffer; X, W: Integer; const S: ShortString; Color: Byte);
 begin
-  if (W > 0) and (S <> '') then MoveStr(B[X], Copy(S, 1, W), Color);
+  if (W > 0) and (S <> '') then MoveStr(B[X], CutCells(S, W), Color);
+end;
+
+procedure PutLong(var B: TDrawBuffer; X, W: Integer; const S: AnsiString; Color: Byte);
+begin
+  if (W > 0) and (S <> '') then PlatPutUtf8(@B[X], @S[1], Length(S), W, Color);
 end;
 
 { A key of the terminal as the GUI knows it. 0 = none; Ch: what it types }
@@ -207,25 +218,9 @@ begin
   if E.CharCode in [#1..#26] then begin M := kmCtrl; Exit(Ord('A') + Ord(E.CharCode) - 1) end;
   if E.CharCode >= ' ' then
   begin
-{$IFDEF UNIX}
-    if E.CharCode >= #$80 then
-    begin
-      { such a character comes in several keys }
-      if Utf8Len(E.CharCode) > 1 then Half := '';
-      Half := Half + E.CharCode;
-      if Length(Half) >= Utf8Len(Half[1]) then begin Ch := FromKeys(Half); Half := '' end;
-      Exit;
-    end;
-    Half := '';
-{$ENDIF}
-    Ch := FromDos(E.CharCode);
+    Ch := TypedText(E);
     if E.CharCode = ' ' then Result := kkSpace;
   end;
-end;
-
-function KeyHalf: Boolean;
-begin
-  Result := Half <> '';
 end;
 
 { Shows an address in ELinks. A document comes from outside, so it must not open files of this computer }
@@ -478,7 +473,7 @@ var
       if Problem <> '' then
       begin
         { it may be long }
-        if Y in [1..4] then S := ToDos(Copy(Problem, 1 + (Y - 1) * (W - 6), W - 6));
+        if Y in [1..4] then S := ToDos(Copy(Problem, 1 + AtCol(Problem, (Y - 1) * (W - 6)), AtCol(Problem, Y * (W - 6)) - AtCol(Problem, (Y - 1) * (W - 6))));
         if Y = 6 then S := Tr('Ctrl-R tries again. Alt-F1 leads to the settings of the account.',
                               'Ctrl-R - ещё раз. Alt-F1 - настройки почты.');
         Put(B, 3, W - 6, S, C);
@@ -534,7 +529,7 @@ var
     with Ml.Page.Lines[I] do
     begin
       if (Text <> '') and (Text[1] = '>') then C := GetColor(8);
-      Put(B, 1, W - 2, ToDos(Text), C);
+      PutLong(B, 1, W - 2, Text, C);
       if I = Match then MoveChar(B[1], #0, GetColor(6), W - 2);
       for N := 0 to High(Spans) do
       begin
@@ -562,9 +557,8 @@ var
     Off := 0;
     if At_ = Y then Off := Chars(F[Y].Text, F[Y].Caret) - (N - 3);
     if Off < 0 then Off := 0;
-    { ToDos is short, so long lists of addresses are cut before it }
     Text := Copy(F[Y].Text, 1 + AtCol(F[Y].Text, Off), 900);
-    Put(B, 15, N - 1, ToDos(Text), C);
+    PutLong(B, 15, N - 1, Text, C);
     if (At_ = Y) and (F[Y].Anchor <> F[Y].Caret) then
     begin
       X := Chars(F[Y].Text, F[Y].Anchor) - Off; X2 := Chars(F[Y].Text, F[Y].Caret) - Off;
@@ -589,11 +583,11 @@ var
       { the chosen one is always there to be seen }
       if (At_ = atFiles) and (FileCount > 3) and (I < FileNo - 1) then Continue;
       S := Cut(NameOf(FileName_(I)), 24);
-      if X + Length(S) + 4 > W then begin Put(B, X, W - X - 1, '...', GetColor(1)); Break end;
+      if X + StrCells(S) + 4 > W then begin Put(B, X, W - X - 1, '...', GetColor(1)); Break end;
       C := GetColor(1);
       if (At_ = atFiles) and (I = FileNo) then C := GetColor(10);
       Put(B, X, 40, ' ' + S + ' ', C);
-      Inc(X, Length(S) + 3);
+      Inc(X, StrCells(S) + 3);
     end;
   end;
 
@@ -605,7 +599,7 @@ var
     if I >= Doc.Count then Exit;
     Text := Printable(Doc.Lines[I]);
     if (Text <> '') and (Text[1] = '>') then C := GetColor(8);
-    Put(B, 1, W - 2, ToDos(Copy(Text, 1 + AtCol(Text, VLeft), 900)), C);
+    PutLong(B, 1, W - 2, Copy(Text, 1 + AtCol(Text, VLeft), MaxInt), C);
     { the line goes on }
     if Chars(Text, Length(Text)) - VLeft > W - 2 then Put(B, W - 1, 1, #16, GetColor(7));
     if Doc.HasSel then
@@ -920,9 +914,7 @@ end;
 procedure TAccDlg.GetEvent(var Event: TEvent);
 begin
   { a password is taken as it is typed, and is not limited to what the screen can show }
-  PlatKeysToPage := Current <> PView(In_[2]);
   inherited GetEvent(Event);
-  PlatKeysToPage := False;
 end;
 
 procedure TAccDlg.HandleEvent(var Event: TEvent);
@@ -1028,7 +1020,7 @@ begin
     A.Own := True;
     A.Name := OneLine(Field(0)); A.Email := Field(1);
     A.Incoming := Field(3); A.Outgoing := Field(4); A.User := Field(5);
-    Pw := FromKeys(W^.In_[2]^.Data^);
+    Pw := FromDos(W^.In_[2]^.Data^);
     Why := AccountProblem(A);
     if Pos('address', Why) > 0 then At0 := 1 else if Pos('outgoing', Why) > 0 then At0 := 4
     else if Pos('user', Why) > 0 then At0 := 5 else At0 := 3;
@@ -1089,7 +1081,7 @@ begin
   L^.Select;
   Result := (Desktop^.ExecView(W) = cmOK) and (L^.Data^ <> '');
   Pw := '';
-  if Result then begin U8On; Pw := FromKeys(L^.Data^); U8Off end;
+  if Result then begin U8On; Pw := FromDos(L^.Data^); U8Off end;
   FillChar(L^.Data^[1], L^.MaxLen, 0);
   Dispose(W, Done);
 end;
@@ -1125,7 +1117,7 @@ begin
     T := '';
     if Ml.Boxes[I].Unread > 0 then T := Num(Ml.Boxes[I].Unread) + Tr(' unread', ' новых')
     else if Ml.Boxes[I].Total > 0 then T := Num(Ml.Boxes[I].Total);
-    while Length(S) + Length(T) < 42 do S := S + ' ';
+    while StrCells(S) + Length(T) < 42 do S := S + ' ';
     Add(wBox, I, S + T);
   end;
   if not Moving then
@@ -1151,7 +1143,7 @@ begin
   W^.Button(Tr('Close', 'Закрыть'), cmCancel, bfNormal);
   W^.List^.Fill(Rows, Now_);
   W^.List^.Select;
-  C := Exec_(W);
+  C := Desktop^.ExecView(W);
   I := W^.List^.Focused;
   W^.List^.Rows := nil;
   Dispose(W, Done);
@@ -1476,7 +1468,7 @@ begin
         S := Cut(Name, W - 11);
         if IsDir then Z := {$IFDEF MSWINDOWS}'\'{$ELSE}'/'{$ENDIF} else Z := ToDos(HumanSize(Size));
         if IsDir then S := S + Z
-        else while Length(S) + Length(Z) < W do S := S + ' ';
+        else while StrCells(S) + Length(Z) < W do S := S + ' ';
         if not IsDir then S := S + Z;
         Add(JoinPath(ADir, Name), IsDir, S);
       end;
@@ -1485,7 +1477,7 @@ begin
   if (From = '') and (Length(Rows) > 1) and (Rows[0] = '..') then At := 1;
   if ADir = '' then S := Tr('Drives', 'Диски') else S := ToDos(ADir);
   { the end of a long path says more than its beginning }
-  if Length(S) > Where_^.Size.X - 1 then S := '...' + Copy(S, Length(S) - Where_^.Size.X + 5, 255);
+  if StrCells(S) > Where_^.Size.X - 1 then S := '...' + Copy(S, AtCell(S, StrCells(S) - Where_^.Size.X + 4) + 1, 255);
   DisposeStr(Where_^.Text);
   Where_^.Text := NewStr(S + ' ');
   List^.Fill(Rows, At);
@@ -1569,7 +1561,7 @@ begin
   W^.Button(Tr('Cancel', 'Отмена'), cmCancel, bfNormal);
   U8On; W^.Dir_ := ''; W^.Typed_ := ''; W^.Show_(Dir, ''); U8Off;
   W^.List^.Select;
-  if (Exec_(W) = tcGoto) and (W^.List^.Focused <= High(W^.What)) then
+  if (Desktop^.ExecView(W) = tcGoto) and (W^.List^.Focused <= High(W^.What)) then
   begin
     Result := W^.What[W^.List^.Focused].Path;
     Dir := W^.Dir_;
@@ -1745,7 +1737,7 @@ begin
         U8On;
         K := KeyOf(E, M, Ch);
         { help and leaving dn belong to the program }
-        if (E.KeyCode = kbAltX) or (E.KeyCode = kbF1) or ((K = 0) and (Ch = '') and (Half = '')) then begin U8Off; Exit end;
+        if (E.KeyCode = kbAltX) or (E.KeyCode = kbF1) or ((K = 0) and (Ch = '')) then begin U8Off; Exit end;
         ClearEvent(Event);
         if (Mode = mdWrite) and (Ch <> '') then Typed(Ch)
         else if K <> 0 then Key(K, M);

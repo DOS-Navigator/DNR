@@ -14,9 +14,10 @@ type
 
 const
   LookSums = 8191;
-  MostLooks = 65000;
 
 var
+  MostLooks: LongInt = 65000;           { fewer for a test, DNR_LOOKS }
+  LookedLast: LongInt = -10000;         { when they were forgotten }
   Looks: TLooks;
   LookCount: LongInt = 1;               { 0 is none }
   LookFirst: array[0..LookSums - 1] of Word;
@@ -44,6 +45,39 @@ begin
     else Exit(0);
   end;
   if PlatWide(Cp) then PlatWidth := 2 else PlatWidth := 1;
+end;
+
+function PlatUpper(Cp: LongWord): LongWord;
+begin
+  PlatUpper := Cp;
+  case Cp of
+    $61..$7A, $E0..$F6, $F8..$FE, $3B1..$3C1, $3C3..$3CB, $430..$44F: PlatUpper := Cp - 32;
+    $FF: PlatUpper := $178;
+    $100..$130, $132..$137, $14A..$177, $460..$481, $48A..$4BF, $4D0..$52F: PlatUpper := Cp and not 1;
+    $139..$148, $179..$17E, $4C1..$4CE: if not Odd(Cp) then PlatUpper := Cp - 1;
+    $3C2: PlatUpper := $3A3;
+    $3AC: PlatUpper := $386;
+    $3AD..$3AF: PlatUpper := Cp - 37;
+    $3CC: PlatUpper := $38C;
+    $3CD, $3CE: PlatUpper := Cp - 63;
+    $450..$45F: PlatUpper := Cp - 80;
+  end;
+end;
+
+function PlatLower(Cp: LongWord): LongWord;
+begin
+  PlatLower := Cp;
+  case Cp of
+    $41..$5A, $C0..$D6, $D8..$DE, $391..$3A1, $3A3..$3AB, $410..$42F: PlatLower := Cp + 32;
+    $178: PlatLower := $FF;
+    $100..$12F, $132..$137, $14A..$177, $460..$481, $48A..$4BF, $4D0..$52F: PlatLower := Cp or 1;
+    $139..$148, $179..$17E, $4C1..$4CE: if Odd(Cp) then PlatLower := Cp + 1;
+    $386: PlatLower := $3AC;
+    $388..$38A: PlatLower := Cp + 37;
+    $38C: PlatLower := $3CC;
+    $38E, $38F: PlatLower := Cp + 63;
+    $400..$40F: PlatLower := Cp + 80;
+  end;
 end;
 
 { How many bytes the character at P has, 0 when this is not UTF-8. Left: bytes that are there.
@@ -98,7 +132,8 @@ begin
     end;
     case N of
       2: if (Q[I] = $CD) or (Q[I] = $C4) and (Q[I + 1] in [$B3, $B4, $BF]) then Exit else Sure := True;
-      3: if (Q[I + 1] >= $B0) or (Q[I + 2] >= $B0) or (Q[I + 1] < $A0) or (Q[I + 2] < $A0) then Sure := True;
+      { in the other code page these are Russian words, and here nothing that dn writes }
+      3: if not PlatUseCP866 or (Q[I + 1] >= $B0) or (Q[I + 2] >= $B0) or (Q[I + 1] < $A0) or (Q[I + 2] < $A0) then Sure := True;
     else Sure := True;
     end;
     Inc(I, N);
@@ -133,6 +168,7 @@ begin
     N := Looks[N].Next;
   end;
   if LookCount > MostLooks then begin PlatLooksLost := True; Exit(0) end;
+  if Looks = nil then MostLooks := StrToIntDef(SysUtils.GetEnvironmentVariable('DNR_LOOKS'), MostLooks);
   if LookCount + 2 > Length(Looks) then SetLength(Looks, Length(Looks) * 2 + 256);
   N := LookCount;
   Looks[N].Text := Text; Looks[N].Fg := Fg; Looks[N].Bg := Bg; Looks[N].Style := Style; Looks[N].Part := Ord(Wide);
@@ -152,7 +188,16 @@ procedure PlatForgetLooks;
 begin
   LookCount := 1;
   FillChar(LookFirst, SizeOf(LookFirst), 0);
+  { the numbers will mean something else }
+  if ShadowBuf <> nil then FillChar(ShadowBuf^, ShadowCells * SizeOf(LongWord), $FF);
   PlatLooksLost := False;
+  LookedLast := PlatGetTickMs and $3FFFFFFF;
+end;
+
+{ They have to be forgotten now. One screen that has too many would ask for it again and again }
+function PlatLooksFull: Boolean;
+begin
+  PlatLooksFull := PlatLooksLost and (Abs(LongInt(PlatGetTickMs and $3FFFFFFF) - LookedLast) > 1000);
 end;
 
 { Bytes of UTF-8 into cells, as many as there is Room for. The answer is how many cells these are }
@@ -182,9 +227,16 @@ begin
       if Length(T) + N <= 39 then T := T + Copy(String(P + I), 1, N);
       Inc(I, N);
     end;
-    if W = 0 then W := 1;
-    if At_ + W > Room then Break;
     OneChar(@T[1], Length(T), Cp, Cut);
+    if Cp < 32 then begin T := ' '; Cp := 32 end;
+    if W = 0 then
+    begin
+      { a mark with nothing below it, or a sign that is not to be seen }
+      W := 1;
+      if (Cp >= $200B) and (Cp <= $206F) or (Cp = $FEFF) or (Cp = $AD) then T := ' ' else T := ' ' + T;
+      Cp := 32;
+    end;
+    if At_ + W > Room then Break;
     C := PlatToPage(Cp);
     if (C <> #0) and (W = 1) and (Length(T) = Length(PlatUtf8(Cp))) then D^[At_] := A or Ord(C)
     else begin

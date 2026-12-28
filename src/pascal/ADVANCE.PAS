@@ -411,6 +411,37 @@ function QueryExtendedShiftState: Byte;
 procedure FlushKbdBuffer;
 {$ENDIF}
 
+{$IFNDEF CPUI8086}
+{ Cells that a text takes, which is not its length when it has letters of other alphabets }
+function  TextCells(P: PChar; Len: LongInt): LongInt;
+function  StrCells(const S: String): Integer;
+function  CutCells(const S: String; Cells: Integer): String;
+{ Where the characters of a text begin: cells (0 to 2) for a byte that starts one, with the marks
+  that belong to it, and NoStart for the others. Element 0 is not used }
+type
+  TCellMap = array[0..256] of Byte;
+const
+  NoStart = 255;
+procedure MapCells(const S: String; var M: TCellMap);
+{ P counts bytes before a place in the text. One character on, one back, the cells before P,
+  and the place that is Cells from the beginning }
+function  NextAt(const S: String; P: Integer): Integer;
+function  PrevAt(const S: String; P: Integer): Integer;
+function  CellsTo(const S: String; P: Integer): Integer;
+function  AtCell(const S: String; Cells: Integer): Integer;
+{ Text with Cells cells, cut or with spaces }
+function  FitCells(const S: String; Cells: Integer): String;
+{ Capitals, also for Latin letters with accents, Greek and Cyrillic in UTF-8 }
+function  UpText(const S: String): String;
+{ The text is as many bytes as cells }
+function  OneByOne(const S: String): Boolean;
+{ Columns of a line in an editor, where one can go beyond the end. X counts bytes }
+function  CellOf(const S: String; X: Integer): Integer;
+function  ByteOf(const S: String; Cell: Integer): Integer;
+{ What is between two columns, filled up with spaces }
+function  Columns(const S: String; A, B: Integer): String;
+{$ENDIF}
+
 IMPLEMENTATION
 
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
@@ -888,12 +919,259 @@ begin
  Abort    := Off;
 end;
 
+{$IFNDEF CPUI8086}
+{ Cells that a text takes }
+function TextCells(P: PChar; Len: LongInt): LongInt;
+var
+  I, J, N, K, Sum: LongInt;
+  Cp: LongWord;
+begin
+  I := 0; Sum := 0;
+  while I < Len do
+  begin
+    if P[I] < #128 then begin Inc(Sum); Inc(I); Continue end;
+    if not PlatIsUtf8(P + I, Len - I, N) then begin Inc(Sum, N); Inc(I, N); Continue end;
+    J := I;
+    while J < I + N do
+    begin
+      K := PlatChar(P + J, I + N - J, Cp);
+      if K = 0 then Break;
+      if (PlatWidth(Cp) = 0) and (J = I) then Inc(Sum) else Inc(Sum, PlatWidth(Cp));
+      Inc(J, K);
+    end;
+    Inc(I, N);
+  end;
+  TextCells := Sum;
+end;
+
+function StrCells(const S: String): Integer;
+begin
+  if S = '' then StrCells := 0 else StrCells := TextCells(@S[1], Length(S));
+end;
+
+{ The beginning of S that fits into Cells }
+function CutCells(const S: String; Cells: Integer): String;
+var
+  I, N, K, W: LongInt;
+  Cp: LongWord;
+begin
+  I := 1; W := 0;
+  while I <= Length(S) do
+  begin
+    if S[I] < #128 then N := 1
+    else if PlatIsUtf8(@S[I], Length(S) - I + 1, N) then
+    begin
+      Inc(N, I);
+      while I < N do
+      begin
+        K := PlatChar(@S[I], N - I, Cp);
+        if (K = 0) or (W + PlatWidth(Cp) > Cells) then Exit(Copy(S, 1, I - 1));
+        Inc(W, PlatWidth(Cp));
+        Inc(I, K);
+      end;
+      Continue;
+    end;
+    if W + N > Cells then Exit(Copy(S, 1, I - 1 + Cells - W));
+    Inc(W, N); Inc(I, N);
+  end;
+  CutCells := S;
+end;
+
+procedure MapCells(const S: String; var M: TCellMap);
+var
+  I, J, N, K, Last: LongInt;
+  Cp: LongWord;
+begin
+  FillChar(M, SizeOf(M), NoStart);
+  I := 1;
+  while I <= Length(S) do
+  begin
+    if S[I] < #128 then begin M[I] := 1; Inc(I); Continue end;
+    if not PlatIsUtf8(@S[I], Length(S) - I + 1, N) then
+    begin
+      for J := I to I + N - 1 do M[J] := 1;
+      Inc(I, N);
+      Continue;
+    end;
+    J := I; Last := 0;
+    while J < I + N do
+    begin
+      K := PlatChar(@S[J], I + N - J, Cp);
+      if K = 0 then begin M[J] := 0; Break end;
+      if PlatWidth(Cp) > 0 then begin M[J] := PlatWidth(Cp); Last := J end
+      else if Last = 0 then begin M[J] := 1; Last := J end;
+      Inc(J, K);
+    end;
+    Inc(I, N);
+  end;
+end;
+
+function NextAt(const S: String; P: Integer): Integer;
+var
+  M: TCellMap;
+begin
+  MapCells(S, M);
+  if P < Length(S) then
+  repeat Inc(P) until (P >= Length(S)) or (M[P + 1] <> NoStart);
+  NextAt := P;
+end;
+
+function PrevAt(const S: String; P: Integer): Integer;
+var
+  M: TCellMap;
+begin
+  MapCells(S, M);
+  if P > 0 then
+  repeat Dec(P) until (P = 0) or (M[P + 1] <> NoStart);
+  PrevAt := P;
+end;
+
+function CellsTo(const S: String; P: Integer): Integer;
+var
+  M: TCellMap;
+  I, N: Integer;
+begin
+  MapCells(S, M);
+  if P > Length(S) then P := Length(S);
+  N := 0;
+  for I := 1 to P do if M[I] <> NoStart then Inc(N, M[I]);
+  CellsTo := N;
+end;
+
+function AtCell(const S: String; Cells: Integer): Integer;
+var
+  M: TCellMap;
+  I, N: Integer;
+begin
+  MapCells(S, M);
+  N := 0;
+  for I := 1 to Length(S) do
+    if M[I] <> NoStart then
+    begin
+      if N + M[I] > Cells then begin AtCell := I - 1; Exit end;
+      Inc(N, M[I]);
+    end;
+  AtCell := Length(S);
+end;
+
+function FitCells(const S: String; Cells: Integer): String;
+var
+  T: String;
+  N: Integer;
+begin
+  T := CutCells(S, Cells);
+  for N := StrCells(T) + 1 to Cells do T := T + ' ';
+  FitCells := T;
+end;
+
+function OneByOne(const S: String): Boolean;
+var
+  I, N: LongInt;
+begin
+  OneByOne := True;
+  I := 1;
+  while I <= Length(S) do
+  begin
+    N := 1;
+    if (S[I] >= #128) and PlatIsUtf8(@S[I], Length(S) - I + 1, N) then begin OneByOne := False; Exit end;
+    Inc(I, N);
+  end;
+end;
+
+function CellOf(const S: String; X: Integer): Integer;
+begin
+  if X > Length(S) then CellOf := StrCells(S) + X - Length(S) else CellOf := CellsTo(S, X);
+end;
+
+function ByteOf(const S: String; Cell: Integer): Integer;
+var
+  N: Integer;
+begin
+  N := StrCells(S);
+  if Cell <= 0 then ByteOf := 0
+  else if Cell >= N then ByteOf := Length(S) + Cell - N
+  else ByteOf := AtCell(S, Cell);
+end;
+
+function Columns(const S: String; A, B: Integer): String;
+var
+  T: String;
+  X: Integer;
+begin
+  X := ByteOf(S, A);
+  T := Copy(S, X + 1, ByteOf(S, B) - X);
+  Columns := FitCells(T, B - A);
+end;
+
+{ Letters in UTF-8 become capitals or small ones. The others: with Page as the tables of the
+  code page say, and without only those of ASCII }
+procedure TurnCase(var R: String; Up, Page: Boolean);
+var
+  T: String[7];
+  I, J, N, K: LongInt;
+  Cp: LongWord;
+begin
+  I := 1;
+  while I <= Length(R) do
+  begin
+    N := 1;
+    if R[I] < #128 then
+    begin
+      if Page then if Up then R[I] := UpCaseArray[R[I]] else R[I] := LowCaseArray[R[I]]
+      else if Up then begin if R[I] in ['a'..'z'] then Dec(R[I], 32) end
+      else if R[I] in ['A'..'Z'] then Inc(R[I], 32);
+    end
+    else if PlatIsUtf8(@R[I], Length(R) - I + 1, N) then
+    begin
+      J := I;
+      while J < I + N do
+      begin
+        K := PlatChar(@R[J], I + N - J, Cp);
+        if K = 0 then Break;
+        if K = 2 then
+        begin
+          if Up then T := PlatUtf8(PlatUpper(Cp)) else T := PlatUtf8(PlatLower(Cp));
+          if Length(T) = 2 then Move(T[1], R[J], 2);
+        end;
+        Inc(J, K);
+      end;
+    end
+    else if Page then
+      for J := I to I + N - 1 do if Up then R[J] := UpCaseArray[R[J]] else R[J] := LowCaseArray[R[J]];
+    Inc(I, N);
+  end;
+end;
+
+function UpText(const S: String): String;
+var
+  R: String;
+begin
+  R := S;
+  TurnCase(R, True, False);
+  UpText := R;
+end;
+
+function Cut;
+var
+  I: Integer;
+  S: String;
+begin
+  S := p;
+  Cut := S;
+  if StrCells(S) <= Len then Exit;
+  I := Length(CutCells(S, 2));
+  p := Copy(S, 1, I);
+  while (I < Length(S)) and (StrCells(S) - CellsTo(S, I) > Len - 6) do I := NextAt(S, I);
+  Cut := p + '...' + Copy(S, I + 1, 255);
+end;
+{$ELSE}
 function Cut;
 begin
  Cut:=p; if Len>=Byte(p[0]) then Exit;
  Delete(p,3,Byte(p[0])-Len+4);Insert('...',p,3);
  Cut:=p;
 end;
+{$ENDIF}
 
 procedure GetMask(var m : string);
  var q : string[12];
@@ -1336,8 +1614,12 @@ function UpCaseStr(S: string): string;
 var i: Integer;
 begin
   if not UpcaseInit then InitUpcase;
+{$IFNDEF CPUI8086}
+  TurnCase(S, True, True);
+{$ELSE}
   for i := 1 to Length(S) do
     S[i] := UpCaseArray[S[i]];
+{$ENDIF}
   UpCaseStr := S;
 end;
 
@@ -1345,8 +1627,12 @@ function LowCaseStr(S: string): string;
 var i: Integer;
 begin
   if not UpcaseInit then InitUpcase;
+{$IFNDEF CPUI8086}
+  TurnCase(S, False, True);
+{$ELSE}
   for i := 1 to Length(S) do
     S[i] := LowCaseArray[S[i]];
+{$ENDIF}
   LowCaseStr := S;
 end;
 
@@ -1367,16 +1653,51 @@ begin
   end;
 end;
 
+{$IFNDEF CPUI8086}
+{ The text at P is S, with capitals and small letters the same. S has letters in UTF-8 }
+function SameAt(P: PChar; Left: LongInt; const S: String): Boolean;
+var
+  I, N, K: LongInt;
+  A, B: LongWord;
+begin
+  SameAt := False;
+  if Left < Length(S) then Exit;
+  I := 1;
+  while I <= Length(S) do
+  begin
+    N := PlatChar(@S[I], Length(S) - I + 1, A);
+    K := PlatChar(P, Left, B);
+    if (N = 0) or (K = 0) then
+    begin
+      if P^ <> S[I] then Exit;
+      N := 1; K := 1;
+    end
+    else if PlatUpper(A) <> PlatUpper(B) then Exit;
+    Inc(P, K); Dec(Left, K); Inc(I, N);
+  end;
+  SameAt := True;
+end;
+{$ENDIF}
+
 function SearchFor;
  var D: array[Char] of Word;
      ChBuf: array [0..0] of Char absolute B;
      I: Integer;
      BB: Byte;
+     At_: LongInt;
      M: Word;
      C: Char;
 begin
  SearchFor := 0;
  if S = '' then Exit;
+{$IFNDEF CPUI8086}
+ if not CaseSensitive and not OneByOne(S) then
+  begin
+   for At_ := 0 to L - Length(S) do
+    if (Ord(ChBuf[At_]) and $C0 <> $80) and SameAt(@ChBuf[At_], L - At_, S) then begin SearchFor := At_ + 1; Exit end;
+   Exit;
+  end;
+{$ENDIF}
  MakeCase(CaseSensitive);
  FillWord(D, 256, Length(S));
  for I := 1 to Length(S) do S[I] := Tran[S[I]];
@@ -1404,11 +1725,20 @@ function BackSearchFor;
      ChBuf: array [0..0] of Char absolute B;
      I: Integer;
      BB: Byte;
+     At_: LongInt;
      M: LongInt;
      C: Char;
 begin
  BackSearchFor := 0;
  if S = '' then Exit;
+{$IFNDEF CPUI8086}
+ if not CaseSensitive and not OneByOne(S) then
+  begin
+   for At_ := L - Length(S) downto 0 do
+    if (Ord(ChBuf[At_]) and $C0 <> $80) and SameAt(@ChBuf[At_], L - At_, S) then begin BackSearchFor := At_ + 1; Exit end;
+   Exit;
+  end;
+{$ENDIF}
  MakeCase(CaseSensitive);
  FillWord(D, 255, Length(S));
  for I := 1 to Length(S) do S[I] := Tran[S[I]];

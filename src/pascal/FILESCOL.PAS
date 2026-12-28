@@ -120,6 +120,9 @@ function SelectDrive(X, Y: Integer; Default: Char; IncludeTemp: Boolean): String
 function CopyFileRec(FR: PFileRec): PFileRec;
 function NewFileRec(const Name: String; Size, Date: LongInt; Attr: Byte; AOwner: PString): PFileRec;
 function FileRecName(P: PFileRec): String;
+{ The 12 cells of a name in a panel, 8.3. Name itself is a key: for letters beyond ASCII its bytes
+  are cut anywhere }
+function ShortName(P: PFileRec): String;
 function IsParentDirRec(P: PFileRec): Boolean;
 function PackedDate(P: PFileRec): LongInt;
 
@@ -129,7 +132,7 @@ function PackedDate(P: PFileRec): LongInt;
        Executables: String[21] = #0'exe'#0'bat'#0'com'#0;
 
 implementation
-uses DNApp, Menus, Drivers, Views, FlPanel, Drives,
+uses {$IFNDEF CPUI8086} DnPlat, {$ENDIF} DNApp, Menus, Drivers, Views, FlPanel, Drives,
      Commands, DiskTool
      {$IFDEF MODEM}
      ,NavyLink
@@ -154,6 +157,34 @@ begin
  if P = nil then begin FileRecName := ''; Exit; end;
  if P^.FlName <> nil then FileRecName := P^.FlName^
  else FileRecName := MakeFileName(P^.Name);
+end;
+
+function ShortName(P: PFileRec): String;
+var
+  I, N: LongInt;
+  S, E: String;
+begin
+  ShortName := P^.Name;
+  if (P^.FlName = nil) or (P^.FlName^ = '') then Exit;
+  S := P^.FlName^;
+  I := 1;
+  while (I <= Length(S)) and ((S[I] < #128) or not PlatIsUtf8(@S[I], Length(S) - I + 1, N)) do Inc(I);
+  if I > Length(S) then Exit;
+  E := '';
+  I := Length(S);
+  while (I > 1) and (S[I] <> '.') do Dec(I);
+  if (I > 1) and (S[1] <> '.') then
+  begin
+    E := Copy(S, I + 1, 255);
+    S := Copy(S, 1, I - 1);
+    if P^.Attr and Directory <> 0 then begin UpStr(S); UpStr(E) end else begin LowStr(S); LowStr(E) end;
+    if StrCells(S) > 8 then S := FitCells(CutCells(S, 7) + '~', 8);
+    ShortName := FitCells(S, 8) + P^.Name[9] + FitCells(E, 3);
+    Exit;
+  end;
+  if P^.Attr and Directory <> 0 then UpStr(S) else LowStr(S);
+  if StrCells(S) > 12 then S := CutCells(S, 11) + '~';
+  ShortName := FitCells(S, 12);
 end;
 
 function IsParentDirRec(P: PFileRec): Boolean;
@@ -521,7 +552,7 @@ begin
         end;
     end;
   if Attr and Directory <> 0 then UpStr(T.Name) else LowStr(T.Name);
-  if (Length(Name) <= 12) and ((Length(Name) = 0) or (Name[1] <> '.')) then
+  if (StrCells(Name) <= 12) and ((Length(Name) = 0) or (Name[1] <> '.')) then
   begin
     if Attr and Hidden <> 0 then T.Name[9] := '±';
     if Attr and SysFile <> 0 then begin T.Name[9] := '²'; T.Name[1] := Upcase(T.Name[1]); end;
