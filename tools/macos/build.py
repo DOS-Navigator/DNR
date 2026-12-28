@@ -58,7 +58,7 @@ ARCHS = {
 # What dn uses, and the resource unit that the compiler adds to every program.
 RTL_UNITS = ("strings unixtype baseunix unix unixutil sysctl initc ctypes dl dos sysutils sysconst rtlconsts "
              "classes types typinfo math termio errors getopts cthreads dynlibs unixcp cwstring fpintres fpextres "
-             "zuncompr").split()
+             "zuncompr uregexpr").split()
 
 
 def run(cmd, **kw):
@@ -155,7 +155,7 @@ def build_rtl(cpu, ppc, src, bindir):
             *[f"-Fi{d}" for d in inc if d.is_dir()]]
     run([*base, "-Us", "-Sg", rtl / "bsd/system.pp"])
     run([*base, rtl / "darwin/sysinit.pas"])
-    units += [src / "packages/paszlib/src", src / "packages/hash/src"]
+    units += [src / "packages/paszlib/src", src / "packages/hash/src", src / "packages/regexpr/src"]
     fu = [f"-Fu{d}" for d in units if d.is_dir()]
     run([*base, *fu, rtl / "objpas/objpas.pp"])
     every = out / "every.pas"

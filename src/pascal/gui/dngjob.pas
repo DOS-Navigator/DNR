@@ -20,7 +20,8 @@ uses dngfs;
 type
   TJobKind = (jkCopy, jkMove, jkTrash, jkDelete);
   TJobState = (jsScan, jsRun, jsAsk, jsDone);
-  TAnswer = (anReplace, anSkip, anKeepBoth, anReplaceAll, anSkipAll, anKeepAll, anCancel);
+  { the last two are only policies: replace what is older, and write behind what is there }
+  TAnswer = (anReplace, anSkip, anKeepBoth, anReplaceAll, anSkipAll, anKeepAll, anCancel, anNewer, anAppend);
 
   TOpKind = (opMkDir, opFile, opLink, opRmDir, opDel, opTrash);
 
@@ -38,7 +39,7 @@ type
 
   TJob = class
   private
-    Srcs: TStrings_;
+    Srcs, Dsts: TStrings_;
     SrcI: Integer;
     DstDir, DstName: AnsiString;
     Stack: array of TFrame;
@@ -46,7 +47,9 @@ type
     NOps, OpI: Integer;
     FIn, FOut: TFile_;
     Temp, Target: AnsiString;
-    TargetOld: Boolean;
+    TargetOld, Behind, Checking, RoomOk, Across: Boolean;
+    NMoved, NMade, NGone: Integer;
+    Buf2: array of Byte;
     Buf: array of Byte;
     Policy: TAnswer;
     HavePolicy, Answered: Boolean;
@@ -55,13 +58,15 @@ type
     procedure Add(K: TOpKind; const S, D: AnsiString; Size: Int64);
     procedure Err(const P, Why: AnsiString);
     procedure Went(const A, B: AnsiString);
+    procedure Trim_;
+    function  NewDirs(const D: AnsiString): Boolean;
+    function  Same: Boolean;
     procedure ScanStep;
     procedure ScanItem(const S, D: AnsiString; const E: TEntry);
     procedure RunStep;
     procedure BeginFile;
     procedure FinishFile;
     procedure Drop;
-    function  Tainted(const Dir: AnsiString): Boolean;
   public
     Kind: TJobKind;
     State: TJobState;
@@ -72,18 +77,35 @@ type
     Started: QWord;
     Current: AnsiString;             { path being worked on }
     AskSrc, AskDst: AnsiString;
+    { these three are complete when the job is done }
     Moved: TStrings_;                { from, to, from, to... }
+    Made: TStrings_;                 { what was not there before, folders before what is in them }
+    Gone: TStrings_;                 { folders that a move left empty and removed }
+    Replaced: LongInt;               { files that were there and are no more }
+    Ends: TStrings_;                 { for every source where it goes; '' when it did not begin }
+    Verify: Boolean;                 { read every copy again }
+    Room: Int64;                     { with AskDst = '' the question is whether to go on with only so much free }
     { NewName: rename a single source on the way; '' keeps names }
     constructor Create(AKind: TJobKind; const ASrcs: TStrings_; const ADir, ANewName: AnsiString);
+    { every source has a place of its own to go to }
+    constructor CreateTo(AKind: TJobKind; const ASrcs, ADsts: TStrings_);
     destructor Destroy; override;
     procedure Step(BudgetMs: Integer);
     procedure Answer(A: TAnswer);
     procedure SetPolicy(A: TAnswer);
     procedure Cancel;
+    { what it was given to do, and where each of them went; '' when that was not begun }
+    property Sources: TStrings_ read Srcs;
+    { whether something in it, or itself, was skipped or failed }
+    function  Tainted(const Dir: AnsiString): Boolean;
+    function  Fine(const Src: AnsiString): Boolean;
   end;
 
 { "name (2).ext" that does not exist yet }
 function FreeName(const P: AnsiString): AnsiString;
+{ What was typed as the place for these: a folder, which is made when it is missing, or for one
+  of them its new name too. False: Why says what is wrong with it }
+function PlaceFor(const Src: TStrings_; const Typed, Base: AnsiString; out Dir, NewName, Why: AnsiString): Boolean;
 
 implementation
 
@@ -112,15 +134,35 @@ begin
   until not Exists(Result);
 end;
 
+function PlaceFor(const Src: TStrings_; const Typed, Base: AnsiString; out Dir, NewName, Why: AnsiString): Boolean;
+begin
+  Dir := ''; NewName := ''; Why := '';
+  if Trim(Typed) = '' then begin Why := 'Type a folder first.'; Exit(False) end;
+  Dir := FullPath(Typed, Base);
+  if not DirExists_(Dir) then
+    { one source and an unknown last part: that part is the new name }
+    if (Length(Src) = 1) and (Typed[Length(Typed)] <> Sep) and DirExists_(ParentOf(Dir)) then
+    begin NewName := NameOf(Dir); Dir := ParentOf(Dir) end
+    else if not MakeDirs(Dir) then begin Why := LastErr; Exit(False) end;
+  Result := True;
+end;
+
 constructor TJob.Create(AKind: TJobKind; const ASrcs: TStrings_; const ADir, ANewName: AnsiString);
 begin
   Kind := AKind;
   Srcs := ASrcs;
   DstDir := ADir;
   DstName := ANewName;
+  SetLength(Ends, Length(Srcs));
   FIn := NoFile; FOut := NoFile;
   State := jsScan;
   Started := NowMs;
+end;
+
+constructor TJob.CreateTo(AKind: TJobKind; const ASrcs, ADsts: TStrings_);
+begin
+  Create(AKind, ASrcs, '', '');
+  Dsts := ADsts;
 end;
 
 destructor TJob.Destroy;
@@ -136,6 +178,7 @@ begin
   if FOut <> NoFile then CloseF(FOut);
   if Temp <> '' then RemoveFile(Temp);
   FIn := NoFile; FOut := NoFile; Temp := '';
+  Behind := False; Checking := False;
 end;
 
 procedure TJob.Err(const P, Why: AnsiString);
@@ -144,6 +187,11 @@ begin
   Errors[High(Errors)] := P + ': ' + Why;
   SetLength(Failed, Length(Failed) + 1);
   Failed[High(Failed)] := P;
+end;
+
+function TJob.Fine(const Src: AnsiString): Boolean;
+begin
+  Result := not Tainted(Src);
 end;
 
 function TJob.Tainted(const Dir: AnsiString): Boolean;
@@ -203,18 +251,41 @@ begin
   Stack[High(Stack)] := F;
 end;
 
+procedure Put(var L: TStrings_; var N: Integer; const S: AnsiString);
+begin
+  if N > High(L) then SetLength(L, N * 2 + 16);
+  L[N] := S;
+  Inc(N);
+end;
+
 procedure TJob.Went(const A, B: AnsiString);
 begin
-  SetLength(Moved, Length(Moved) + 2);
-  Moved[High(Moved) - 1] := A;
-  Moved[High(Moved)] := B;
+  Put(Moved, NMoved, A);
+  Put(Moved, NMoved, B);
+end;
+
+procedure TJob.Trim_;
+begin
+  SetLength(Moved, NMoved);
+  SetLength(Made, NMade);
+  SetLength(Gone, NGone);
+end;
+
+{ Makes a folder with those above it, and keeps which ones were new }
+function TJob.NewDirs(const D: AnsiString): Boolean;
+begin
+  if DirExists_(D) then Exit(True);
+  if (ParentOf(D) <> '') and not NewDirs(ParentOf(D)) then Exit(False);
+  Result := MakeDir(D);
+  if Result then Put(Made, NMade, D);
 end;
 
 procedure TJob.ScanStep;
 var
   N: Integer;
-  S, D: AnsiString;
+  S, D, Into: AnsiString;
   E: TEntry;
+  Total: Int64;
 begin
   N := High(Stack);
   if N >= 0 then
@@ -230,13 +301,32 @@ begin
     ScanItem(JoinPath(Stack[N].Src, E.Name), JoinPath(Stack[N].Dst, E.Name), E);
     Exit;
   end;
-  if SrcI > High(Srcs) then begin State := jsRun; Exit end;
+  if SrcI > High(Srcs) then
+  begin
+    State := jsRun;
+    { said before the first byte, not after an hour }
+    if ((Kind = jkCopy) or Across) and (BytesTotal > 0) and not RoomOk then
+    begin
+      S := DstDir;
+      if (S = '') and (Dsts <> nil) then S := ParentOf(Dsts[0]);
+      while (S <> '') and not DirExists_(S) do S := ParentOf(S);
+      if (S <> '') and Space(S, Room, Total) and (Room < BytesTotal) then
+      begin
+        AskSrc := S; AskDst := '';
+        State := jsAsk;
+      end;
+    end;
+    Exit;
+  end;
   S := Srcs[SrcI];
+  if Dsts <> nil then Into := ParentOf(Dsts[SrcI]) else Into := DstDir;
   Inc(SrcI);
   if not Stat(S, E, False) then begin Err(S, LastErr); Exit end;
   if Kind = jkTrash then begin Add(opTrash, S, '', 0); Exit end;
   if Kind = jkDelete then begin ScanItem(S, '', E); Exit end;
-  if DstName <> '' then D := JoinPath(DstDir, DstName) else D := JoinPath(DstDir, NameOf(S));
+  if Dsts <> nil then D := Dsts[SrcI - 1]
+  else if DstName <> '' then D := JoinPath(DstDir, DstName)
+  else D := JoinPath(DstDir, NameOf(S));
   if E.IsDir and not IsLinkPath(S) and IsInside(D, S) and not SameName(D, S) then
   begin
     Err(S, 'cannot be placed inside itself');
@@ -249,7 +339,7 @@ begin
       { same file: only a change of letter case is meaningful }
       if (D <> S) and SameName(D, S) then
       begin
-        if Rename_(S, D, False) then begin Inc(FilesDone); Went(S, D) end else Err(S, LastErr);
+        if Rename_(S, D, False) then begin Inc(FilesDone); Went(S, D); Ends[SrcI - 1] := D end else Err(S, LastErr);
       end
       else Err(S, 'source and destination are the same');
       Exit;
@@ -257,12 +347,17 @@ begin
     if not SameName(D, S) then begin Err(S, 'source and destination are the same'); Exit end;
     D := FreeName(D);            { copying onto itself makes a duplicate }
   end;
+  Ends[SrcI - 1] := D;
   { fast path: a rename moves any tree instantly within a volume }
-  if (Kind = jkMove) and not Exists(D) and MakeDirs(DstDir) and Rename_(S, D, False) then
+  if (Kind = jkMove) and not Exists(D) and NewDirs(Into) then
   begin
-    Inc(FilesTotal); Inc(FilesDone);
-    Went(S, D);
-    Exit;
+    if Rename_(S, D, False) then
+    begin
+      Inc(FilesTotal); Inc(FilesDone);
+      Went(S, D);
+      Exit;
+    end;
+    Across := True;
   end;
   ScanItem(S, D, E);
 end;
@@ -271,6 +366,7 @@ procedure TJob.BeginFile;
 var
   E: TEntry;
   A: TAnswer;
+  Then_: TDateTime;
 begin
   Target := Ops[OpI].Dst;
   Current := Ops[OpI].Src;
@@ -289,6 +385,7 @@ begin
       Inc(OpI);
       Exit;
     end;
+    Then_ := E.Time;
     if Answered then A := Answer_
     else if HavePolicy then A := Policy
     else begin
@@ -297,7 +394,11 @@ begin
       Exit;
     end;
     Answered := False;
+    { two seconds: a FAT disk keeps no more }
+    if A = anNewer then
+      if Stat(Current, E, True) and (E.Time > Then_ + 2 / 86400) then A := anReplace else A := anSkip;
     case A of
+      anAppend: Behind := Ops[OpI].Kind = opFile;
       anSkip:
         begin
           Inc(Skipped); Inc(FilesDone); Inc(BytesDone, Ops[OpI].Size);
@@ -314,19 +415,24 @@ begin
   begin
     if TargetOld and not RemoveFile(Target) then Err(Current, LastErr)
     else if not CopyLink(Current, Target) then Err(Current, LastErr)
-    else if Kind = jkMove then
-      if RemoveFile(Current) then Went(Current, Target) else Err(Current, LastErr);
+    else begin
+      if TargetOld then Inc(Replaced);
+      if Kind = jkMove then
+        if RemoveFile(Current) then Went(Current, Target) else Err(Current, LastErr)
+      else if not TargetOld then Put(Made, NMade, Target);
+    end;
     Inc(FilesDone); Inc(OpI);
     Exit;
   end;
-  if (Kind = jkMove) and Rename_(Current, Target, TargetOld) then
+  if (Kind = jkMove) and not Behind and Rename_(Current, Target, TargetOld) then
   begin
     Went(Current, Target);
+    if TargetOld then Inc(Replaced);
     Inc(FilesDone); Inc(BytesDone, Ops[OpI].Size); Inc(OpI);
     Exit;
   end;
-  FIn := OpenRead(Current);
-  if FIn = NoFile then begin Err(Current, LastErr); Inc(OpI); Exit end;
+  if Behind then FIn := OpenRead(Target) else FIn := OpenRead(Current);
+  if FIn = NoFile then begin Err(Current, LastErr); Behind := False; Inc(OpI); Exit end;
   Temp := Target + '.dnr-part';
   if Exists(Temp) then RemoveFile(Temp);
   FOut := OpenNew(Temp);
@@ -347,18 +453,40 @@ var
 begin
   CloseF(FIn); FIn := NoFile;
   Good := CloseF(FOut); FOut := NoFile;
+  if Good and Verify and not Checking then
+  begin
+    { both are read again, in the same small steps }
+    FIn := OpenRead(Current);
+    FOut := OpenRead(Temp);
+    Checking := True;
+    if (FIn <> NoFile) and (FOut <> NoFile) then Exit;
+    Good := False;
+  end;
   if Good then
   begin
     CopyMeta(Current, Temp);
     Good := Rename_(Temp, Target, TargetOld);
   end;
   if not Good then Err(Current, LastErr);
+  if Good then if TargetOld then Inc(Replaced) else if Kind = jkCopy then Put(Made, NMade, Target);
   if Good then Temp := '';
   Drop;
   if Good and (Kind = jkMove) then
     if RemoveFile(Current) then Went(Current, Target) else Err(Current, LastErr);
   Inc(FilesDone);
   Inc(OpI);
+end;
+
+{ Whether the next piece of the copy is what was meant to be written }
+function TJob.Same: Boolean;
+var
+  N, M: LongInt;
+begin
+  if Buf2 = nil then SetLength(Buf2, BufSize);
+  N := ReadF(FIn, @Buf[0], BufSize);
+  M := ReadF(FOut, @Buf2[0], BufSize);
+  Result := (N >= 0) and (N = M) and ((N = 0) or (CompareByte(Buf[0], Buf2[0], N) = 0));
+  if Result and (N = 0) then FinishFile;
 end;
 
 procedure TJob.RunStep;
@@ -369,7 +497,24 @@ begin
   if FIn <> NoFile then
   begin
     if Buf = nil then SetLength(Buf, BufSize);
+    if Checking then
+    begin
+      if Same then Exit;
+      Err(Current, 'the copy is not the same as the file');
+      Drop;
+      Inc(OpI);
+      Exit;
+    end;
     N := ReadF(FIn, @Buf[0], BufSize);
+    if (N = 0) and Behind then
+    begin
+      { now what is written behind it }
+      Behind := False;
+      CloseF(FIn);
+      FIn := OpenRead(Current);
+      if FIn <> NoFile then Exit;
+      N := -1;
+    end;
     if N = 0 then begin FinishFile; Exit end;
     if (N < 0) or not WriteF(FOut, @Buf[0], N) then
     begin
@@ -378,10 +523,10 @@ begin
       Inc(OpI);
       Exit;
     end;
-    Inc(BytesDone, N);
+    if not Behind then Inc(BytesDone, N);
     Exit;
   end;
-  if OpI >= NOps then begin State := jsDone; Exit end;
+  if OpI >= NOps then begin Trim_; State := jsDone; Exit end;
   with Ops[OpI] do
   begin
     Current := Src;
@@ -392,10 +537,11 @@ begin
         begin
           if not E.IsDir then Err(Src, 'a file with this name already exists');
         end
-        else if not MakeDirs(Dst) then Err(Src, LastErr);
+        else if not NewDirs(Dst) then Err(Src, LastErr);
       opRmDir:
         { a folder that still holds something skipped or failed must stay }
-        if not Tainted(Src) and not RemoveDir_(Src) then Err(Src, LastErr);
+        if not Tainted(Src) then
+          if not RemoveDir_(Src) then Err(Src, LastErr) else if Self.Kind = jkMove then Put(Gone, NGone, Src);
       opDel:
         begin
           if not RemoveFile(Src) then Err(Src, LastErr);
@@ -429,8 +575,12 @@ procedure TJob.Answer(A: TAnswer);
 begin
   if State <> jsAsk then Exit;
   if A = anCancel then begin Cancel; Exit end;
-  if A >= anReplaceAll then SetPolicy(TAnswer(Ord(A) - 3));
-  if A >= anReplaceAll then A := TAnswer(Ord(A) - 3);
+  if AskDst = '' then begin RoomOk := True; State := jsRun; Exit end;
+  if A in [anReplaceAll..anKeepAll] then
+  begin
+    A := TAnswer(Ord(A) - 3);
+    SetPolicy(A);
+  end;
   Answer_ := A;
   Answered := True;
   State := jsRun;
@@ -445,6 +595,7 @@ end;
 procedure TJob.Cancel;
 begin
   Drop;
+  Trim_;
   Cancelled := True;
   State := jsDone;
 end;

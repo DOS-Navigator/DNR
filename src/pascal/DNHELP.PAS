@@ -51,6 +51,7 @@ const
   hcPicture              = 48088;
   hcMusic                = 48089;
   hcPrograms             = 48090;
+  hcRenameMany           = 48092;
   hcDBSearch             = 16574;
   hcDBView               = 48048;
   hcDeleteFiles          = 25;

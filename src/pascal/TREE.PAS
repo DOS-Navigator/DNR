@@ -84,7 +84,7 @@ type
      Name: String[64];
      Level: Byte;
      Cluster: Word;
-     Size: LongInt;
+     Size: TFileLen;
      Attr: Byte;
      NumFiles: LongInt;
      Date: LongInt;
@@ -177,7 +177,7 @@ procedure CreateDirectory(S: String; Del: Boolean);
 procedure MakeDirectory;
 procedure FreeTree(C: Char);
 procedure DoneTrees;
-function  GetDirLen(Dir: PathStr): LongInt;
+function  GetDirLen(Dir: PathStr): TFileLen;
 
 
 const CreatedDir: String = '';
@@ -381,7 +381,8 @@ var
     PS: PString;
     InAnc, ShouldDescend: Boolean;
     MaxSubDepth: Integer;
-    DSize, FCount: LongInt;
+    DSize: TFileLen;
+    FCount: LongInt;
   begin
     if Advance.Abort or (Level >= 40) then Exit;
     Inc(ScanCalls);
@@ -516,10 +517,7 @@ begin
     begin
       PD := DC^.At(Lv);
       Inc(P^.NumFiles, PD^.NumFiles);
-      if P^.Size <= High(LongInt) - PD^.Size then
-        Inc(P^.Size, PD^.Size)
-      else
-        P^.Size := High(LongInt);
+      Inc(P^.Size, PD^.Size);
       Inc(Lv);
     end;
     if (Lv < DC^.Count) and (PDirRec(DC^.At(Lv))^.Level = P^.Level) then
@@ -623,7 +621,7 @@ var Drv: PDiskDriver;
   FindFirst(S+x_x, $3F xor VolumeID, SR);
   while (DOSError = 0) and not Advance.Abort do
    begin
-    if (SR.Name[1] <> '.') and (SR.Attr and VolumeID = 0) then
+    if not IsDots(SR.Name) and (SR.Attr and VolumeID = 0) then
      begin
       if SR.Attr and Directory <> 0 then
        begin
@@ -633,7 +631,7 @@ var Drv: PDiskDriver;
         Inc(I);
         DC^.AtInsert(I,P);
        end else begin
-                  Inc(PD^.Size, SR.Size);
+                  Inc(PD^.Size, LenOf(SR, S));
                   Inc(PD^.NumFiles);
                 end;
      end;
@@ -945,7 +943,7 @@ begin
 end;
 *)
 
-function GetDirLen(Dir: PathStr): LongInt;
+function GetDirLen(Dir: PathStr): TFileLen;
  var DC: PCollection;
      I: Integer;
      R: Boolean;
@@ -1133,7 +1131,7 @@ begin
 end;
 
 procedure TTreeInfoView.MakeDown;
- var L: Array [1..5] of Longint;
+ var L: Array [1..5] of TFileLen;
 begin
  L[1] := Tree^.CurPtr^.NumFiles;
  L[2] := Tree^.CurPtr^.Size;

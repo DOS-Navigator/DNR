@@ -126,7 +126,7 @@ const
 
 implementation
 uses Startup, Tree, DNApp, RStrings, FileCopy, Eraser,
-     FlPanel, Commands, Dialogs, FileFind, FlPanelX;
+     FlPanel, Commands, Dialogs, FileFind, FlPanelX {$IFNDEF CPUI8086}, FileJob {$ENDIF};
 
 type
        PDesc = ^TDesc;
@@ -467,7 +467,7 @@ begin
        (SR.Name <> '..') or
        ({$IFDEF UNIX}Length(CurDir^) > 1{$ELSE}Length(CurDir^) > 3{$ENDIF}) then
     begin
-      P := NewFileRec(SR.Name, SR.Size, SR.Time, SR.Attr, CurDir);
+      P := NewFileRec(SR.Name, LenOf(SR, MakeNormName(CurDir^,x_x)), SR.Time, SR.Attr, CurDir);
       if SR.Attr and Directory = 0 then
        begin
         TotalLen := TotalLen + P^.Size;
@@ -531,7 +531,9 @@ begin
  Abort := Off;
  ShowD := (Flags and psShowDescript <> 0);
 
+{$IFDEF CPUI8086}
  if ShowD then PrepareDIZ(CurDir, DIZOwner, Descriptions);
+{$ENDIF}
 
  Files := GetFilesColl(TotalLen, TFiles, PanelFlags, @CurDir, FileMask, Owner, SortMode);
 
@@ -541,6 +543,9 @@ begin
 
  if PanelFlags and fmiFree <> 0 then GetFreeSpace(FreeSpace);
 
+{$IFNDEF CPUI8086}
+ if ShowD then NotesFor(CurDir, Files, @DIZOwner);
+{$ENDIF}
  if Descriptions <> nil then
  begin
    TossDescriptions(@DizOwner, Files, Descriptions);
@@ -571,7 +576,10 @@ end;
 
 procedure TDrive.GetDown;
  var FR: TFileRec;
-     S,S1: String[80];
+     S,S1: {$IFDEF CPUI8086} String[80] {$ELSE} String {$ENDIF};
+{$IFNDEF CPUI8086}
+     X: Integer;
+{$ENDIF}
 begin
     FR := P^; FR.Name[9] := ' ';
     if (FR.Attr and Directory = 0) or (FR.Attr and $80 <> 0) and (FR.Size >= 0)
@@ -582,6 +590,19 @@ begin
         then S := GetString( dlUpDir )
         else S := GetString( dlSubDir );
     MakeDate(DateMode, FR.Day, FR.Month, FR.Yr, FR.Hour, FR.Minute, S1);
+{$IFNDEF CPUI8086}
+    { the size and the date go to the right, and the name gets all that is left }
+    DelRight(S1);
+    X := PView(Owner)^.Size.X - StrCells(S1);
+    if X > 24 + CountryInfo.TimeFmt then
+     begin
+      MoveStr(TCellArray(B)[X], S1, C);
+      Dec(X, StrCells(S) + 1);
+      MoveStr(TCellArray(B)[X], S, C);
+      MoveStr(B, PFilePanelRoot(Owner)^.Shown(P, X - 1), C);
+      Exit;
+     end;
+{$ENDIF}
     MoveStr(B, CutCells(FileRecName(P), 15), C);
     MoveStr(TCellArray(B)[22-Length(S)+CountryInfo.TimeFmt],S , C);
     MoveStr(TCellArray(B)[23+CountryInfo.TimeFmt],S1, C);
@@ -686,13 +707,14 @@ end;
 
 procedure TDrive.GetDirLength(PF: PFileRec);
  var S: String;
-     I, J: LongInt;
+     I: TFileLen;
+     J: Integer;
 begin
   if (PF^.Attr and $80 <> 0) or (PF^.Attr and Directory = 0) then Exit;
   S := PF^.Owner^;
   if not IsParentDirRec(PF) then S := MakeNormName(S, FileRecName(PF));
   I := 1;
-  PF^.Size := CountDirLen(S, On, I, Integer(J));
+  PF^.Size := CountDirLen(S, On, I, J);
   if not Abort then PF^.Attr := PF^.Attr or $80;
 end;
 

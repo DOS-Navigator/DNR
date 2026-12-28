@@ -91,7 +91,7 @@ uses Strings,
      NavyLink, 
     {$ENDIF}
      Gauge, FileFind,
-     DNUtil, RStrings, Tree, Archiver, Drives, DiskInfo {$IFNDEF CPUI8086}, TagMeta {$ENDIF};
+     DNUtil, RStrings, Tree, Archiver, Drives, DiskInfo {$IFNDEF CPUI8086}, TagMeta, FileJob {$ENDIF};
 {$ELSE}
 uses
      DNApp, Startup, ExtraMemory, Memory, DnMessages, HistList, Commands,
@@ -100,7 +100,7 @@ uses
      NavyLink, 
     {$ENDIF}
      Gauge, FileFind,
-     DNUtil, RStrings, Tree, Archiver, Drives, DiskInfo {$IFNDEF CPUI8086}, TagMeta {$ENDIF};
+     DNUtil, RStrings, Tree, Archiver, Drives, DiskInfo {$IFNDEF CPUI8086}, TagMeta, FileJob {$ENDIF};
 {$ENDIF}
 
 const
@@ -358,6 +358,11 @@ begin
                                              else DIZ := PF^.DIZ^.DIZ^;
   if InputBox(GetString(dlEditDesc),GetString(dl_D_escription), DIZ, 255, hsEditDesc) <> cmOK then Exit;
   DelLeft(DIZ);
+{$IFNDEF CPUI8086}
+  if not SetNote(DIZOwner, FileRecName(PF), DIZ) then CantWrite(DIZOwner);
+  RereadDirectory(PF^.Owner^);
+  Exit;
+{$ENDIF}
   {Assign(F1, DIZOwner); ClrIO;}
   if PF^.DIZ <> nil then
     begin
@@ -2502,6 +2507,8 @@ begin
   end;
 end;
 
+var Wish: String;                      { what was typed in the dialog }
+
 const ccCopyMode: Byte = 2;
       ccCopyOpt: Byte = 0;
 
@@ -2515,7 +2522,7 @@ function CopyDialog;
     R: TRect;
     S,S1,S4: String;
     DT: Record
-     S3: String[70];
+     S3: String[250];
      WW: Word;
      WW1: Word;
     end;
@@ -2580,12 +2587,15 @@ begin
 
    D^.GetData(DT); S := DT.S3; CopyMode := DT.WW; CopyOpt := DT.WW1;
 {$IFNDEF UNIX}
+{$IFDEF CPUI8086}
    S := UpStrg(DT.S3);
+{$ENDIF}
 {$ENDIF}
    ccCopyMode := DT.WW; ccCopyOpt := DT.WW1;
    Dispose(D, Done);
    FSplit(S, CopyDir, Nm, Xt);
    if S = '' then Exit;
+   Wish := S;
    if not Link then
       begin
         if ArchiveFiles(S, Files, MoveMode, Owner) then Exit;
@@ -2656,6 +2666,13 @@ begin
    Files^.Pack; if Files^.Count <= 0 then Exit;
    if not CopyDialog(CopyDir, Mask, CopyOpt, CopyMode, CopyPrn, {Inheread,}
                      MoveMode, Files, FromTemp, Owner, Off) then Exit;
+{$IFNDEF CPUI8086}
+   if not CopyPrn then
+   begin
+     JobFiles(Files, Owner, CopyOpt and cpoMove <> 0, FromTemp, Wish, CopyMode, CopyOpt);
+     Exit;
+   end;
+{$ENDIF}
    if (CopyDir <> '') and (CopyDir[Length(CopyDir)] <> '\') and (CopyDir[Length(CopyDir)] <> '/') then
      CopyDir := CopyDir + {$IFDEF FPC}DirectorySeparator{$ELSE}'\'{$ENDIF};
    if (FromTemp > 0) and MoveMode then

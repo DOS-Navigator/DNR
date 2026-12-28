@@ -40,7 +40,7 @@ function RunGui(const A: TStrings_): Integer;
 
 implementation
 
-uses Math, SysUtils, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob, dngtool, dngpdf, dngsheet, dngpic, dngmus, dngmail, dngcode, dngterm, dngline;
+uses Math, SysUtils, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob, dngundo, dngnames, dngtool, dngpdf, dngsheet, dngpic, dngmus, dngmail, dngcode, dngterm, dngline;
 
 type
   TSort = (soName, soExt, soSize, soTime);
@@ -65,14 +65,14 @@ type
 
   TScreen = (scPanels, scView, scEdit, scOutput, scWeb, scMail, scWrite, scPdf, scSheet, scPics, scMusic, scTerm);
   TOverlay = (ovNone, ovMenu, ovPalette, ovPrompt, ovConfirm, ovPlaces, ovHelp, ovJob, ovAsk,
-              ovFind, ovErrors, ovTags, ovByTag, ovMeta, ovBoxes, ovAccount, ovHeads, ovPages);
+              ovFind, ovErrors, ovTags, ovByTag, ovMeta, ovBoxes, ovAccount, ovHeads, ovPages, ovNaming);
 
   TPrompt = (prCopy, prMove, prDuplicate, prRename, prMkDir, prNewFile, prGoto, prMark, prUnmark,
              prFilter, prFindText, prShell, prMeta, prWeb, prWebFind, prMailFind, prMailText,
              prMailPw, prAttach,
              prPdfPw, prPdfGo, prPdfFind, prPdfAdd, prPdfAddPw, prPdfOut, prPdfSave, prPdfMove, prPdfMark, prPdfUnmark,
              prPicSize, prPicSave, prLine);
-  TConfirm = (cfTrash, cfDelete, cfCloseEdit, cfQuitJob, cfOverwrite, cfTagDb, cfStrip,
+  TConfirm = (cfTrash, cfDelete, cfUndo, cfCloseEdit, cfQuitJob, cfOverwrite, cfTagDb, cfStrip,
               cfMailErase, cfMailOff, cfDraft, cfQuitMail, cfPdfClose, cfPdfSigned, cfPdfStale, cfPdfOver,
               cfPicLeave, cfPicOver, cfPicThere, cfTermEnd);
 
@@ -261,6 +261,7 @@ type
     Plc: TPlaces;
     PlcSide, HelpTop: Integer;
     Job: TJob;
+    JobSay: AnsiString;                { what to say when it is done; '' for the usual }
     JobSrcs: TStrings_;
     Errs: TStrings_;
     ErrTitle: AnsiString;
@@ -310,6 +311,10 @@ type
     MlSend: TStrings_;                 { files for a new message }
     Bx: array of record Kind: TBoxLine; N: Integer end;
     BxMove: Boolean;
+    NmFiles, NmNew, NmWrong: TStrings_;       { renaming many: the files, their new names, what is wrong with them }
+    NmRule: TNaming;
+    NmIn: array[0..3] of TInput;
+    NmAt, NmBad, NmDiffer: Integer;
     AfIn: array[0..5] of TInput;
     AfAt, AfOf: Integer;
     AfErr, AfHint: AnsiString;
@@ -414,6 +419,15 @@ type
     procedure RunPalette;
     procedure OpenPlaces(Side: Integer);
     procedure StartJob(K: TJobKind; const Src: TStrings_; const Dir, NewName: AnsiString);
+    procedure StartPairs(K: TJobKind; const Src, Dst: TStrings_; const Focus_, Words: AnsiString);
+    procedure RunJob(J: TJob; const Focus_, Words: AnsiString);
+    procedure OpenNaming(const Sel: TStrings_);
+    procedure FillNaming;
+    procedure DrawNaming;
+    procedure AcceptNaming;
+    function  NamingKey(K: Word; M: Byte): Boolean;
+    procedure AskUndo;
+    procedure DoUndo;
     procedure JobTick;
     procedure JobDone;
     procedure StartFind;
@@ -1232,6 +1246,7 @@ end;
 {$I dngmusic.inc}
 {$I dngmbox.inc}
 {$I dngover.inc}
+{$I dngnaming.inc}
 {$I dngshell.inc}
 {$I dngwork.inc}
 
@@ -1723,8 +1738,9 @@ begin
   case Cm of
     cmView, cmEdit: Result := (E <> nil) and not E^.IsDir;
     cmTags, cmMeta, cmMailTo: Result := P[Act].Selection <> nil;
-    cmCopy, cmMove, cmDelete, cmTrashNow, cmClipCopy, cmClipCut: Result := P[Act].Selection <> nil;
-    cmRename, cmDuplicate: Result := (E <> nil) and (E^.Kind <> kUp);
+    cmCopy, cmMove, cmDelete, cmTrashNow, cmRenameAll, cmClipCopy, cmClipCut: Result := P[Act].Selection <> nil;
+    cmRename: Result := (E <> nil) and (E^.Kind <> kUp) or (P[Act].Marked > 1);
+    cmDuplicate: Result := (E <> nil) and (E^.Kind <> kUp);
     cmClipPaste: Result := ClipFiles <> nil;
     cmBack: Result := P[Act].HistAt > 0;
     cmForward: Result := P[Act].HistAt < High(P[Act].Hist);
@@ -1795,7 +1811,9 @@ begin
 
     cmCopy: Ask(prCopy, 'Copy ' + Describe(Sel), 'To folder', 'Copy', P[1 - Act].Path);
     cmMove: Ask(prMove, 'Move ' + Describe(Sel), 'To folder', 'Move', P[1 - Act].Path);
-    cmRename: Ask(prRename, 'Rename', 'New name', 'Rename', E^.Name, True);
+    cmRename: if P[Act].Marked > 1 then OpenNaming(Sel) else Ask(prRename, 'Rename', 'New name', 'Rename', E^.Name, True);
+    cmRenameAll: OpenNaming(Sel);
+    cmUndo: AskUndo;
     cmDuplicate: Ask(prDuplicate, 'Duplicate ' + E^.Name, 'Name of the copy', 'Duplicate',
                      NameOf(FreeName(F)), True);
     cmMkDir: Ask(prMkDir, 'New folder', 'Name', 'Create', '');
@@ -2064,6 +2082,7 @@ begin
     ovByTag: begin InputInsert(Inp, Str); PrErr := ''; TgShow := False; FillSug; Exit end;
     ovHeads: if HeadsFind then begin InputInsert(Inp, Str); FillHeads; Exit end;
     ovMeta: begin InputInsert(Inp, Str); List := 0; ListTop := 0; FillMeta; Exit end;
+    ovNaming: begin if NmAt <= High(NmIn) then begin InputInsert(NmIn[NmAt], Str); FillNaming end; Exit end;
     ovAccount:
       begin
         if AfAt <= High(AfIn) then begin InputInsert(AfIn[AfAt], Str); AfErr := ''; AccountGuess end;
@@ -2177,7 +2196,7 @@ begin
         hkFile:
           if Screen = scWrite then begin DrAt := DrFiles; DrFile := H.A end
           else Ml.SaveFiles(Ml.Msg.Id, Ml.Msg.Files[H.A].Id, P[Act].Path);
-        hkField: if Ov = ovAccount then begin AfAt := H.A; Btn := 0 end else DrAt := H.A;
+        hkField: if Ov = ovAccount then begin AfAt := H.A; Btn := 0 end else if Ov = ovNaming then begin NmAt := H.A; Btn := 0 end else DrAt := H.A;
         hkText: if Screen = scTerm then begin if Ov = ovNone then TermPress(E) end
           else if Screen = scPics then begin if Ov = ovNone then PxPress(E.X, E.Y, E.Clicks) end
           else if (Screen = scPdf) and (Ov = ovNone) then PdPress(E.X, E.Y, E.Clicks)
@@ -2452,7 +2471,7 @@ function TApp.Dump: AnsiString;
 const
   SN: array[TScreen] of AnsiString = ('panels', 'view', 'edit', 'output', 'web', 'mail', 'write', 'pdf', 'sheet', 'picture', 'music', 'terminal');
   ON_: array[TOverlay] of AnsiString = ('none', 'menu', 'palette', 'prompt', 'confirm', 'places', 'help',
-                                        'job', 'ask', 'find', 'errors', 'tags', 'bytag', 'meta', 'boxes', 'account', 'heads', 'pages');
+                                        'job', 'ask', 'find', 'errors', 'tags', 'bytag', 'meta', 'boxes', 'account', 'heads', 'pages', 'naming');
 var
   I: Integer;
 begin
@@ -2602,6 +2621,15 @@ begin
       Result := Result + #10'choice=' + BoxText(I);
       if I = List then Result := Result + ' [here]';
     end;
+  if Ov = ovNaming then
+  begin
+    Result := Result + #10'field=' + NmNames[NmAt mod Length(NmNames)] + #10'bad=' + IntToStr(NmBad);
+    for I := 0 to High(NmFiles) do
+    begin
+      Result := Result + #10'name=' + NameOf(NmFiles[I]) + ' > ' + NmNew[I];
+      if NmWrong[I] <> '' then Result := Result + ' | ' + NmWrong[I];
+    end;
+  end;
   if Ov = ovAccount then
     Result := Result + #10'field=' + AfNames[AfAt mod Length(AfNames)] + #10'error=' + AfErr + #10'guess=' + AfGuess[0] + ' ' + AfGuess[1] + #10'hint=' + AfHint;
   if Screen = scWrite then

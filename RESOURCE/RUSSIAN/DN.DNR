@@ -901,7 +901,7 @@ END
 
 DIALOG dlgRenameDialog, 62, 16, 'Переименование/перемещение'
     HELPCTX hcCopyDialog
-    InputLine 2, 2, 60, 3, 70, 0
+    InputLine 2, 2, 60, 3, 250, 0
     History 57, 2, hsFileCopyName, ofPostProcess
     RadioButtons 2, 4, 60, 9, ofPostProcess, ofPreProcess
       ITEM 'Переписать все ~с~уществующие файлы'
@@ -924,7 +924,7 @@ END
 
 DIALOG dlgCopyDialog, 62, 16, 'Копирование'
     HELPCTX hcCopyDialog
-    InputLine 2, 2, 60, 3, 70, 0
+    InputLine 2, 2, 60, 3, 250, 0
     History 57, 2, hsFileCopyName, ofPostProcess
     RadioButtons 2, 4, 60, 9, ofPostProcess, ofPreProcess
       ITEM '~П~ереписать все существующие файлы'
@@ -1880,6 +1880,8 @@ Menu dlgMainMenu
     END
     MenuItem '~К~опировать...', 'F5', kbF5, cmCopyFiles, hcFileMenu,
     MenuItem '~П~ереименовать/перенести...', 'F6', kbF6, cmMoveFiles, hcFileMenu,
+    MenuItem 'Переименовать много...', 'Alt-F6', kbNoKey, cmRenameMany, hcFileMenu,
+    MenuItem 'Отменить копирование', 'Ctrl-Z', kbNoKey, cmUndoFiles, hcFileMenu,
     MenuItem '~У~далить', 'F8', kbF8, cmPanelErase, hcFileMenu,
     MenuItem '~И~скать...', 'Alt-F7', kbAltF7, cmFindFile, hcFileMenu,
     MenuItem '~Н~апечатать', 'Ctrl-F9', kbCtrlF9, cmPrintFile, hcFileMenu,

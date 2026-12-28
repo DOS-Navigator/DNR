@@ -55,14 +55,14 @@ type
 
    TStored = record
      ID: TStoredID;
-     Len: Byte;
+     Len: {$IFDEF CPUI8086} Byte {$ELSE} Word {$ENDIF};
    end;
 
    TStoredFile = record
      T: TStored;
-     Name: String[12];
-     Size: LongInt;
-     CSize: LongInt;
+     Name: {$IFDEF CPUI8086} String[12] {$ELSE} String {$ENDIF};
+     Size: TFileLen;
+     CSize: TFileLen;
      Date: LongInt;
      Attr: Byte;
    end;
@@ -85,13 +85,13 @@ type
      Last: Boolean;
      CurDir, LastDir: PathStr;
      CurPos: LongInt;
-     TotalLength, TotalCLength: LongInt;
+     TotalLength, TotalCLength: TFileLen;
      vSavePos, vSize: LongInt;
      constructor Init;
      constructor Load(var S: TStream);
      procedure Store(var S: TStream);
      destructor Done; virtual;
-     procedure AddFile(const FName: String; Size, CSize, Date: LongInt; Attr: Byte);
+     procedure AddFile(const FName: String; Size, CSize: TFileLen; Date: LongInt; Attr: Byte);
      procedure ResetPointer(const Dir: String);
      function GetNextFile: Boolean;
      procedure UpdateRecord;
@@ -241,10 +241,10 @@ procedure TDirStorage.AddFile;
   var Dr: PathStr;
       Nm: NameStr;
       Xt: ExtStr;
-      SD: TStoredDir;
-      SF: TStoredFile absolute SD;
-      TS: TStored absolute SD;
-      B: Array[0..512] of Byte;
+      SF: TStoredFile;
+      SD: TStoredDir absolute SF;
+      TS: TStored absolute SF;
+      B: Array[0..1023] of Byte;
       L: Word;
 begin
   if Stream = nil then Exit;
@@ -256,7 +256,7 @@ begin
     FSplit(FName, Dr, Nm, Xt);
     if (CurDir <> Dr) then
       begin
-        if Dr[Length(Dr)] <> '\' then AddStr(Dr, '\'); UpStr(Dr);
+        if not (Dr[Length(Dr)] in ['\', '/']) then AddStr(Dr, '\'); {$IFDEF CPUI8086} UpStr(Dr); {$ENDIF}
         CurDir := Dr;
         SD.T.ID := siDirectory;
         L := SizeOf(TStored) + 1 + Length(Dr);
@@ -295,12 +295,12 @@ begin
   vSeek(0);
   FillChar(CurFile, SizeOf(CurFile), 0);
   CurDir := Dir; LastDir := '';
-  if (CurDir <> '') and (CurDir[Length(CurDir)] <> '\') then AddStr(CurDir, '\');
+  if (CurDir <> '') and not (CurDir[Length(CurDir)] in ['\', '/']) then AddStr(CurDir, '\');
 end;
 
 function  TDirStorage.GetNextFile;
- var SD: TStoredDir;
-     SF: TStoredFile absolute SD;
+ var SF: TStoredFile;
+     SD: TStoredDir absolute SF;
      Dr: PathStr;
 begin
   Dr := LastDir; GetNextFile := False;
@@ -376,9 +376,9 @@ end;
 
 
 procedure TDirStorage.DosReread;
- var SD: TStoredDir;
-     SF: TStoredFile absolute SD;
-     ST: TStored absolute SD;
+ var SF: TStoredFile;
+     SD: TStoredDir absolute SF;
+     ST: TStored absolute SF;
      Dr: PathStr;
      L, B: LongInt;
      SR: SearchRec;
@@ -405,11 +405,11 @@ begin
                       vSeek(L);
                       vWrite(SF, ST.Len);
                     end else
-                    if (SR.Size <> SF.Size) or (SR.Time <> SF.Date) or (SR.Attr <> SF.Attr) then
+                    if (LenOf(SR, Dr) <> SF.Size) or (SR.Time <> SF.Date) or (SR.Attr <> SF.Attr) then
                     begin
-                      Dec(TotalLength, SR.Size);
-                      SF.Size := SR.Size;
-                      SF.CSize := SR.Size;
+                      Dec(TotalLength, LenOf(SR, Dr));
+                      SF.Size := LenOf(SR, Dr);
+                      SF.CSize := SF.Size;
                       SF.Date := SR.Time;
                       SF.Attr := SR.Attr;
                       vSeek(L);
@@ -423,10 +423,15 @@ end;
 
 procedure TDirStorage.DeleteFile;
   var Dr: PathStr;
-      Nm: String[12];
+      Nm: String;
 begin
+{$IFDEF CPUI8086}
    Dr := P^.Owner^; if Dr[Length(Dr)] <> '\' then AddStr(Dr, '\'); UpStr(Dr);
    ResetPointer(''); Nm := MakeFileName(P^.Name); UpStr(Nm);
+{$ELSE}
+   Dr := P^.Owner^; if not (Dr[Length(Dr)] in ['\', '/']) then AddStr(Dr, DirectorySeparator);
+   ResetPointer(''); Nm := FileRecName(P);
+{$ENDIF}
    While not Last and GetNextFile do
       if (CurFile.Name = Nm) and (LastDir = Dr) then WipeCur;
 end;

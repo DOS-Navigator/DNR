@@ -82,6 +82,8 @@ TYPE
    ForceReading: Boolean;
    DriveState: Word;
    LastCurPos: TPoint;
+   NameW, Longest: Integer;           { cells for a name; those of the longest one, -1 when not counted }
+   WidthOf: Pointer;
 
    constructor Init(var Bounds: TRect; ADrive: Integer; AScrBar: PScrollBar);
    constructor Load(var S: TStream);
@@ -102,6 +104,11 @@ TYPE
    procedure IncDrawDisabled;
    procedure DecDrawDisabled;
    procedure ChkNoMem;
+   procedure CountWidth;
+{$IFNDEF CPUI8086}
+   function  Shown(P: PFileRec; Cells: Integer): String;
+   procedure Lines(var B; C: Word);
+{$ENDIF}
   end;
 
 {                                                                        }
@@ -134,11 +141,90 @@ uses
 
   CmdLine, ArcView, Archiver, UUcode, DiskImg, DiskInfo,
   FileCopy, DnUtil
-  {$IFNDEF CPUI8086}, TagMeta, MailView, PdfView, PicView, MusView {$ENDIF}
+  {$IFNDEF CPUI8086}, TagMeta, MailView, PdfView, PicView, MusView, FileJob {$ENDIF}
   {DNApp, Startup, Memory, FileCopy, DnMessages, Menus, DiskInfo, Validate,
   Dialogs, Commands, HistList, Tree, FBB, RStrings, UUCode, Swe,
   ArcView, CmdLine, Histries, Archiver, Gauges, Gauge, FileFind, FlPanel,
   NavyLink, DiskImg, FlTools};
+
+{ How wide a line of the panel is. The names get what is left, and as many columns
+  stand side by side as the longest name allows. }
+procedure TFilePanelRoot.CountWidth;
+{$IFNDEF CPUI8086}
+var
+  I, N, Room: Integer;
+  Brief: Boolean;
+{$ENDIF}
+begin
+  LineLength := Drive^.CalcLength(ShowFlags);
+  NameW := 12;
+{$IFNDEF CPUI8086}
+  if Files = nil then Exit;
+  if (Longest < 0) or (WidthOf <> Files) then
+  begin
+    Longest := 12;
+    for I := 0 to Files^.Count - 1 do
+    begin
+      N := StrCells(FileRecName(Files^.At(I)));
+      if PFileRec(Files^.At(I))^.Attr and Directory <> 0 then Inc(N);
+      if N > Longest then Longest := N;
+    end;
+    WidthOf := Files;
+  end;
+  if Longest <= 12 then Exit;
+  Brief := LineLength = 13;
+  Room := Size.X + 1;
+  if Brief then
+  begin
+    N := Room div (Longest + 1);
+    if N < Room div 20 then N := Room div 20;
+    if N < 1 then N := 1;
+    LineLength := Room div N;
+    NameW := LineLength - 1;
+  end
+  else begin
+    { what does not fit is moved sideways there, so that names may be long }
+    N := Room div LineLength;
+    if N > 0 then N := Room div N - LineLength else N := 18;
+    if N > Longest - 12 then N := Longest - 12;
+    Inc(NameW, N);
+    Inc(LineLength, N);
+  end;
+{$ENDIF}
+end;
+
+{$IFNDEF CPUI8086}
+{ A name as it is on the disk. When there is no room its end stays readable. }
+function TFilePanelRoot.Shown(P: PFileRec; Cells: Integer): String;
+var
+  S, E: String;
+  I: Integer;
+begin
+  S := FileRecName(P);
+  if (P^.Attr and Directory <> 0) and (S <> '..') and (ShowFlags and psShowSize = 0) then S := S + DirectorySeparator;
+  if StrCells(S) > Cells then
+  begin
+    E := '';
+    I := Length(S);
+    while (I > 1) and (S[I] <> '.') do Dec(I);
+    if (I > 1) and (Length(S) - I < 6) and (Length(S) > I) then E := Copy(S, I, 255)
+    else if S[Length(S)] = DirectorySeparator then E := DirectorySeparator;
+    S := CutCells(Copy(S, 1, Length(S) - Length(E)), Cells - StrCells(E) - 1) + '~' + E;
+  end;
+  Shown := S;
+end;
+
+{ The lines between the columns, for one line of the panel }
+procedure TFilePanelRoot.Lines(var B; C: Word);
+var
+  T: array[0..700] of TCell;
+begin
+  if (NameW = 12) or (LineLength > 600) then begin Drive^.GetEmpty(B, C, ShowFlags); Exit end;
+  Move(TCellArray(B)[NameW], T[12], (LineLength - NameW) * SizeOf(TCell));
+  Drive^.GetEmpty(T, C, ShowFlags);
+  Move(T[12], TCellArray(B)[NameW], (LineLength - NameW) * SizeOf(TCell));
+end;
+{$ENDIF}
 
 procedure TFilePanelRoot.IncDrawDisabled;
 begin
@@ -353,7 +439,7 @@ procedure TFilePanelRoot.RereadDir;
 begin
  Abort := Off; OldDelta := Delta; PosChanged := Off; WasLoaded := Loaded;
  if Loaded then begin
-  LineLength := Drive^.CalcLength(ShowFlags);;
+  CountWidth;
   ScrollBar^.SetParams(PFilesCollection(Files)^.Selected, 0, Files^.Count - 1,
                       (Size.Y-Byte(FMSetup.Show and fmsColumnTitles <> 0)) *
                       ((Size.X+1) div LineLength), 1);
@@ -487,6 +573,7 @@ procedure TFilePanelRoot.ReadDirectory;
      NewFiles: PFilesCollection;
 begin
  LineLength := Drive^.CalcLength(ShowFlags);
+ Longest := -1;
  ShowFlags := Drive^.Flags;
  Drive^.Owner := @Self;
  case Drive^.DriveType of
@@ -516,6 +603,7 @@ begin
    DirectoryName := Drive^.GetDir;
  if GetState(sfSelected) then Message(Owner, evCommand, cmChangeTree, @DirectoryName);
 
+ CountWidth;
  ScrollBar^.SetParams(ScrollBar^.Value, 0, Files^.Count - 1, (Size.Y-Byte(FMSetup.Show and fmsColumnTitles <> 0))
                                         * ((Size.X+1) div LineLength), 1);
  {Delta := 0;}
@@ -1222,6 +1310,9 @@ var
                      CtrlWas := ShiftState and kbCtrlShift <> 0;
                    end;
     kbCtrlR: begin Message(@Self, evCommand, cmForceRescan, nil); CE end;
+{$IFNDEF CPUI8086}
+    kbCtrlZ: begin Message(@Self, evCommand, cmUndoFiles, nil); CE end;
+{$ENDIF}
     kbGrayAst, kbCtrlGAst: begin InvertSelection(@Self, Event.KeyCode = kbCtrlGAst); CE end;
     kbAltGPlus, kbAltGMinus: begin SelectExt(Event.KeyCode = kbAltGPlus, 1, 8,
                                              ShiftState and 3 <> 0); CE end;
@@ -1432,7 +1523,11 @@ begin
   evCommand: case Event.Command of
               cmToggleDescriptions: begin CM_ToggleDescriptions(@Self); CE end;
               cmToggleShowMode: begin CM_ToggleShowMode(@Self); CE end;
-              cmFastRename: begin CM_RenameSingle(@Self, @Event); CE end;
+              cmFastRename: begin {$IFNDEF CPUI8086} if ManyChosen(@Self) then CM_RenameMany(@Self) else {$ENDIF} CM_RenameSingle(@Self, @Event); CE end;
+{$IFNDEF CPUI8086}
+                  cmRenameMany: begin CM_RenameMany(@Self); CE end;
+                  cmUndoFiles: begin CM_UndoFiles; CE end;
+{$ENDIF}
               cmSingleTag, cmSingleUnTag : _TagUntag;
               cmQuickChange1..cmQuickChange9:
                                begin
@@ -1466,6 +1561,7 @@ begin
                               then Char(Event.InfoPtr^) := #0;
               cmInsertFile: begin
                              Files^.AtInsert(Files^.Count, Event.InfoPtr);
+                             Longest := -1;
                              ScrollBar^.SetParams(ScrollBar^.Value, 0, Files^.Count - 1,
                                                   (Size.Y-Byte(FMSetup.Show and fmsColumnTitles <> 0)) *
                                                   ((Size.X+1) div LineLength), 1);

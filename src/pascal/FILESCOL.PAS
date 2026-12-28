@@ -64,8 +64,8 @@ type
 
     PFileRec = ^TFileRec;
     TFileRec = record
-     Size: LongInt;
-     PSize: LongInt;
+     Size: TFileLen;
+     PSize: TFileLen;
      Owner: PString;
      Diz: PDIZ;
      FlName: PString;
@@ -118,7 +118,7 @@ const
 
 function SelectDrive(X, Y: Integer; Default: Char; IncludeTemp: Boolean): String;
 function CopyFileRec(FR: PFileRec): PFileRec;
-function NewFileRec(const Name: String; Size, Date: LongInt; Attr: Byte; AOwner: PString): PFileRec;
+function NewFileRec(const Name: String; Size: TFileLen; Date: LongInt; Attr: Byte; AOwner: PString): PFileRec;
 function FileRecName(P: PFileRec): String;
 { The 12 cells of a name in a panel, 8.3. Name itself is a key: for letters beyond ASCII its bytes
   are cut anywhere }
@@ -212,7 +212,7 @@ constructor TFilesCollection.Load;
      Nm: Str12;
      Pck: Boolean;
      Sel: Boolean;
-     Sz: LongInt;
+     Sz: TFileLen;
 begin
  S.Read(Count, SizeOf(Integer)*3);
  I := Limit;

@@ -337,7 +337,7 @@ end;
 
 var Idx, CurPos, I, J: Integer;
     C, C1, C2, C3, C4, C5, C6, C7: Byte;
-    B: Array[0..300] of TCell;
+    B: Array[0..{$IFDEF CPUI8086} 300 {$ELSE} 4 * MaxViewWidth {$ENDIF}] of TCell;
     B1: Array[0..200] of record C: Char; A: Byte{$IFNDEF CPUI8086}; Ext: Word{$ENDIF} end absolute B;
 
 procedure TFilePanel.GetFull;
@@ -352,6 +352,15 @@ procedure TFilePanel.DrawTop;
 begin
  Drive^.MakeTop(S, ShowFlags);
  I := 0; C := GetColor($0206);
+{$IFNDEF CPUI8086}
+ { the title stays in the middle of the wider column }
+ J := NameW - 12;
+ if J > 0 then
+  begin
+   Insert(Strg(' ', J - J div 2), S, 13);
+   Insert(Strg(' ', J div 2), S, 1);
+  end;
+{$ENDIF}
  J := CStrLen(S);
  While I < Size.X do
   begin
@@ -474,6 +483,10 @@ procedure TFilePanel.Draw;
      HLC: Array[0..ttCust5] of Byte;
      PB: ^Byte;
      TagC: Char;
+{$IFNDEF CPUI8086}
+     { wider than the screen: the detail view with descriptions is MaxViewWidth cells and the longer name }
+     T: array[0..2 * MaxViewWidth] of TCell;
+{$ENDIF}
 
  procedure DrawAtIdx;
   var P: PFileRec;
@@ -541,7 +554,20 @@ asm
 {$ELSE}
       begin
         MoveChar(B[JJ], ' ', C, 12);
-        MoveStr(B[JJ], ShortName(P), C);
+        MoveStr(B[JJ], Shown(P, 12 - Ord((FMSetup.Show and fmsTagChar <> 0) and P^.Selected)), C);
+      end
+{$ENDIF}
+{$IFNDEF CPUI8086}
+      else if NameW > 12 then
+      begin
+        MoveChar(B[JJ], ' ', C, LineLength);
+        if LineLength > NameW + 1 then
+        begin
+          MoveChar(T, ' ', C, LineLength);
+          GetFull(T, P, C);
+          Move(T[12], B[JJ + NameW], (LineLength - NameW) * SizeOf(TCell));
+        end;
+        MoveStr(B[JJ], Shown(P, NameW - Ord((FMSetup.Show and fmsTagChar <> 0) and P^.Selected)), C);
       end
 {$ENDIF} else begin
         MoveChar(B[JJ], ' ', C, LineLength);
@@ -553,8 +579,13 @@ asm
                                     else CellRec(B[JJ+8]).Lo := Byte( '²' );
       }
       if (FMSetup.Show and fmsTagChar <> 0) and P^.Selected then begin
+{$IFNDEF CPUI8086}
+        B[JJ+NameW-1] := LongWord(C) shl 8 or Byte( TagC );
+        PB := @CellRec(B[JJ+NameW-1]).Hi;
+{$ELSE}
         CellRec(B[JJ+8]).Lo := Byte( TagC );
         PB := @CellRec(B[JJ+8]).Hi;
+{$ENDIF}
         If ( PB^ shr 4 ) <> ( CC and $0F )
           then PB^ := ( PB^ and $F0 ) + ( CC and $0F );
       end
@@ -565,7 +596,7 @@ asm
 begin
  if DrawDisableLvl > 0 then Exit;
  if DrawDisableLvl < 0 then DrawDisableLvl := 0;
- LineLength := Drive^.CalcLength(ShowFlags);
+ CountWidth;
 
  if (DriveState and dsInvalid>0) then
     begin
@@ -633,7 +664,7 @@ begin
           MoveChar(B, ' ', C1, Size.X);
           DrawAtIdx;
           Idx := (J+1)*LineLength;
-          if LineLength > 13 then Drive^.GetEmpty(B[Idx - LineLength], CW, ShowFlags);
+          {$IFDEF CPUI8086} if LineLength > 13 then Drive^.GetEmpty(B[Idx - LineLength], CW, ShowFlags); {$ELSE} if LineLength > NameW + 1 then Lines(B[Idx - LineLength], CW); {$ENDIF}
           if Idx < Size.X then B[Idx - 1] := CW;
           Idx := J*LineLength;
           WriteLine(Idx, I, LineLength-1, 1, B[Idx+DeltaX]);
@@ -662,10 +693,10 @@ begin
             J*(Size.Y-Byte(FMSetup.Show and fmsColumnTitles <> 0)) + Delta;
      DrawAtIdx;
      Idx := (J+1)*LineLength;
-     if LineLength > 13 then Drive^.GetEmpty(B[Idx - LineLength], CW, ShowFlags);
+     {$IFDEF CPUI8086} if LineLength > 13 then Drive^.GetEmpty(B[Idx - LineLength], CW, ShowFlags); {$ELSE} if LineLength > NameW + 1 then Lines(B[Idx - LineLength], CW); {$ENDIF}
      if Idx < Size.X then B[Idx - 1] := CW;
     end;
-   if ShowFlags <> 0 then Drive^.GetEmpty(B, CW, ShowFlags);
+   if ShowFlags <> 0 then {$IFDEF CPUI8086} Drive^.GetEmpty(B, CW, ShowFlags) {$ELSE} Lines(B, CW) {$ENDIF};
    WriteLine(0, I, Size.X, 1, B[DeltaX]);
   end;
 end;
@@ -862,10 +893,10 @@ begin
    end;
 {$ENDIF}
   I := 0; C2 := (C2 shl 8) or Byte('Á');
-  if Panel^.LineLength > 13 then
+  if {$IFDEF CPUI8086} Panel^.LineLength {$ELSE} Panel^.LineLength - Panel^.NameW + 12 {$ENDIF} > 13 then
   While I < Size.X do
    begin
-    Panel^.Drive^.GetEmpty(B[I], C2, Panel^.ShowFlags);
+    {$IFDEF CPUI8086} Panel^.Drive^.GetEmpty(B[I], C2, Panel^.ShowFlags); {$ELSE} Panel^.Lines(B[I], C2); {$ENDIF}
     Inc(I, Panel^.LineLength);
    end;
   WriteLine(0,0,Size.X,1,B[Panel^.DeltaX]);
@@ -1335,7 +1366,7 @@ begin
                       ShiftState := ShiftState and kbCapsState;
                     end else ShiftState := ShiftState and $FC;
                    SearchMask[1] := Event.CharCode;
-                   if Length(TypedText(Event)) > 1 then SearchLong := TypedText(Event);
+                   {$IFDEF CPUI8086} if Length(TypedText(Event)) > 1 then {$ENDIF} SearchLong := TypedText(Event);
                    SearchX := 1;
                    if QuickSearch then
                     begin
@@ -1347,6 +1378,9 @@ begin
                 DrawView; CE;
                end
              else if QuickSearch and ((Event.CharCode > #32) or
+{$IFNDEF CPUI8086}
+                                      (Event.CharCode = ' ') and (SearchLong <> '') or
+{$ENDIF}
                                       (Event.CharCode = #27) or
                                       (Event.CharCode = #10) or
                                       (Event.CharCode = #8) or
@@ -1358,17 +1392,17 @@ begin
                     if (SearchLong <> '') and (Event.CharCode = #8) then
                      begin
                       SearchLong := Copy(SearchLong, 1, PrevAt(SearchLong, Length(SearchLong)));
-                      SearchX := Min(StrCells(SearchLong), 12);
+                      SearchX := Min(StrCells(SearchLong), {$IFDEF CPUI8086} 12 {$ELSE} NameW {$ENDIF});
                       if SearchLong = '' then SearchMask := '????????.???';
                      end
-                    else if (Event.CharCode > ' ') and (Event.CharCode <> '') and
+                    else if {$IFDEF CPUI8086} (Event.CharCode > ' ') {$ELSE} (Event.CharCode >= ' ') and (Event.CharCode <> '\') {$ENDIF} and (Event.CharCode <> #127) and
                        ((SearchLong <> '') or (Length(TypedText(Event)) > 1)) then
                      begin
                       if SearchLong = '' then
                        for I := 1 to SearchX do
                         if (I <> 9) and (SearchMask[I] <> '?') then SearchLong := SearchLong + SearchMask[I];
                       SearchLong := SearchLong + TypedText(Event);
-                      SearchX := Min(StrCells(SearchLong), 12);
+                      SearchX := Min(StrCells(SearchLong), {$IFDEF CPUI8086} 12 {$ELSE} NameW {$ENDIF});
                       MaskSearch(0);
                      end
                     else case Event.CharCode of

@@ -138,7 +138,7 @@ type
 function  PlatIsReparseOrSymlink(const FullPath: String): Boolean;
 procedure PlatScanSubDirs(const FullPath: String; CountLen: Boolean;
                           OnSubDir: TPlatSubDirProc; UserData: Pointer;
-                          var DirSize, FileCount: LongInt);
+                          var DirSize: Int64; var FileCount: LongInt);
 function  PlatGetDrivesMask: LongWord;
 function  PlatRunShell(const Cmd: String): Integer;
 function  PlatClipboardAvailable: Boolean;
@@ -1704,7 +1704,7 @@ end;
 
 procedure PlatScanSubDirs(const FullPath: String; CountLen: Boolean;
                           OnSubDir: TPlatSubDirProc; UserData: Pointer;
-                          var DirSize, FileCount: LongInt);
+                          var DirSize: Int64; var FileCount: LongInt);
 var
   SR: SysUtils.TSearchRec;
   Mask, ChildPath, NameS: String;
@@ -1734,8 +1734,7 @@ begin
         begin
           if SR.Size > 0 then
           begin
-            if DirSize <= High(LongInt) - SR.Size then Inc(DirSize, SR.Size)
-            else DirSize := High(LongInt);
+            Inc(DirSize, SR.Size);
           end;
           Inc(FileCount);
         end;
@@ -2844,7 +2843,7 @@ end;
 
 procedure PlatScanSubDirs(const FullPath: String; CountLen: Boolean;
                           OnSubDir: TPlatSubDirProc; UserData: Pointer;
-                          var DirSize, FileCount: LongInt);
+                          var DirSize: Int64; var FileCount: LongInt);
 var
   SR: SysUtils.TSearchRec;
   Mask, ChildPath, NameS: String;
@@ -2878,8 +2877,7 @@ begin
         begin
           if SR.Size > 0 then
           begin
-            if DirSize <= High(LongInt) - SR.Size then Inc(DirSize, SR.Size)
-            else DirSize := High(LongInt);
+            Inc(DirSize, SR.Size);
           end;
           Inc(FileCount);
         end;

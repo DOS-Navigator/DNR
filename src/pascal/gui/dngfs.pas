@@ -97,6 +97,7 @@ function  NowMs: QWord;
 function  LocalOf(Unix: Int64): TDateTime;       { seconds since 1970 as a local time; 0 when it cannot be }
 
 function  LowerU(const S: AnsiString): AnsiString;
+function  UpperU(const S: AnsiString): AnsiString;
 function  NatCompare(const A, B: AnsiString): Integer;
 function  MaskMatch(const Mask, Name: AnsiString): Boolean;   { "*.pas;*.inc" }
 function  HumanSize(N: Int64): AnsiString;
@@ -1325,6 +1326,39 @@ begin
   Result := CloseF(F) and Result;
   if Result then Exit(PutInPlace(T, Dst));
   Keep := ErrCode; RemoveFile(T); ErrCode := Keep;
+end;
+
+{ The capital of a letter is what LowerU makes that letter of }
+function UpperU(const S: AnsiString): AnsiString;
+const
+  Far: array[0..2] of Byte = (32, 80, 1);
+var
+  I, J: Integer;
+  C: LongWord;
+  L, U: AnsiString;
+begin
+  Result := '';
+  I := 1;
+  while I <= Length(S) do
+  begin
+    if (S[I] < #$C3) or (S[I] > #$D1) or (I = Length(S)) or (Ord(S[I + 1]) and $C0 <> $80) then
+    begin
+      if S[I] in ['a'..'z'] then Result := Result + Chr(Ord(S[I]) - 32) else Result := Result + S[I];
+      Inc(I);
+      Continue;
+    end;
+    L := Copy(S, I, 2);
+    C := (LongWord(Ord(S[I]) and $1F) shl 6) or LongWord(Ord(S[I + 1]) and $3F);
+    if C = $3C2 then C := $3C3;      { the sigma at the end of a word }
+    if C = $3C3 then L := #$CF#$83;
+    for J := 0 to High(Far) do
+    begin
+      U := Chr($C0 or ((C - Far[J]) shr 6)) + Chr($80 or ((C - Far[J]) and $3F));
+      if LowerU(U) = L then begin L := U; Break end;
+    end;
+    Result := Result + L;
+    Inc(I, 2);
+  end;
 end;
 
 function LowerU(const S: AnsiString): AnsiString;

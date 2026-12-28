@@ -15,7 +15,7 @@ uses dngwin;
 type
   TCmd = (cmNone,
     cmHelp, cmRename, cmView, cmEdit, cmCopy, cmMove, cmMkDir, cmDelete, cmPreview, cmMenu,
-    cmOpen, cmNewFile, cmDuplicate, cmPdfJoin, cmTrashNow, cmClipCopy, cmClipCut, cmClipPaste, cmCopyPath, cmQuit,
+    cmOpen, cmNewFile, cmDuplicate, cmRenameAll, cmUndo, cmPdfJoin, cmTrashNow, cmClipCopy, cmClipCut, cmClipPaste, cmCopyPath, cmQuit,
     cmMark, cmMarkAll, cmMarkNone, cmMarkInvert, cmMarkMask, cmUnmarkMask, cmCompare, cmDirSize,
     cmSwitch, cmUp, cmBack, cmForward, cmRoot, cmHome, cmPlacesL, cmPlacesR, cmGoto, cmBookmark,
     cmSwap, cmMirror,
@@ -55,6 +55,8 @@ const
     (Title: 'Open'; Bar: 'Open'; Key: kkEnter; Mods: 0; Key2: 0; Mods2: 0; Words: 'launch enter run'),
     (Title: 'New file'; Bar: 'New file'; Key: kkF4; Mods: kmShift; Key2: Ord('N'); Mods2: kmCtrl; Words: 'create touch'),
     (Title: 'Duplicate here'; Bar: 'Duplicate'; Key: kkF5; Mods: kmShift; Key2: 0; Mods2: 0; Words: 'copy clone'),
+    (Title: 'Rename many files'; Bar: 'Rename all'; Key: kkF2; Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'names batch bulk pattern counter number replace letters'),
+    (Title: 'Undo copying, moving or renaming'; Bar: 'Undo'; Key: Ord('Z'); Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'take back revert restore'),
     (Title: 'Join into one PDF'; Bar: 'Join'; Key: 0; Mods: 0; Key2: 0; Mods2: 0; Words: 'merge combine document pages pictures'),
     (Title: 'Delete permanently'; Bar: 'Erase'; Key: kkF8; Mods: kmShift; Key2: kkDel; Mods2: kmShift; Words: 'erase remove'),
     (Title: 'Copy files to clipboard'; Bar: 'Copy'; Key: Ord('C'); Mods: kmCtrl; Key2: 0; Mods2: 0; Words: ''),
@@ -120,8 +122,8 @@ const
   );
 
   Menus: array[0..4] of TMenu = (
-    (Title: 'File'; Items: (cmOpen, cmView, cmEdit, cmNone, cmCopy, cmMove, cmRename, cmDuplicate, cmPdfJoin,
-                            cmDelete, cmTrashNow, cmNone, cmMkDir, cmNewFile, cmQuit, cmNone, cmNone, cmNone); Count: 15),
+    (Title: 'File'; Items: (cmOpen, cmView, cmEdit, cmNone, cmCopy, cmMove, cmRename, cmRenameAll, cmDuplicate, cmPdfJoin,
+                            cmDelete, cmTrashNow, cmUndo, cmNone, cmMkDir, cmNewFile, cmQuit, cmNone); Count: 17),
     (Title: 'Mark'; Items: (cmMark, cmMarkAll, cmMarkNone, cmMarkInvert, cmNone, cmMarkMask, cmUnmarkMask,
                             cmCompare, cmNone, cmClipCopy, cmClipCut, cmClipPaste, cmCopyPath, cmNone, cmNone, cmNone, cmNone, cmNone); Count: 13),
     (Title: 'Go'; Items: (cmPlacesL, cmPlacesR, cmGoto, cmBookmark, cmNone, cmUp, cmBack, cmForward,

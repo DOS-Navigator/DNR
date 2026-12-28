@@ -92,6 +92,7 @@ type
   PathStr = String;
   {$ENDIF}
   TSize = Comp;
+  TFileLen = {$IFDEF CPUI8086} LongInt {$ELSE} Int64 {$ENDIF};      { of one file }
   CharSet = set of Char;
   Str2 = string[2];
   Str3 = string[3];
@@ -153,7 +154,7 @@ CONST
 
 function FExpand (Path: PathStr): PathStr;
 function StrGrd(AMax, ACur: LongInt; Wide: Byte): string;
-function Percent(AMax, ACur: LongInt): LongInt;
+function Percent(AMax, ACur: TFileLen): LongInt;
 procedure LowPrec(var A, B: LongInt);
 procedure ResourceAccessError;
 function LngId: string;
@@ -215,7 +216,10 @@ Function  ItoS(a:longint):string;
 Function  StoI(s:string):Longint;
 Function  SStr(a:longint;b:Byte;c:Char):string;
 Function  FStr(a:TSize):string;
-Function  FileSizeStr( X: LongInt ): string;
+Function  FileSizeStr( X: TFileLen ): string;
+{ The length of a file just found by FindFirst/FindNext; SR.Size has 32 bits. Path: its folder and mask }
+function  LenOf(const SR: SearchRec; const Path: String): TFileLen;
+function  IsDots(const Name: String): Boolean;
 Function  Hex2(a : byte) : Str2;
 Function  Hex4(a : word) : Str4;
 Function  Hex8(a : LongInt) : Str8;
@@ -242,7 +246,7 @@ FUNCTION MakeNormName(S, S1: string): string;
 FUNCTION Replace(const Pattern, ReplaceString: string; var S: string): Boolean;
 function FindArg(const Command: string; var S: string): Boolean;
 
-FUNCTION XDiv1024( X: LongInt ): LongInt;
+FUNCTION XDiv1024( X: TFileLen ): TFileLen;
 FUNCTION LongRatio( X, Y: LongInt ): Integer;
 
 FUNCTION XRandom(N: Integer): Integer; { Rnd -N..N }
@@ -445,7 +449,7 @@ function  Columns(const S: String; A, B: Integer): String;
 IMPLEMENTATION
 
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
-uses xTime, DNPlat, Memory;
+uses xTime, DNPlat, Memory {$IFDEF UNIX}, BaseUnix {$ENDIF};
 {$ELSE}
 uses xTime;
 {$ENDIF}
@@ -1920,6 +1924,10 @@ begin
         else K: begin
           Str( XDiv1024( X ), S );
           If Length( S ) > 3 then Insert( ',', S, Length( S )-2 );
+{$IFNDEF CPUI8086}
+          If Length( S ) > 7 then Insert( ',', S, Length( S )-6 );
+          If Length( S ) > 11 then Insert( ',', S, Length( S )-10 );
+{$ENDIF}
           FileSizeStr := S + 'K'
         end;
 end;
@@ -2599,9 +2607,42 @@ begin
   end;
 end;
 
-function Percent(AMax, ACur: LongInt): LongInt;
+function LenOf(const SR: SearchRec; const Path: String): TFileLen;
+{$IFDEF UNIX}
+var
+  I: Integer;
+  F: AnsiString;
+  St: BaseUnix.Stat;
+{$ENDIF}
 begin
+{$IFDEF CPUI8086}
+  LenOf := SR.Size;
+{$ELSE}
+ {$IFDEF UNIX}
+  I := Length(Path);
+  while (I > 0) and not (Path[I] in ['/', '\']) do Dec(I);
+  F := Copy(Path, 1, I) + SR.Name;
+  if fpStat(F, St) = 0 then LenOf := St.st_size else LenOf := LongWord(SR.Size);
+ {$ELSE}
+  LenOf := TFileLen(SR.WinFindData.nFileSizeHigh) shl 32 or SR.WinFindData.nFileSizeLow;
+ {$ENDIF}
+{$ENDIF}
+end;
+
+function IsDots(const Name: String): Boolean;
+begin
+{$IFDEF CPUI8086}
+  IsDots := Name[1] = '.';
+{$ELSE}
+  IsDots := (Name = '.') or (Name = '..');
+{$ENDIF}
+end;
+
+function Percent(AMax, ACur: TFileLen): LongInt;
+begin
+{$IFDEF CPUI8086}
   LowPrec(AMax, ACur);
+{$ENDIF}
   if AMax = 0 then Percent := 0 else Percent := (ACur*100) div AMax;
 end;
 

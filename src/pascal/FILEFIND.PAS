@@ -311,7 +311,7 @@ function FindFiles;
      Pnl: PView;
      CancelSearch: Boolean;
      DateAfter, DateBefore,
-     SizeGreat, SizeLess: LongInt;
+     SizeGreat, SizeLess: TFileLen;
      MaskSearch: Boolean;
      Attr: Byte;
      Mask: String[12];
@@ -369,21 +369,21 @@ end;
 
   While (DosError = 0) {and not LowMemory} and not CancelSearch and MemOK do
    begin
-    if (SR.Attr and VolumeID = 0) and (SR.Name[1] <> '.') and
+    if (SR.Attr and VolumeID = 0) and not IsDots(SR.Name) and
      (not Security or (Security and (SR.Attr and Hidden = 0)))
      and (MaskSearch or InSpaceFilter(SR.Name, FindRec.Mask))
      and ((FindRec.Options and ffoAdvanced = 0) or (SR.Time >= DateAfter)
-          and (SR.Time <= DateBefore) and (SR.Size >= SizeGreat) and
-          (SR.Size <= SizeLess) and ((Attr = 0) or (SR.Attr and Attr <> 0)))
+          and (SR.Time <= DateBefore) and (LenOf(SR, Path) >= SizeGreat) and
+          (LenOf(SR, Path) <= SizeLess) and ((Attr = 0) or (SR.Attr and Attr <> 0)))
      and ((FindRec.What='') or (SR.Attr and Directory <> 0) and (FindRec.What='')
           or (FindRec.What<>'') and SearchF)
          then
      begin
       if PDir = nil then PDir := NewStr(Path);
-      P := NewFileRec(SR.Name, SR.Size, SR.Time, SR.Attr, PDir);
+      P := NewFileRec(SR.Name, LenOf(SR, Path), SR.Time, SR.Attr, PDir);
       if Pnl = nil then InitPanel;
       if Pnl <> nil then Message(Pnl, evCommand, cmInsertFile, P);
-      Files^.AddFile(PDir^+SR.Name, SR.Size, SR.Size, SR.Time, SR.Attr);
+      Files^.AddFile(PDir^+SR.Name, LenOf(SR, Path), LenOf(SR, Path), SR.Time, SR.Attr);
       if PInfo <> nil then
       PInfo^.Bottom := ItoS(Files^.Files) + FF;
       if TimerExpired(T) then
@@ -476,8 +476,8 @@ Skip:
      begin
       if (not Security or (SR.Attr and Hidden = 0))
        and ((FindRec.Options and ffoAdvanced = 0) or (SR.Time >= DateAfter)
-            and (SR.Time <= DateBefore) and (SR.Size >= SizeGreat) and
-            (SR.Size <= SizeLess) and ((Attr = 0) or (SR.Attr and Attr <> 0)))
+            and (SR.Time <= DateBefore) and (LenOf(SR, S) >= SizeGreat) and
+            (LenOf(SR, S) <= SizeLess) and ((Attr = 0) or (SR.Attr and Attr <> 0)))
        and ((FindRec.What = '') or (SR.Attr and Directory = 0) and Holds) then
        begin
         if (PDir = nil) or (PDir^ <> Dir) then
@@ -487,8 +487,8 @@ Skip:
          end;
         if Pnl = nil then InitPanel;
         if Pnl <> nil then Message(Pnl, evCommand, cmInsertFile,
-                                   NewFileRec(Copy(S, J + 1, 255), SR.Size, SR.Time, SR.Attr, PDir));
-        Files^.AddFile(S, SR.Size, SR.Size, SR.Time, SR.Attr);
+                                   NewFileRec(Copy(S, J + 1, 255), LenOf(SR, S), SR.Time, SR.Attr, PDir));
+        Files^.AddFile(S, LenOf(SR, S), LenOf(SR, S), SR.Time, SR.Attr);
         if PInfo <> nil then PInfo^.Bottom := ItoS(Files^.Files) + FF;
        end;
      end;
@@ -522,7 +522,7 @@ begin
      if DateBefore = 0 then DateBefore := $7FFFFFFF;
      SizeGreat := Stoi(AdvanceSearchData.Greater);
      SizeLess := Stoi(AdvanceSearchData.Less);
-     if SizeLess = 0 then SizeLess := $7FFFFFFF;
+     if SizeLess = 0 then SizeLess := {$IFDEF CPUI8086} $7FFFFFFF {$ELSE} High(Int64) {$ENDIF};
      Attr := 0;
      if AdvanceSearchData.Attr and 1 <> 0 then Attr := Archive;
      if AdvanceSearchData.Attr and 2 <> 0 then Attr := Attr or SysFile;
@@ -649,7 +649,7 @@ begin
             if SR.Name[1] <> '.' then
              begin
                if FC = nil then New(FC, Init);
-               FC^.AddFile(Dr^+SR.Name, SR.Size, SR.Size, SR.Time, SR.Attr);
+               FC^.AddFile(Dr^+SR.Name, LenOf(SR, Dr^), LenOf(SR, Dr^), SR.Time, SR.Attr);
              end;
             ClrIO;
             FindNext(SR);
@@ -697,7 +697,7 @@ function OpenDirectory(const Dir: String): PDrive;
          if (SR.Attr and Hidden = 0) or (not Security) then
            if SR.Attr and Directory = 0 then
              begin
-               Files^.AddFile(Dr^+SR.Name, SR.Size, SR.Size, SR.Time, SR.Attr);
+               Files^.AddFile(Dr^+SR.Name, LenOf(SR, Dr^), LenOf(SR, Dr^), SR.Time, SR.Attr);
                Inc(MemReq, SizeOf(TFileRec));
                {if Files^.Count = 2000 then
                 begin
@@ -1091,12 +1091,12 @@ procedure CopyToTempDrive;
 
  procedure AddRec(P: PFileRec); far;
    var Dr: PathStr;
-       Nmm: String[12];
+       Nmm: {$IFDEF CPUI8086} String[12] {$ELSE} String {$ENDIF};
        DT: DateTime;
  begin
    UpdateWriteView(Info);
-   Dr := P^.Owner^; if Dr[Length(Dr)] <> '\' then AddStr(Dr, '\'); UpStr(Dr);
-   TempFiles^.ResetPointer(''); Nmm := FileRecName(P); UpStr(Nmm);
+   Dr := P^.Owner^; if not (Dr[Length(Dr)] in ['\', '/']) then AddStr(Dr, {$IFDEF FPC}DirectorySeparator{$ELSE}'\'{$ENDIF}); {$IFDEF CPUI8086} UpStr(Dr); {$ENDIF}
+   TempFiles^.ResetPointer(''); Nmm := FileRecName(P); {$IFDEF CPUI8086} UpStr(Nmm); {$ENDIF}
    While not TempFiles^.Last and TempFiles^.GetNextFile do
     with TempFiles^ do
       if (CurFile.Name = Nmm) and (LastDir = Dr) then Exit;
@@ -1287,7 +1287,7 @@ end;
 
 procedure TFindDrive.GetDirInfo;
   var Fl: Integer;
-      Sz: LongInt;
+      Sz: TFileLen;
       S1,S2: String[40];
 
   procedure DoCount(P: PFileRec); far;
@@ -1317,7 +1317,7 @@ end;
 
 procedure TTempDrive.GetDirInfo;
   var Fl: Integer;
-      Sz: LongInt;
+      Sz: TFileLen;
       S1,S2: String[40];
 
   procedure DoCount(P: PFileRec); far;

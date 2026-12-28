@@ -81,7 +81,7 @@ type
      end;
 
  function CountDirLen(Dir: PathStr; Recurse: Boolean;
-                      var ClusterLen: LongInt; var NumFiles: Integer): LongInt;
+                      var ClusterLen: TFileLen; var NumFiles: Integer): TFileLen;
  procedure GetDrInfo(Drv: Byte);
  procedure ReadDiskInfo(const Dr: String; var B: TDiskInfoRec; ShowFlags: Integer);
  function  GetVolumeLabel: string;
@@ -450,8 +450,8 @@ var
   Tmr: TEventTimer;
 
 function Count_DirLen(Dir: PathStr; Recurse: Boolean;
-                      var ClusterLen: LongInt; var NumFiles: Integer): LongInt;
- var L: LongInt;
+                      var ClusterLen: TFileLen; var NumFiles: Integer): TFileLen;
+ var L, Len: TFileLen;
      SR: SearchRec;
 begin
  if TimerExpired(Tmr) then
@@ -470,7 +470,7 @@ begin
  FindFirst(Dir+x_x, $3F xor VolumeID, SR);
  While (DOSError = 0) and not Abort do
  begin
-  if (SR.Name[1] <> '.') then
+  if not IsDots(SR.Name) then
    begin
     Inc(NumFiles);
     if SR.Attr and Directory <> 0 then
@@ -485,11 +485,12 @@ begin
           end
          else
           begin
-           Inc(L, SR.Size);
+           Len := LenOf(SR, Dir);
+           Inc(L, Len);
            if BytePerClu > 0 then
             begin
-             Inc(ClusterLen, (SR.Size div BytePerClu)*BytePerClu);
-             if SR.Size mod BytePerClu <> 0 then Inc(ClusterLen, BytePerClu);
+             Inc(ClusterLen, (Len div BytePerClu)*BytePerClu);
+             if Len mod BytePerClu <> 0 then Inc(ClusterLen, BytePerClu);
             end;
           end;
    end;
@@ -580,7 +581,7 @@ procedure ReadDiskInfo;
       S1, S2: String[30];
       Drv: Byte;
       F: PTextReader;
-      DirLen: LongInt;
+      DirLen: TFileLen;
       NumFiles: Integer;
 begin
   ClrIO;

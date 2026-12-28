@@ -744,7 +744,7 @@ procedure ReadDirNfo(const ADir: string; var ANfo: TCL_DirNfo);
 var
   Drv: Byte;
   S: string;
-  DirLn: LongInt;
+  DirLn: TFileLen;
   NumFls: Integer;
 begin
   ClrIO;
