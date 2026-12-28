@@ -161,7 +161,7 @@ begin
     end
     else if S = '--gui' then Gui := True
     else if S = '--tui' then Gui := False
-    else if (S = '--theme') or (S = '--headless') or (S = '--scale') then
+    else if (S = '--theme') or (S = '--headless') or (S = '--scale') or (S = '--settings') then
     begin
       { GuiArgsError checks the value }
       GuiOnly := True;

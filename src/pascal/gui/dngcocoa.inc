@@ -201,7 +201,7 @@ begin
   Pool := objc_autoreleasePoolPush();
   Space_ := CGColorSpaceCreateDeviceRGB();
   { kCGImageAlphaNoneSkipFirst or kCGBitmapByteOrder32Little }
-  Ctx := CGBitmapContextCreate(@C.Pix[0], C.W, C.H, 8, C.W * 4, Space_, 6 or (2 shl 12));
+  Ctx := CGBitmapContextCreate(@C.Pix[0], C.FW, C.FH, 8, C.FW * 4, Space_, 6 or (2 shl 12));
   if Ctx <> nil then
   begin
     Img := CGBitmapContextCreateImage(Ctx);

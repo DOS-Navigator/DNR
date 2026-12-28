@@ -48,7 +48,8 @@ end;
 
 procedure TApp.ShowMusic;
 begin
-  Screen := scMusic; Ov := ovNone;
+  if not GoKind([scMusic]) then Screen := scMusic;
+  Ov := ovNone;
   Msg := ''; MsgBad := False;
   MsCur := Mu.At_; MsTop := MsCur - 3;
   Mu.Watched := True;
@@ -92,7 +93,7 @@ begin
     MsTold := Mu.Problem;
     MsSeen := K;
     { the last song is over, and nobody looks }
-    if Mu.Ended and (Screen <> scMusic) and (Screen = scPanels) then begin EndMusic; Exit end;
+    if Mu.Ended and (KindOpen([scMusic]) < 0) and (Screen = scPanels) then begin EndMusic; Exit end;
   end;
   if (Screen = scMusic) and Mu.Songs[Mu.At_].Known then
   begin

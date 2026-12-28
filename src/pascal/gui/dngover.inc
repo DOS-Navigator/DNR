@@ -128,6 +128,7 @@ begin
     ovBoxes: DrawBoxes;
     ovAccount: DrawAccount;
     ovHeads: DrawHeads;
+    ovPages: DrawPagesList;
   end;
 end;
 
@@ -1205,6 +1206,7 @@ begin
         end
         else if FindCmd(K, M) <> cmNone then Exec(FindCmd(K, M));
       end;
+    ovPages: Result := PagesListKey(K, M);
     ovPalette:
       if K = kkEsc then Ov := ovNone
       else if K = kkEnter then RunPalette

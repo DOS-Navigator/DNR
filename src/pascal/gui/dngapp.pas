@@ -17,6 +17,7 @@
 //  dngmusic.inc  the music player
 //  dngcodes.inc  program text: its colours, definitions, pieces, comments
 //  dngmbox.inc   mail
+//  dngwork.inc   several of them open at the same time
 //
 /////////////////////////////////////////////////////////////////////////}
 unit dngapp;
@@ -63,7 +64,7 @@ type
 
   TScreen = (scPanels, scView, scEdit, scOutput, scWeb, scMail, scWrite, scPdf, scSheet, scPics, scMusic);
   TOverlay = (ovNone, ovMenu, ovPalette, ovPrompt, ovConfirm, ovPlaces, ovHelp, ovJob, ovAsk,
-              ovFind, ovErrors, ovTags, ovByTag, ovMeta, ovBoxes, ovAccount, ovHeads);
+              ovFind, ovErrors, ovTags, ovByTag, ovMeta, ovBoxes, ovAccount, ovHeads, ovPages);
 
   TPrompt = (prCopy, prMove, prDuplicate, prRename, prMkDir, prNewFile, prGoto, prMark, prUnmark,
              prFilter, prFindText, prShell, prMeta, prWeb, prWebFind, prMailFind, prMailText,
@@ -94,20 +95,129 @@ type
     Pix: array of LongWord;
   end;
 
-  TApp = class
+  TScreens = set of TScreen;
+
+  { One thing that is open, with all that its screen has to remember }
+  TPage = class
+    PgTop: PtrInt;                     { everything between this and PgEnd changes places, see SwapWith }
+    Screen: TScreen;
+    Hits: array of THit;
+    NHits: Integer;
+    PaneR: TRect;                      { its part of the window }
+    LastUse: QWord;
+
+    { a text }
+    Doc: TDoc;
+    Hex, Wrap: Boolean;
+    VTop, VSub, VLeft, VRows, VCols: Integer;
+    FindStr: AnsiString;
+    TxArea: TRect;                     { where document text was last drawn }
+    TxLeft, HexPer, LCX, LCY: Integer;
+
+    { web pages }
+    Wb: TWebPage;                      { what is on screen }
+    WbProc: TProc;                     { what is loading: WbUrl, for place WbNext of the history }
+    WbHist: array of record Url: AnsiString; Top, Sel: Integer end;
+    WbAt, WbNext, WbTop, WbSel, WbCols, WbMatch: Integer;
+    WbNew: Boolean;
+    WbUrl, WbErr, WbFind: AnsiString;
+    WbBack: TScreen;                   { where Esc leads }
+
+    MlBack: TScreen;
+    DrBusy, DrTouched: Boolean;        { a letter is on its way; it was changed }
+
+    { PDF documents }
+    Pd: TPdfDoc;                       { nil when none is open }
+    PdReady, PdOver, PdLeave: Boolean; { it can be shown; the overview is on; to be closed when it is saved }
+    PdView: TRect;                     { where the pages are seen }
+    PdFit: Integer;                    { 0 PdZoom, 1 the width, 2 the whole page }
+    PdZoom: Double;                    { 1 = life-size }
+    PdZ, PdRevAt, PdWide: Integer;     { pixels per 1000 points; for which Rev; the widest page }
+    PdPos: array of Int64;             { where each page begins }
+    PdTop, PdLeft: Int64;
+    PdPics: array of TPdfPic;
+    PdSmall: array of TPdfPic;         { for the overview, one for each page }
+    PdClock: LongWord;
+    PdMiss: TPdfWhat;                  { what was missing when the screen was drawn ... }
+    PdWant, PdAsked: TPdfPic;          { ... of which page, and what the engine is working on }
+    PdLinks: array of record Page: Integer; L: TPdfLinks end;
+    PdLkPage, PdLkAt: Integer;         { the chosen link }
+    PdHist: array of Double;           { places, for the way back }
+    PdHistAt: Integer;
+    PdHeads: TPdfHeads;
+    PdFind: AnsiString;
+    PdHits: TPdfBoxes;                 { found on page PdHitPage }
+    PdHitPage, PdHitAt, PdFindAt, PdFindWay, PdLeftOver: Integer;     { PdLeftOver: pages still to look at }
+    PdPick, PdDrag, PdSelAsk: Boolean; { text is chosen; the button is down; ask for it }
+    PdSelPage, PdSelPage0, PdSelMode: Integer;
+    PdSelX0, PdSelY0, PdSelX1, PdSelY1: Single;
+    PdSel: TPdfBoxes;
+    PdSelText, PdSaveTo, PdFile: AnsiString;
+    PdFileOut, PdAll: Boolean;
+    PdMark: array of Boolean;
+    PdCur, PdGTop, PdCols, PdRows: Integer;
+    PdAdd: TStrings_;                  { files that wait for a password }
+
+    { a workbook, which Pd has opened }
+    Bk: TBook;
+    GdMoved, GdDrag: Boolean; { the cursor must be seen again; choosing with the mouse }
+    GdRows, GdTab: Integer;            { rows on the screen; the first name of a sheet that is shown }
+    GdArea, GdCur: TRect;              { the cells; the one under the cursor }
+    GdHead: array of TGridCell;        { the heading row ... }
+    GdHeadOf, GdHeadTo: Integer;       { ... of this sheet, up to this column, of this book }
+    GdHeadBook: TBook;
+
+    Pict: TPicture;                      { the picture on the screen }
+    PxFolder, PxTo: AnsiString;        { where the pictures are; the file that would be replaced }
+    PxChange, PxBroken, PxQuit: Boolean; { open the list of changes at once; it cannot be read; go on after saving }
+    PxThen: Integer;                   { where to go then, see PxLeave }
+    PxDragX, PxDragY: Integer;
+    PxArea: TRect;
+    PxBars: array[0..2] of TRect;
+
+    CdDoc: TCode;                      { what is known of the text of Doc }
+    CdAsked, CdPicking: Boolean;       { the list opens, a larger piece is chosen when it is known }
+    CdPicks: array of record AX, AY, CX, CY: Integer end;   { the smaller ones }
+    CdPickRev: Integer;
+    CdRev, CdAX, CdAY, CdCX, CdCY: Integer;    { the text and the choice when it was asked for }
+    HdAll: TPdfHeads;                  { PdHeads has those of them that fit what was typed }
+    PgEnd: PtrInt;
+    constructor Create;
+    destructor Destroy; override;
+    function  Name_: AnsiString;
+    function  Where_: AnsiString;
+    function  Icon_: TIcon;
+    function  Unsaved: Boolean;
+    function  Loading: Boolean;
+    function  CodeWaits: Boolean;
+  end;
+
+  TApp = class(TPage)
   private
     Win: TWindow;
     C: TCanvas;
     T: TTheme;
     ThemeNo: Integer;
     S, Zoom: Single;
+    Pages: array of TPage;             { all that is open, see dngwork.inc }
+    PgNow: Integer;                    { the one with the keyboard }
+    Beside, InFront: Boolean;          { two are shown; the one that is drawn has the keyboard }
+    Panes: array[0..1] of TPage;       { those two }
+    PaneNow: Integer;
+    UseClock: QWord;
+    Tabs: array of record R: TRect; Page: Integer end;
+    AbsX, AbsY: Integer;               { the mouse in the window; MX and MY are in the page }
+    QuitSoon: Boolean;                 { once everything is saved or given up }
+    CfgWant: AnsiString;
+    Later: TStrings_;                  { what was open the last time }
+    LaterFront: Integer;
+    PdDark, GdPaper: Boolean;          { light text on dark paper; a sheet with the colours of paper }
+    PxGround, ShCode: Integer;         { what is behind a picture: the theme, white, black; how the command ended }
+    PvCd: TCode;                       { what is known of the text in the preview }
     P: array[0..1] of TPanel;
     Act: Integer;
     Hidden, Preview, Dirty, Quit, Headless, AltTap, Persist: Boolean;
-    Screen: TScreen;
     Ov: TOverlay;
-    Hits: array of THit;
-    NHits: Integer;
     MX, MY: Integer;
     Mods: Byte;
     MouseUsed: Boolean;                { hover highlights only while the mouse is in use }
@@ -146,10 +256,6 @@ type
     FindOn: Boolean;
 
     { viewer, editor, output }
-    Doc: TDoc;
-    Hex, Wrap: Boolean;
-    VTop, VSub, VLeft, VRows, VCols: Integer;
-    FindStr: AnsiString;
     Sh: TShellRun;
     ShCmd, ShTail: AnsiString;
     ShLines, ShHist: TStrings_;
@@ -159,8 +265,6 @@ type
     PvTime: TDateTime;
     PvDoc: TDoc;
     PvList: TEntries;
-    TxArea: TRect;                     { where document text was last drawn }
-    TxLeft, HexPer, LCX, LCY, ShCode: Integer;
     JobShown: QWord;
     JobFocus: AnsiString;
     AskAll: Boolean;
@@ -180,15 +284,6 @@ type
     PvMetaTime: TDateTime;
     PvAsk: QWord;                      { when the preview asked for metadata }
 
-    { web pages }
-    Wb: TWebPage;                      { what is on screen }
-    WbProc: TProc;                     { what is loading: WbUrl, for place WbNext of the history }
-    WbHist: array of record Url: AnsiString; Top, Sel: Integer end;
-    WbAt, WbNext, WbTop, WbSel, WbCols, WbMatch: Integer;
-    WbNew: Boolean;
-    WbUrl, WbErr, WbFind: AnsiString;
-    WbBack: TScreen;                   { where Esc leads }
-
     { mail }
     Ml: TMail;                         { nil until it is opened for the first time }
     MlSide, MlCur, MlTop, MlRows: Integer;           { side 0 = the list, 1 = the message }
@@ -196,7 +291,6 @@ type
     MlId, MlFind, MlErr, MlWant: AnsiString;         { MlWant: the account that was open last }
     MlStart: Boolean;                  { an account is to be opened once they are known }
     MlAuto: QWord;
-    MlBack: TScreen;
     MlSend: TStrings_;                 { files for a new message }
     Bx: array of record Kind: TBoxLine; N: Integer end;
     BxMove: Boolean;
@@ -209,62 +303,14 @@ type
     DrAt, DrFile: Integer;
     DrErr, DrErr2, DrSoon: AnsiString; { DrSoon: the message to answer as soon as it is there }
     DrWant: TDraftKind;
-    DrBusy, DrTouched: Boolean;
 
-    { PDF documents }
-    Pd: TPdfDoc;                       { nil when none is open }
-    PdReady, PdOver, PdLeave: Boolean; { it can be shown; the overview is on; to be closed when it is saved }
-    PdDark: Boolean;                   { light text on dark paper }
-    PdView: TRect;                     { where the pages are seen }
-    PdFit: Integer;                    { 0 PdZoom, 1 the width, 2 the whole page }
-    PdZoom: Double;                    { 1 = life-size }
-    PdZ, PdRevAt, PdWide: Integer;     { pixels per 1000 points; for which Rev; the widest page }
-    PdPos: array of Int64;             { where each page begins }
-    PdTop, PdLeft: Int64;
-    PdPics: array of TPdfPic;
-    PdSmall: array of TPdfPic;         { for the overview, one for each page }
-    PdClock: LongWord;
-    PdMiss: TPdfWhat;                  { what was missing when the screen was drawn ... }
-    PdWant, PdAsked: TPdfPic;          { ... of which page, and what the engine is working on }
-    PdLinks: array of record Page: Integer; L: TPdfLinks end;
-    PdLkPage, PdLkAt: Integer;         { the chosen link }
-    PdHist: array of Double;           { places, for the way back }
-    PdHistAt: Integer;
-    PdHeads: TPdfHeads;
-    PdFind: AnsiString;
-    PdHits: TPdfBoxes;                 { found on page PdHitPage }
-    PdHitPage, PdHitAt, PdFindAt, PdFindWay, PdLeftOver: Integer;     { PdLeftOver: pages still to look at }
-    PdPick, PdDrag, PdSelAsk: Boolean; { text is chosen; the button is down; ask for it }
-    PdSelPage, PdSelPage0, PdSelMode: Integer;
-    PdSelX0, PdSelY0, PdSelX1, PdSelY1: Single;
-    PdSel: TPdfBoxes;
-    PdSelText, PdSaveTo, PdFile: AnsiString;
-    PdFileOut, PdAll: Boolean;
-    PdMark: array of Boolean;
-    PdCur, PdGTop, PdCols, PdRows: Integer;
-    PdAdd: TStrings_;                  { files that wait for a password }
     PvPdf: TPdfDoc;                    { the first page for the preview }
     PvPic: TPdfPic;
     PvPages: Integer;
     PvPdfAt: QWord;
 
-    { a workbook, which Pd has opened }
-    Bk: TBook;
-    GdPaper, GdMoved, GdDrag: Boolean; { the colours of paper; the cursor must be seen again; choosing with the mouse }
-    GdRows, GdTab: Integer;            { rows on the screen; the first name of a sheet that is shown }
-    GdArea, GdCur: TRect;              { the cells; the one under the cursor }
-    GdHead: array of TGridCell;        { the heading row ... }
-    GdHeadOf, GdHeadTo: Integer;       { ... of this sheet, up to this column, of this book }
-    GdHeadBook: TBook;
     PvBook: TBook;
 
-    Pict: TPicture;                      { the picture on the screen }
-    PxFolder, PxTo: AnsiString;        { where the pictures are; the file that would be replaced }
-    PxChange, PxBroken, PxQuit: Boolean; { open the list of changes at once; it cannot be read; go on after saving }
-    PxThen, PxGround: Integer;         { where to go then, see PxLeave; what is behind it: the theme, white, black }
-    PxDragX, PxDragY: Integer;
-    PxArea: TRect;
-    PxBars: array[0..2] of TRect;
     Mu: TMusic;                          { what is played, also when its screen is closed }
     MsCover, MsNew: TPicture;            { the picture of the song, and the one that is being read }
     MsCoverOf, MsSeen, MsTold: AnsiString; { the song it is of; what the small player shows; the problem that was said }
@@ -274,13 +320,7 @@ type
     MsFall: array[0..MusBands - 1] of Integer; { the bars, which fall slowly }
     PvSay: AnsiString;                 { about the picture in the preview }
 
-    CdDoc, PvCd: TCode;                   { what is known of the text of Doc, and of the one in the preview }
     PvCdAt: QWord;
-    CdAsked, CdPicking: Boolean;       { the list opens, a larger piece is chosen when it is known }
-    CdPicks: array of record AX, AY, CX, CY: Integer end;   { the smaller ones }
-    CdPickRev: Integer;
-    CdRev, CdAX, CdAY, CdCX, CdCY: Integer;    { the text and the choice when it was asked for }
-    HdAll: TPdfHeads;                  { PdHeads has those of them that fit what was typed }
 
     { geometry helpers }
     function  D(V: Single): Integer;
@@ -588,6 +628,7 @@ type
 
     { input }
     procedure Event(const E: TEvent);
+    procedure Handle(const E: TEvent);
     function  Key(K: Word; M: Byte): Boolean;
     function  PanelKey(K: Word; M: Byte): Boolean;
     function  ViewKey(K: Word; M: Byte): Boolean;
@@ -609,6 +650,34 @@ type
     procedure MakeIcon;
     function  Busy: Boolean;
     procedure Tick;
+
+    { the workspace }
+    procedure SwapWith(X: TPage);
+    procedure TakePage(I: Integer);
+    function  PageAt(I: Integer): TPage;
+    function  IndexOf(X: TPage): Integer;
+    procedure GoPage(I: Integer);
+    procedure GoHome;
+    function  GoKind(What: TScreens): Boolean;
+    function  KindOpen(What: TScreens): Integer;
+    function  GoFile(const F: AnsiString; Edit: Boolean): Boolean;
+    procedure DropPage(Next: TPage);
+    procedure Settle;
+    procedure ClosePage;
+    procedure StepPage(Dir: Integer);
+    procedure ToggleBeside;
+    procedure OpenPages;
+    procedure DrawPagesList;
+    function  PagesListKey(K: Word; M: Byte): Boolean;
+    procedure DrawStrip(const R: TRect);
+    procedure DrawPage(const R: TRect; Front: Boolean);
+    function  OvOnPage: Boolean;
+    procedure StripPress(const E: TEvent);
+    function  PaneTop: Integer;
+    procedure PageTick;
+    function  Sleepy(Wait: Integer): Integer;
+    function  PageNote(I: Integer): AnsiString;
+    procedure Reopen(const L: TStrings_; Front: Integer);
     procedure Loop;
     function  Script(const L: TStrings_; From: Integer): Integer;
     function  Dump: AnsiString;
@@ -1121,6 +1190,7 @@ end;
 {$I dngmusic.inc}
 {$I dngmbox.inc}
 {$I dngover.inc}
+{$I dngwork.inc}
 
 { ---- drawing: main screen -------------------------------------------------- }
 
@@ -1572,33 +1642,12 @@ begin
   DrawBar;
 end;
 
-procedure TApp.Draw;
-begin
-  S := Win.Scale * Zoom;
-  if (C.W <> Win.W) or (C.H <> Win.H) then C.Resize(Win.W, Win.H);
-  C.NoClip;
-  NHits := 0;
-  C.Fill(0, 0, C.W, C.H, T.Bg);
-  case Screen of
-    scPanels: DrawPanels;
-    scView: DrawView;
-    scEdit: DrawEdit;
-    scOutput: DrawOutput;
-    scWeb: DrawWeb;
-    scMail: DrawMailScreen;
-    scWrite: DrawWrite;
-    scPdf: DrawPdf;
-    scSheet: DrawSheet;
-    scPics: DrawPicture;
-    scMusic: DrawMusic;
-  end;
-  if Ov <> ovNone then DrawOverlay;
-end;
-
 procedure TApp.Repaint;
 begin
   Draw;
+  C.Full;
   Win.Present(C);
+  C.View(PaneR);
   Dirty := False;
 end;
 
@@ -1691,9 +1740,9 @@ begin
     cmPalette: begin Ov := ovPalette; InputSet(Inp, ''); FillPalette end;
     cmQuit: AskQuit;
     cmOpen: OpenCur;
-    cmView: if IsPaper(F) and PdfHere then OpenPdf(F, False) else if IsPicture(F) and PdfHere then OpenPicture(F, False)
+    cmView: if GoFile(F, False) then else if IsPaper(F) and PdfHere then OpenPdf(F, False) else if IsPicture(F) and PdfHere then OpenPicture(F, False)
       else if (IsSong(F) or IsPlaylist(F)) and PdfHere then OpenMusic(F) else ShowDoc(F, False);
-    cmEdit: if IsPaper(F) and PdfHere then OpenPdf(F, True) else if IsPicture(F) and PdfHere then OpenPicture(F, True) else ShowDoc(F, True);
+    cmEdit: if GoFile(F, True) then else if IsPaper(F) and PdfHere then OpenPdf(F, True) else if IsPicture(F) and PdfHere then OpenPicture(F, True) else ShowDoc(F, True);
     cmPdfJoin: PdfJoin(Sel);
     cmPreview: begin Preview := not Preview; PvPath := '' end;
 
@@ -1791,12 +1840,12 @@ begin
     cmMeta: OpenMeta(Sel);
     cmWeb: if (E <> nil) and E^.IsDir then OpenWeb('') else OpenWeb(F);
     cmMail: OpenMail;
-    cmMusic: if Mu <> nil then ShowMusic else OpenMusic('');
-    cmMusPlay: if Mu <> nil then Mu.Toggle else OpenMusic('');
+    cmMusic: if not GoKind([scMusic]) then begin GoHome; if Mu <> nil then ShowMusic else OpenMusic('') end;
+    cmMusPlay: if Mu <> nil then Mu.Toggle else begin GoHome; OpenMusic('') end;
     cmMusNext: if Mu <> nil then MsStep(1) else Say('No music is playing');
     cmMailTo: MailFiles(Sel);
     cmShell: Ask(prShell, 'Run a command', P[Act].Path, 'Run', '');
-    cmOutput: Screen := scOutput;
+    cmOutput: if not GoKind([scOutput]) then Screen := scOutput;
     cmRefresh: begin Refresh; Say('Refreshed') end;
 
     cmBrief: P[Act].Brief := not P[Act].Brief;
@@ -1816,6 +1865,10 @@ begin
     cmBigger: if Zoom < 2.4 then Zoom := Zoom + 0.1;
     cmSmaller: if Zoom > 0.75 then Zoom := Zoom - 0.1;
     cmNormalSize: Zoom := 1;
+    cmPages: OpenPages;
+    cmNextPage: StepPage(1);
+    cmPrevPage: StepPage(-1);
+    cmBeside: ToggleBeside;
   end;
   if Cm in [cmMark, cmMarkAll, cmMarkNone, cmMarkInvert, cmSwitch] then Msg := '';
 end;
@@ -1909,10 +1962,19 @@ begin
 end;
 
 function TApp.Key(K: Word; M: Byte): Boolean;
+var
+  Cm: TCmd;
 begin
   Dirty := True;
   if Ov <> ovNone then Exit(OverlayKey(K, M));
   if MsgBad and (Screen = scPanels) and (K <> kkEsc) then begin Msg := ''; MsgBad := False end;
+  { going to what else is open, and the letters and songs of F11, work on every page }
+  Cm := FindCmd(K, M);
+  if (Cm in [cmPages, cmNextPage, cmPrevPage, cmBeside]) or
+     (Screen <> scPanels) and (Cm in [cmMail, cmMusic, cmMusPlay, cmMusNext]) then begin Exec(Cm); Exit(True) end;
+  if (Screen <> scPanels) and (K = Ord('W')) and (M = kmCtrl) then begin ClosePage; Exit(True) end;
+  { closing one page after the other must not end the program by one key too many }
+  if (Cm = cmQuit) and (K = Ord('W')) and (Length(Pages) > 1) then begin Say('More is open: ' + CmdKey(cmPages) + ' shows it. ' + CmdKey(cmQuit) + ' quits.'); Exit(True) end;
   { help, size and theme work on every screen }
   if (Screen <> scPanels) and (K = kkF1) and (M = 0) then begin Exec(cmHelp); Exit(True) end;
   { on a page of a PDF it is the page that gets bigger, and so with a picture }
@@ -2128,7 +2190,7 @@ end;
 var
   Swallow: Boolean = False;    { the key just handled also types a character }
 
-procedure TApp.Event(const E: TEvent);
+procedure TApp.Handle(const E: TEvent);
 begin
   case E.Kind of
     evKey:
@@ -2152,7 +2214,6 @@ begin
     evDown: begin AltTap := False; MouseUsed := True; MX := E.X; MY := E.Y; MsDrag := -1; GdDrag := InRect(GdArea, E.X, E.Y); Click(E) end;
     evMove:
       begin
-        if (E.X = MX) and (E.Y = MY) then Exit;
         MouseUsed := True; MX := E.X; MY := E.Y; Dirty := True;
         if (E.Button = 1) and (Screen in [scEdit, scWrite]) and (Ov = ovNone) then ClickText(E.X, E.Y, True);
         if (Screen = scSheet) and (Ov = ovNone) and (E.Button = 1) and GdDrag then GdPress(E.X, E.Y, True);
@@ -2166,32 +2227,13 @@ begin
       begin
         AltTap := False; Mods := 0; Dirty := True;
         { other programs may have changed the folders meanwhile }
-        if (E.Key = 1) and (Screen = scPanels) and (Ov = ovNone) then Refresh;
+        if (E.Key = 1) and ((Screen = scPanels) or Beside) and (Ov = ovNone) then Refresh;
       end;
-    evClose:
-      if (Screen = scEdit) and Doc.Modified then
-        Confirm(cfCloseEdit, 'Save changes to ' + NameOf(Doc.Path) + '?', [], ['Save', 'Discard', 'Cancel'], False)
-      else if Job <> nil then
-        Confirm(cfQuitJob, 'Stop and quit?', ['Files already finished stay where they are.'],
-                ['Stop and quit', 'Keep going'], False)
-      else if (Screen = scPdf) and Pd.Modified then PdLeaveNow
-      else if (Screen = scPics) and Pict.Dirty then PxLeave(0)
-      else if (Screen = scWrite) and (DrTouched or Doc.Modified) and not DrBusy then WriteKey(kkEsc, 0)
-      else AskQuit;
+    evClose: AskQuit;
   end;
 end;
 
 { ---- settings ---------------------------------------------------------------- }
-
-procedure TApp.AskQuit;
-begin
-  if (Ml <> nil) and Ml.Writing then
-  begin
-    Confirm(cfQuitMail, 'Mail is still on its way', ['What has not reached the server yet would be lost.'], ['Quit now', 'Wait'], False);
-    Btn := 1;
-  end
-  else Quit := True;
-end;
 
 procedure TApp.LoadCfg;
 var
@@ -2204,6 +2246,7 @@ begin
   { a file next to the program makes the whole installation portable }
   CfgFile := JoinPath(ParentOf(ExePath), 'dn-gui.ini');
   if not Exists(CfgFile) then CfgFile := JoinPath(ConfigDir, 'gui.ini');
+  if CfgWant <> '' then CfgFile := CfgWant;
   if not Persist or not LoadBytes(CfgFile, 1024 * 1024, Raw) then Exit;
   while Raw <> '' do
   begin
@@ -2232,6 +2275,8 @@ begin
     else if K = 'volume' then MsLoud := EnsureRange(StrToIntDef(V, 100), 0, 100)
     else if K = 'musicorder' then MsOrder := TMusOrder(EnsureRange(StrToIntDef(V, 0), 0, Ord(High(TMusOrder))))
     else if K = 'command' then Push(ShHist, V)
+    else if K = 'open' then Push(Later, V)
+    else if K = 'front' then LaterFront := StrToIntDef(V, 0)
     else if (Length(K) = 5) and (Copy(K, 1, 4) = 'view') and (K[5] in ['0', '1']) and (Length(V) = 3) and
             (V[1] in ['0'..'3']) then
     begin
@@ -2244,7 +2289,7 @@ end;
 procedure TApp.SaveCfg;
 var
   O: RawByteString;
-  I: Integer;
+  I, J, N: Integer;
   Z: AnsiString;
   procedure Put(const K, V: AnsiString);
   begin
@@ -2268,6 +2313,16 @@ begin
   if MsOrder <> moOnce then Put('musicorder', IntToStr(Ord(MsOrder)));
   for I := 0 to High(Marks) do Put('bookmark', Marks[I]);
   for I := 0 to High(ShHist) do if I > High(ShHist) - 50 then Put('command', ShHist[I]);
+  N := 0; J := 0;
+  for I := 1 to High(Pages) do
+  begin
+    Z := PageNote(I);
+    if Z = '' then Continue;
+    Inc(N);
+    Put('open', Z);
+    if I = PgNow then J := N;
+  end;
+  if J > 0 then Put('front', IntToStr(J));
   if MakeDirs(ParentOf(CfgFile)) then SaveBytes(CfgFile, O);
 end;
 
@@ -2290,30 +2345,6 @@ end;
 
 { ---- running ------------------------------------------------------------------ }
 
-function TApp.Busy: Boolean;
-begin
-  Result := ((Job <> nil) and (Job.State <> jsAsk)) or FindOn or (Sh <> nil) or
-            (Lanes[tlTmsu].Q <> nil) or (Lanes[tlExif].Q <> nil) or (PvAsk <> 0) or (WbProc <> nil) or
-            ((Pd <> nil) and (not Pd.Idle or PdReady and ((PdMiss <> pwNone) or (PdLeftOver > 0) or PdSelAsk))) or
-            CodeBusy or (PvPdfAt <> 0) or ((PvPdf <> nil) and (PvBook = nil)) or ((Mu <> nil) and not Mu.Settled) or (MsNew <> nil) or ((Pict <> nil) and Pict.Busy) or
-            ((Ml <> nil) and (Ml.Busy or (MlStart and (Ov = ovNone) and (Screen = scMail))));
-end;
-
-procedure TApp.Tick;
-begin
-  if Job <> nil then JobTick;
-  if FindOn then FindTick;
-  if Sh <> nil then ShellTick;
-  if WbProc <> nil then WebTick;
-  if Pd <> nil then PdTick;
-  if (PvPdfAt <> 0) or (PvPdf <> nil) then PvPdfTick;
-  if Pict <> nil then PxTick;
-  if Mu <> nil then MusicTick;
-  CodeTick;
-  if Ml <> nil then MailTick;
-  LaneTick;
-end;
-
 procedure TApp.Loop;
 var
   E: TEvent;
@@ -2324,8 +2355,8 @@ begin
   begin
     if Dirty then Repaint;
     Fade := (Msg <> '') and not MsgBad;
-    if Busy then Wait := 4 else if Fade then Wait := 1000 else if Screen = scMail then Wait := 5000 else Wait := -1;
-    if (Pict <> nil) and (Pict.Wait >= 0) and ((Wait < 0) or (Wait > Pict.Wait)) then Wait := Pict.Wait;
+    if Busy then Wait := 4 else if Fade then Wait := 1000 else if KindOpen([scMail]) >= 0 then Wait := 5000 else Wait := -1;
+    Wait := Sleepy(Wait);
     if (Mu <> nil) and (Mu.Wait >= 0) and ((Wait < 0) or (Wait > Mu.Wait)) then Wait := Mu.Wait;
     if (MsNew <> nil) and ((Wait < 0) or (Wait > 20)) then Wait := 20;
     if Win.Next(E, Wait) then
@@ -2358,12 +2389,20 @@ function TApp.Dump: AnsiString;
 const
   SN: array[TScreen] of AnsiString = ('panels', 'view', 'edit', 'output', 'web', 'mail', 'write', 'pdf', 'sheet', 'picture', 'music');
   ON_: array[TOverlay] of AnsiString = ('none', 'menu', 'palette', 'prompt', 'confirm', 'places', 'help',
-                                        'job', 'ask', 'find', 'errors', 'tags', 'bytag', 'meta', 'boxes', 'account', 'heads');
+                                        'job', 'ask', 'find', 'errors', 'tags', 'bytag', 'meta', 'boxes', 'account', 'heads', 'pages');
 var
   I: Integer;
 begin
   Result := 'screen=' + SN[Screen] + #10'overlay=' + ON_[Ov] + #10'active=' + IntToStr(Act) +
-            #10'theme=' + T.Id + #10'message=' + Msg;
+            #10'theme=' + T.Id + #10'message=' + Msg + #10'panes=' + IntToStr(1 + Ord(Beside));
+  for I := 0 to High(Pages) do
+  begin
+    Result := Result + #10'opened=' + PageAt(I).Name_;
+    if PageAt(I).Unsaved then Result := Result + ' [changed]';
+    if I = PgNow then Result := Result + ' [here]'
+    else if Beside and (Pages[I] = Panes[1 - PaneNow]) then Result := Result + ' [beside]';
+    if (Ov = ovPages) and (I = List) then Result := Result + ' [chosen]';
+  end;
   for I := 0 to 1 do
   begin
     Result := Result + #10'path' + IntToStr(I) + '=' + P[I].Path + #10'marked' + IntToStr(I) + '=' +
@@ -2553,6 +2592,7 @@ begin
       'shot':
         begin
           Repaint;
+          C.Full;
           if not C.SavePng(A) then begin WriteLn('cannot write ', A); Exit(1) end;
         end;
       'pause':
@@ -2598,7 +2638,9 @@ var
 
 begin
   InitFonts;
-  HexPer := 16;
+  SetLength(Pages, 1);
+  Pages[0] := TPage.Create;
+  InFront := True; AbsX := -1; AbsY := -1;
   P[0] := TPanel.Create; P[1] := TPanel.Create;
   P[0].HistAt := -1; P[1].HistAt := -1;
   Zoom := 1; N := 0; HW := 1280; HH := 800; Sc := 1; From := -1; Th := '';
@@ -2617,6 +2659,7 @@ begin
     end
     else if A[I] = '--scale' then begin Val(Val_, Sc, Cd); if (Cd <> 0) or (Sc < 0.5) or (Sc > 4) then Sc := 1 end
     else if A[I] = '--theme' then Th := Val_
+    else if A[I] = '--settings' then begin CfgWant := FullPath(Val_, ''); Persist := True end
     else if A[I] = '--script' then begin From := I + 1; Break end
     else if N < 2 then begin Dirs[N] := FullPath(A[I], ''); Inc(N) end;
     Inc(I);
@@ -2646,10 +2689,12 @@ begin
   end;
   Msg := '';
   Dirty := True;
+  if (Later <> nil) and (N = 0) then Reopen(Later, LaterFront);
   if Headless then
   begin
     if From < 0 then Exit(0);
     Result := Script(A, From);
+    if CfgWant <> '' then SaveCfg;
   end
   else begin
     Loop;
@@ -2659,6 +2704,7 @@ begin
   Ml.Free;
   Bk.Free; Pd.Free; Pict.Free;
   PvBook.Free; PvPdf.Free; PvCd.Free; CdDoc.Free;
+  for I := 0 to High(Pages) do Pages[I].Free;
   Win.Free;
 end;
 
@@ -2687,7 +2733,7 @@ begin
       if ThemeIndex(V) < 0 then Exit('unknown theme "' + V + '". Use night, chart, classic or contrast');
       Inc(I);
     end
-    else if A[I] = '--scale' then Inc(I)
+    else if (A[I] = '--scale') or (A[I] = '--settings') then Inc(I)
     else if Copy(A[I], 1, 2) = '--' then Exit('unknown option ' + A[I])
     else begin
       Inc(N);

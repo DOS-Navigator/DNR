@@ -800,6 +800,108 @@ class Editor(Case):
         self.assertEqual(real.stat().st_mode & 0o777, 0o750)
 
 
+class Workspace(Case):
+    """Several things are open at the same time, alone or two side by side"""
+
+    def setUp(self):
+        super().setUp()
+        for n in ("one", "two", "three"):
+            (self.l / (n + ".txt")).write_bytes("".join("%s %d\n" % (n, i) for i in range(1, 201)).encode())
+
+    def test_a_file_stays_open(self):
+        d = self.gui("text:one", "f4", "text:Changed ", "ctrl+tab", "text:two", "f3", "pgdn")
+        self.assertEqual(d["opened"], ["Files", "one.txt [changed]", "two.txt [here]"])
+        d = self.gui("text:one", "f4", "text:Changed ", "ctrl+tab", "text:two", "f3", "ctrl+shift+tab", "ctrl+s")
+        self.assertEqual((d["screen"], d["modified"], d["column"]), (["edit"], ["0"], ["9"]))
+        self.assertTrue((self.l / "one.txt").read_text().startswith("Changed one 1\n"))
+
+    def test_closing_leads_back(self):
+        """Esc goes to what was used before, and the panels are always there"""
+        d = self.gui("text:one", "f3", "ctrl+tab", "text:two", "f3", "ctrl+shift+tab", "ctrl+tab", "esc")
+        self.assertEqual((d["screen"], d["opened"]), (["view"], ["Files", "one.txt [here]"]))
+        # one Ctrl+W too many does not end the program
+        d = self.gui("text:one", "f3", "ctrl+tab", "text:two", "f3", "ctrl+w", "ctrl+w")
+        self.assertEqual((d["screen"], d["opened"]), (["panels"], ["Files [here]", "one.txt"]))
+        self.assertIn("Alt+X quits", d["message"][0].replace("Opt", "Alt"))
+
+    def test_an_open_file_is_not_opened_twice(self):
+        d = self.gui("text:one", "f4", "text:X", "ctrl+tab", "text:one", "f4")
+        self.assertEqual((d["opened"], d["modified"]), (["Files", "one.txt [changed] [here]"], ["1"]))
+        # looked at first, then edited
+        d = self.gui("text:one", "f3", "ctrl+tab", "text:one", "f4")
+        self.assertEqual((d["opened"], d["screen"]), (["Files", "one.txt [here]"], ["edit"]))
+
+    def test_side_by_side(self):
+        d = self.gui("text:one", "f3", "alt+z")
+        self.assertEqual((d["panes"], d["opened"]), (["2"], ["Files [beside]", "one.txt [here]"]))
+        # what is opened from the panels appears beside them
+        d = self.gui("text:one", "f3", "alt+z", "ctrl+shift+tab", "text:two", "f3")
+        self.assertEqual(d["opened"], ["Files [beside]", "one.txt", "two.txt [here]"])
+        # one of them is closed: the other one keeps its place
+        d = self.gui("text:one", "f3", "alt+z", "ctrl+shift+tab", "text:two", "f3", "esc")
+        self.assertEqual((d["panes"], d["opened"]), (["2"], ["Files [beside]", "one.txt [here]"]))
+        d = self.gui("text:one", "f3", "alt+z", "esc")
+        self.assertEqual((d["panes"], d["opened"]), (["1"], ["Files [here]"]))
+        d = self.gui("alt+z")
+        self.assertEqual(d["panes"], ["1"])
+        self.assertIn("Open something first", d["message"][0])
+
+    def test_the_mouse_goes_to_the_other_part(self):
+        two = ("text:one", "f3", "ctrl+tab", "text:two", "f3", "alt+0", "up", "alt+z")
+        d = self.gui(*two)
+        self.assertEqual(d["opened"], ["Files", "one.txt [beside]", "two.txt [here]"])
+        # one is on the left, and a click is meant for the text it hits
+        d = self.gui(*two, "click:200:400")
+        self.assertEqual((d["opened"], d["file"]), (["Files", "one.txt [here]", "two.txt [beside]"], [str(self.l / "one.txt")]))
+        d = self.gui(*two, "click:60:18")
+        self.assertEqual((d["screen"], d["opened"][0]), (["panels"], "Files [here]"))
+
+    def test_the_list(self):
+        d = self.gui("text:one", "f3", "ctrl+tab", "text:two", "f3", "alt+0", "up")
+        self.assertEqual((d["overlay"], d["opened"]), (["pages"], ["Files", "one.txt [chosen]", "two.txt [here]"]))
+        d = self.gui("text:one", "f3", "ctrl+tab", "text:two", "f3", "alt+0", "up", "f8")
+        self.assertEqual((d["overlay"], d["opened"]), (["pages"], ["Files", "two.txt [here] [chosen]"]))
+        d = self.gui("text:one", "f3", "ctrl+tab", "text:two", "f3", "alt+0", "home", "up", "enter")
+        self.assertEqual(d["overlay"], ["none"])
+
+    def leave(self, *steps):
+        """The program ends before the state can be written, or asks something"""
+        return subprocess.run([str(DN), "--gui", "--headless", "1280x800", str(self.l), str(self.r), "--script", *steps, "dump"],
+                              capture_output=True, cwd=self.tmp, timeout=90).stdout.decode("utf-8", "replace")
+
+    def test_nothing_unsaved_is_lost(self):
+        start = ("text:one", "f4", "text:A", "ctrl+tab", "text:two", "f4", "text:B", "ctrl+tab", "ctrl+tab")
+        out = self.leave("ctrl+tab", *start, "ctrl+tab", "ctrl+tab", "alt+x")
+        self.assertIn("asks=Save changes to two.txt?", out)
+        # one after the other, and then it ends
+        self.assertEqual(self.leave("text:one", "f4", "text:A", "ctrl+tab", "text:two", "f4", "text:B", "ctrl+tab", "alt+x", "enter", "enter"), "")
+        self.assertTrue((self.l / "one.txt").read_text().startswith("Aone"))
+        self.assertTrue((self.l / "two.txt").read_text().startswith("Btwo"))
+        # Cancel keeps everything as it is
+        out = self.leave("text:three", "f4", "text:C", "ctrl+tab", "alt+x", "esc")
+        self.assertIn("opened=three.txt [changed] [here]", out)
+        self.assertIn("overlay=none", out)
+
+    def test_it_opens_where_one_left_off(self):
+        ini = str(self.tmp / "gui.ini")
+        run = lambda *a: subprocess.run([str(DN), "--gui", "--headless", "1280x800", "--settings", ini, *a], capture_output=True, cwd=self.tmp,
+                                        timeout=90).stdout.decode("utf-8", "replace")
+        run(str(self.l), str(self.r), "--script", "text:one", "f3", "pgdn", "ctrl+tab", "text:two", "f4", "down", "down", "ctrl+tab", "ctrl+tab")
+        (self.l / "three.txt").unlink()
+        out = run("--script", "dump")
+        self.assertIn("opened=Files\nopened=one.txt [here]\nopened=two.txt\n", out.replace("\r", ""))
+        self.assertNotIn("\ntop=1\n", out.replace("\r", ""))
+        # a file that is gone is left out, and folders on the command line begin afresh
+        (self.l / "one.txt").unlink()
+        self.assertIn("opened=Files [here]\nopened=two.txt\n", run("--script", "dump").replace("\r", ""))
+        self.assertNotIn("two.txt", run(str(self.r), "--script", "dump"))
+
+    def test_every_size_and_theme(self):
+        """Two of everything fit in small and high windows as well"""
+        for size in ("700x500", "600x1000", "2560x1440"):
+            d = self.gui("text:one", "f4", "alt+z", "ctrl+f9", "ctrl+tab", "ctrl+f9", "alt+0", "esc", "f10", "esc", size=size)
+            self.assertEqual((d["panes"], len(d["opened"])), (["2"], 2))
+
 class Rendering(Case):
     def shot(self, *steps, **kw):
         f = self.tmp / "s.png"

@@ -424,11 +424,11 @@ begin
   if LastFrame = nil then Exit;
   FillChar(B, SizeOf(B), 0);
   B.bmiHeader.biSize := SizeOf(B.bmiHeader);
-  B.bmiHeader.biWidth := LastFrame.W;
-  B.bmiHeader.biHeight := -LastFrame.H;
+  B.bmiHeader.biWidth := LastFrame.FW;
+  B.bmiHeader.biHeight := -LastFrame.FH;
   B.bmiHeader.biPlanes := 1;
   B.bmiHeader.biBitCount := 32;
-  SetDIBitsToDevice(DC, 0, 0, LastFrame.W, LastFrame.H, 0, 0, 0, LastFrame.H,
+  SetDIBitsToDevice(DC, 0, 0, LastFrame.FW, LastFrame.FH, 0, 0, 0, LastFrame.FH,
                     @LastFrame.Pix[0], B, DIB_RGB_COLORS);
 end;
 

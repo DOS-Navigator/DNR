@@ -28,13 +28,17 @@ type
 
   TCanvas = class
   private
-    CX0, CY0, CX1, CY1: Integer;
+    CX0, CY0, CX1, CY1, Org: Integer;    { Org: where the used part begins in Pix }
     procedure Span(X0, X1, Y: Integer; C: TColor);
     procedure MaskAt(const M: TMask; MW, MH, X, Y: Integer; C: TColor);
   public
-    W, H: Integer;
+    W, H: Integer;                       { of the part that is used, see View }
+    FW, FH: Integer;                     { of everything }
     Pix: array of LongWord;
     procedure Resize(AW, AH: Integer);
+    { From now on only R exists, with its own corner at 0, 0 }
+    procedure View(const R: TRect);
+    procedure Full;
     procedure Clip(const R: TRect);
     procedure NoClip;
     procedure Fill(X, Y, AW, AH: Integer; C: TColor);
@@ -155,8 +159,22 @@ procedure TCanvas.Resize(AW, AH: Integer);
 begin
   if AW < 1 then AW := 1;
   if AH < 1 then AH := 1;
-  W := AW; H := AH;
-  SetLength(Pix, W * H);
+  FW := AW; FH := AH;
+  SetLength(Pix, FW * FH);
+  Full;
+end;
+
+procedure TCanvas.Full;
+begin
+  Org := 0; W := FW; H := FH;
+  NoClip;
+end;
+
+procedure TCanvas.View(const R: TRect);
+begin
+  Full;
+  if (R.W <= 0) or (R.H <= 0) or (R.X < 0) or (R.Y < 0) or (R.X + R.W > FW) or (R.Y + R.H > FH) then Exit;
+  Org := R.Y * FW + R.X; W := R.W; H := R.H;
   NoClip;
 end;
 
@@ -184,8 +202,8 @@ begin
   if X1 > CX1 then X1 := CX1;
   if X1 <= X0 then Exit;
   A := C shr 24;
-  if A = 255 then FillDWord(Pix[Y * W + X0], X1 - X0, C)
-  else for I := Y * W + X0 to Y * W + X1 - 1 do Blend(Pix[I], C, A);
+  if A = 255 then FillDWord(Pix[Org + Y * FW + X0], X1 - X0, C)
+  else for I := Org + Y * FW + X0 to Org + Y * FW + X1 - 1 do Blend(Pix[I], C, A);
 end;
 
 procedure TCanvas.Picture(const Src: array of LongWord; SW, SH, X, Y, AW, AH: Integer);
@@ -201,7 +219,7 @@ begin
   for J := Y to Y + AH - 1 do
   begin
     if (J < CY0) or (J >= CY1) then Continue;
-    D := @Pix[J * W + X0];
+    D := @Pix[Org + J * FW + X0];
     if (AW = SW) and (AH = SH) then
     begin
       Move(Src[(J - Y) * SW + X0 - X], D^, (X1 - X0) * 4);
@@ -242,7 +260,7 @@ begin
             Inc(R, (P shr 16) and 255); Inc(G, (P shr 8) and 255); Inc(B, P and 255);
             Inc(N);
           end;
-      Pix[(Y + J) * W + X + I] := $FF000000 or LongWord(R div N) shl 16 or LongWord(G div N) shl 8 or LongWord(B div N);
+      Pix[Org + (Y + J) * FW + X + I] := $FF000000 or LongWord(R div N) shl 16 or LongWord(G div N) shl 8 or LongWord(B div N);
     end;
   end;
 end;
@@ -301,7 +319,7 @@ begin
         D := 0.5 - BoxDist(YY + 0.5, Y + J + 0.5, X + AW / 2, Y + AH / 2, AW / 2, AH / 2, R);
         if D <= 0 then Continue;
         if D > 1 then D := 1;
-        Blend(Pix[(Y + J) * W + YY], C, System.Round(A * D));
+        Blend(Pix[Org + (Y + J) * FW + YY], C, System.Round(A * D));
       end;
     Span(X + RI, X + AW - RI, Y + J, C);
   end;
@@ -320,7 +338,7 @@ var
     D := 0.5 + Thick / 2 - Abs(D + Thick / 2);
     if D <= 0 then Exit;
     if D > 1 then D := 1;
-    Blend(Pix[PY * W + PX], C, System.Round(A * D));
+    Blend(Pix[Org + PY * FW + PX], C, System.Round(A * D));
   end;
 
 begin
@@ -360,7 +378,7 @@ begin
                         AW / 2, AH / 2, R) + Blur * 0.25) / (Blur * 1.25);
       if D <= 0 then Continue;
       if D > 1 then D := 1;
-      Blend(Pix[J * W + I], $FF000000, System.Round(Alpha * D * D * (3 - 2 * D)));
+      Blend(Pix[Org + J * FW + I], $FF000000, System.Round(Alpha * D * D * (3 - 2 * D)));
     end;
   end;
 end;
@@ -398,7 +416,7 @@ begin
       D := 0.5 + Thick / 2 - Sqrt(SegDist(I + 0.5, J + 0.5, X0, Y0, X1, Y1));
       if D <= 0 then Continue;
       if D > 1 then D := 1;
-      Blend(Pix[J * W + I], C, System.Round(A * D));
+      Blend(Pix[Org + J * FW + I], C, System.Round(A * D));
     end;
 end;
 
@@ -418,7 +436,7 @@ begin
   LR := ToLin[(C shr 16) and 255]; LG := ToLin[(C shr 8) and 255]; LB := ToLin[C and 255];
   for J := J0 to J1 - 1 do
   begin
-    P := @Pix[(Y + J) * W + X + I0];
+    P := @Pix[Org + (Y + J) * FW + X + I0];
     for I := I0 to I1 - 1 do
     begin
       A := M[J * MW + I];
@@ -807,7 +825,7 @@ begin
     D[O] := 0; Inc(O);
     for I := 0 to W - 1 do
     begin
-      C := Pix[J * W + I];
+      C := Pix[Org + J * FW + I];
       D[O] := (C shr 16) and 255; D[O + 1] := (C shr 8) and 255; D[O + 2] := C and 255;
       Inc(O, 3);
     end;

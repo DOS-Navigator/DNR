@@ -15,8 +15,12 @@ const
 procedure TApp.OpenMail;
 begin
   if ToolPath(tlMail) = '' then begin Say(ToolMissing(tlMail), True); Exit end;
-  if Screen <> scMail then MlBack := Screen;
-  Screen := scMail;
+  if not GoKind([scMail, scWrite]) then
+  begin
+    GoHome;
+    MlBack := Screen;
+    Screen := scMail;
+  end;
   Msg := ''; MsgBad := False;
   if Ml = nil then
   begin
@@ -486,6 +490,8 @@ begin
   end;
   { a message comes from outside, so it must not open files of this computer }
   if not WebMayGo('https:', U) then begin Say('Links of this kind do not work here: ' + U, True); Exit end;
+  { a page of its own: the message stays open }
+  GoHome;
   WebGo(U, -1);
 end;
 

@@ -153,7 +153,7 @@ begin
         TxtR(faMono, fs - 1.5, X - Cell * 1.5, Y + D(14.5), Num, TColor(K));
       end;
       DrawCode(X, Y + D(14.5), LeftCol, VCols, DC.Lines[L], Sp, T.Text);
-      if Caret and (L = DC.CY) and (Ov = ovNone) then
+      if Caret and (L = DC.CY) and (Ov = ovNone) and InFront then
       begin
         A := ColOf(DC.Lines[L], DC.CX) - LeftCol;
         if (A >= 0) and (A <= VCols) then C.Fill(X + A * Cell - D(1), Y + D(1), D(2), LH - D(2), T.Accent);
@@ -487,7 +487,7 @@ begin
     Exit;
   end;
   ShCmd := X; ShTail := ''; ShLines := nil; ShCount := 0; ShTop := 0; ShFollow := True; ShCode := 0;
-  Screen := scOutput;
+  if not GoKind([scOutput]) then Screen := scOutput;
   Msg := '';
 end;
 

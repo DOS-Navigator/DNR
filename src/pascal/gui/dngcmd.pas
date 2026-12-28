@@ -21,7 +21,8 @@ type
     cmSwap, cmMirror,
     cmPalette, cmFind, cmByTag, cmTags, cmMeta, cmWeb, cmMail, cmMailTo, cmMusic, cmMusPlay, cmMusNext, cmShell, cmOutput, cmRefresh,
     cmBrief, cmHidden, cmFilter, cmSortName, cmSortExt, cmSortSize, cmSortTime,
-    cmTheme, cmBigger, cmSmaller, cmNormalSize);
+    cmTheme, cmBigger, cmSmaller, cmNormalSize,
+    cmPages, cmNextPage, cmPrevPage, cmBeside);
 
   TCmdInfo = record
     Title: AnsiString;           { imperative, sentence case }
@@ -109,7 +110,11 @@ const
     (Title: 'Next colour theme'; Bar: 'Theme'; Key: kkF9; Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'color dark light appearance contrast'),
     (Title: 'Larger text'; Bar: 'Larger'; Key: Ord('='); Mods: kmCtrl; Key2: kkPlus; Mods2: kmCtrl; Words: 'zoom in bigger scale'),
     (Title: 'Smaller text'; Bar: 'Smaller'; Key: Ord('-'); Mods: kmCtrl; Key2: kkMinus; Mods2: kmCtrl; Words: 'zoom out scale'),
-    (Title: 'Normal text size'; Bar: 'Normal'; Key: Ord('0'); Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'zoom reset scale')
+    (Title: 'Normal text size'; Bar: 'Normal'; Key: Ord('0'); Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'zoom reset scale'),
+    (Title: 'Show what is open'; Bar: 'Open now'; Key: Ord('0'); Mods: kmAlt; Key2: 0; Mods2: 0; Words: 'windows pages tabs list switch workspace'),
+    (Title: 'Next open page'; Bar: 'Next'; Key: kkTab; Mods: kmCtrl; Key2: kkPgDn; Mods2: kmCtrl; Words: 'window tab switch workspace'),
+    (Title: 'Previous open page'; Bar: 'Previous'; Key: kkTab; Mods: kmCtrl + kmShift; Key2: kkPgUp; Mods2: kmCtrl; Words: 'window tab switch workspace'),
+    (Title: 'Two pages side by side'; Bar: 'Beside'; Key: Ord('Z'); Mods: kmAlt; Key2: 0; Mods2: 0; Words: 'split tile window beside zoom workspace')
   );
 
   Menus: array[0..4] of TMenu = (
@@ -120,7 +125,7 @@ const
     (Title: 'Go'; Items: (cmPlacesL, cmPlacesR, cmGoto, cmBookmark, cmNone, cmUp, cmBack, cmForward,
                           cmRoot, cmHome, cmNone, cmSwitch, cmSwap, cmMirror, cmNone, cmNone, cmNone); Count: 14),
     (Title: 'View'; Items: (cmPreview, cmBrief, cmHidden, cmFilter, cmNone, cmSortName, cmSortExt, cmSortSize,
-                            cmSortTime, cmNone, cmTheme, cmBigger, cmSmaller, cmNormalSize, cmNone, cmNone, cmNone); Count: 14),
+                            cmSortTime, cmNone, cmTheme, cmBigger, cmSmaller, cmNormalSize, cmNone, cmPages, cmBeside); Count: 17),
     (Title: 'Tools'; Items: (cmPalette, cmFind, cmNone, cmMail, cmMailTo, cmWeb, cmMusic, cmTags, cmByTag, cmMeta, cmNone, cmDirSize,
                              cmShell, cmOutput, cmRefresh, cmNone, cmHelp); Count: 17)
   );
