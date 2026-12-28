@@ -240,7 +240,7 @@ MENU dlgEditorMenu
       MenuItem '~D~efinitions...', 'Alt-F1', kbNoKey, cmCodeList, hcedSearch,
     END
  SubMenu '~P~aragraph', hcedParagraph,
-      MenuItem '~J~ustify', 'Alt-J', kbAltJ, cmFJustify, hcedParagraph,
+      MenuItem '~J~ustify', 'Ctrl-B J', kbNoKey, cmFJustify, hcedParagraph,
       MenuItem '~R~ight', 'Alt-R', kbAltR, cmFRight, hcedParagraph,
       MenuItem '~L~eft', 'Alt-L', kbAltL, cmFLeft, hcedParagraph,
       MenuItem '~C~enter', 'Alt-C', kbAltC, cmFCenter, hcedParagraph,
@@ -409,9 +409,7 @@ MENU dlgMainMenu
     MenuItem 'Send files by mail...', '', kbNoKey, cmMailFiles, hcUtilMenu,
     MenuItem '~W~eb page...', 'Ctrl-F12', kbCtrlF12, cmWebPage, hcUtilMenu,
     MenuItem 'Te~r~minal', 'Alt-J', kbAltJ, cmTerminal, hcUtilMenu,
-    MenuItem 'Navigator ~L~ink', 'Alt-F11', kbAltF11, cmNavyLink, hcUtilMenu,
-    MenuItem 'Manual di~a~l...', 'Alt-A', kbAltA, cmUndial, hcUtilMenu,
-    MenuItem 'Di~s~connect', 'Alt-H', kbNoKey, cmHangUp, hcUtilMenu,
+    MenuItem '~N~ew terminal', '', kbNoKey, cmNewTerminal, hcUtilMenu,
     MenuLine
     MenuItem 'Edi~t~ DOS Environment', '', kbNoKey, cmEnvEdit, hcUtilMenu,
     MenuItem '~U~ser menu', 'F2', kbF2, cmUserMenu, hcUtilMenu,
@@ -792,7 +790,7 @@ STATUSLINE
      StatusItem '~F10~ Menu', kbF10, cmMenu,
      StatusItem '-~BkSp~ Undo', kbAltBack, cmUndo,
      StatusItem '-~F7~ Rev. Search', kbAltF7, cmReverseSearch,
-     StatusItem '-~J~ Justify', kbAltJ, cmFJustify,
+     StatusItem '-~J~ Terminal', kbAltJ, cmTerminal,
      StatusItem '-~C~ Center',  kbAltC, cmFCenter,
      StatusItem '-~L~ Left', kbAltL, cmFLeft,
      StatusItem '-~R~ Right', kbAltR, cmFRight,
@@ -820,32 +818,18 @@ STATUSLINE
      StatusItem '', kbF9, cmNext,
      StatusItem '', kbShiftF9, cmPrev,
   StatusDef hcTerminal, hcTerminal,
-     StatusItem '~F1~ Help', kbF1, cmHelp,
-     StatusItem '~F2~ Send Text', kbF2, cmTermWrite,
-     StatusItem '~F3~ Capture', kbF3, cmTermLog,
-     StatusItem '~F4~ Send Break', kbF4, cmSendModemBreak,
-     StatusItem '~PgDn~ Receive', kbPgDn, cmReceiveFile,
-     StatusItem '~PgUp~ Send', kbPgUp, cmSendFile,
-     StatusItem '-~B~ ScrollBack', kbAltB, cmScrollBack,
-     StatusItem '-~I~ Init Modem', kbAltI, cmSendInitModem,
-     StatusItem '-~H~ Disconnect', kbAltH, cmHangUp,
-     StatusItem '-~V~ Local Echo', kbAltV, cmTermVisible,
-     StatusItem '~F10~ Menu', kbF10, cmMenu,
-     StatusItem '+~Ins~ Grab', kbCtrlIns, cmSave,
-     StatusItem '+~F3~ New Manager', kbCtrlF3, cmCreatePanel,
-     StatusItem '+~F4~ Close', kbCtrlF4, cmClose,
-     StatusItem '+~F6~ Calc', kbCtrlF6, cmCalculator,
-     StatusItem '+~F9~ Setup', kbCtrlF9, cmShowMemo,
-     StatusItem ':~Ins~ Paste', kbShiftIns, cmOpen,
-     StatusItem ':~F3~ Phones', kbShiftF3, cmPhoneBook,
-     StatusItem ':~F4~ Edit...', kbShiftF4, cmXEditFile,
-     StatusItem ':~F6~ Reanimate', kbShiftF6, cmReanimator,
-     StatusItem ':~F7~ Format', kbShiftF7, cmFormatDisk,
-     StatusItem ':~F10~ Video', kbShiftF10, cmChangeMode,
+     StatusItem '-~J~ Panels', kbAltJ, cmTerminal,
+     StatusItem '-~0~ Windows', kbAlt0, cmWindowManager,
      StatusItem '-~Z~ Zoom', kbAltZ, cmZoom,
-     StatusItem '-~X~ Quit', kbAltX, cmQuit,
-     StatusItem '', kbF9, cmNext,
-     StatusItem '', kbShiftF9, cmPrev,
+     StatusItem '+~F4~ Close', kbCtrlF4, cmClose,
+     StatusItem '+~F5~ Move', kbCtrlF5, cmResize,
+     StatusItem '~Alt-J~ Panels', kbNoKey, cmTerminal,
+     StatusItem '~Alt-0~ Windows', kbNoKey, cmWindowManager,
+     StatusItem '~Alt-Z~ Zoom', kbNoKey, cmZoom,
+     StatusItem '~Shift-PgUp~ Look back', kbNoKey, cmTermBack,
+     StatusItem '~Shift-Ins~ Paste', kbNoKey, cmTermPaste,
+     StatusItem '~Ctrl-F4~ Close', kbNoKey, cmClose,
+
   StatusDef hcWinMan, hcWinMan,
      StatusItem '~F1~ Help', kbF1, cmHelp,
      StatusItem '', kbCtrlF5, cmResize,
@@ -2651,7 +2635,7 @@ EDITOR COMMANDS
     COMMAND       cmBlockWrite,   0,             0,     ^K^W,     #0#0
     COMMAND       cmSwitchIns,    kbIns,         0,     ^V,       #0#0
     COMMAND       cmSwitchBlock,  0,             0,     ^B^V,     #0#0
-    COMMAND       cmFJustify,     kbAltJ,        0,     ^B^J,     #0#0
+    COMMAND       cmFJustify,     0,             0,     ^B^J,     #0#0
     COMMAND       cmFRight,       kbAltR,        0,     ^B^R,     #0#0
     COMMAND       cmFLeft,        kbAltL,        0,     ^B^L,     #0#0
     COMMAND       cmFCenter,      kbAltC,        0,     ^B^C,     #0#0

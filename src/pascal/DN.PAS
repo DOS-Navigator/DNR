@@ -111,7 +111,7 @@ uses
      DNFormat,
      Format,
 {$IFNDEF CPUI8086}
-      MusView, CodeView, ToolWin,
+      MusView, CodeView, ToolWin, TermView, DnPlat,
 {$ENDIF}
 
 {$ifdef CdPlayer}
@@ -844,6 +844,8 @@ begin
      cmEnvEdit: ;
      { without a panel }
      cmMusic: begin ClearEvent(Event); CM_Music(nil) end;
+     cmTerminal: begin ClearEvent(Event); CM_Terminal(PlatKeyShift and 3 <> 0) end;
+     cmNewTerminal: begin ClearEvent(Event); CM_Terminal(True) end;
 {$ENDIF}
      else
      {

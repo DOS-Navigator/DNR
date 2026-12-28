@@ -51,8 +51,10 @@ var
     and 0 with every other key. PlatLetterKey is the code that this key has got }
   PlatLetter: LongWord = 0;
   PlatLetterKey: Word = 0;
+  PlatKeyShift: Byte = 0;               { what was held with the last key; PlatGetShiftState is about now }
 
 const
+  PlatWheel = $110001;                  { PlatLetter, when an arrow key was the wheel of the mouse }
   PlatPicAttr = $07;
   PlatNoColour = $FFFFFFFF;             { those of the cell }
   platBold = 1; platDim = 2; platItalic = 4; platUnder = 8; platStrike = 16;
@@ -283,6 +285,16 @@ begin
   end;
 end;
 
+{ The wheel: arrow keys for the parts that know nothing else }
+procedure EnqueueWheel(Up: Boolean);
+var
+  N: Integer;
+begin
+  N := KeyCount;
+  if Up then EnqueueKey($4800, 0) else EnqueueKey($5000, 0);
+  if KeyCount > N then KeyQ[(KeyTail + EventQueueCap - 1) mod EventQueueCap].Letter := PlatWheel;
+end;
+
 procedure PlatReturnKey(KeyCode: Word; Shift: Byte);
 begin
   if (KeyCode = 0) or (KeyCount >= EventQueueCap) then Exit;
@@ -317,6 +329,7 @@ begin
   end;
   KeyCode := KeyQ[KeyHead].KeyCode;
   Shift := KeyQ[KeyHead].Shift;
+    PlatKeyShift := Shift;
   U := KeyQ[KeyHead].Letter;
   KeyHead := (KeyHead + 1) mod EventQueueCap;
   Dec(KeyCount);
@@ -1376,10 +1389,7 @@ begin
 
           if (Rec.Event.MouseEvent.dwEventFlags and MOUSE_WHEELED) <> 0 then
           begin
-            if SmallInt(HiWord(Rec.Event.MouseEvent.dwButtonState)) > 0 then
-              EnqueueKey($4800, 0)  { Up }
-            else
-              EnqueueKey($5000, 0); { Down }
+            EnqueueWheel(SmallInt(HiWord(Rec.Event.MouseEvent.dwButtonState)) > 0);
           end
           else if NewBtns <> CurMouseBtns then
           begin
@@ -2309,8 +2319,7 @@ begin
   { Wheel events }
   if (BtnCode and 64) <> 0 then
   begin
-    if (BtnCode and 3) = 0 then EnqueueKey($4800, 0)
-    else EnqueueKey($5000, 0);
+    EnqueueWheel((BtnCode and 3) = 0);
     Exit;
   end;
 
@@ -2493,7 +2502,8 @@ begin
         if KC <> 0 then
         begin
           CurShiftState := platAltShift;
-          EnqueueKey(KC, platAltShift);
+          if Chr(B2) in ['A'..'Z'] then CurShiftState := platAltShift or 2;
+          EnqueueKey(KC, CurShiftState);
         end;
       end;
       Continue;

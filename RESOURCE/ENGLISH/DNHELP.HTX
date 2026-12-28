@@ -298,10 +298,8 @@ This menu offers you various functions for working with disks.
   {Open spreadsheet  :SpreadSheet} - Create/open spreadsheet
   {Music             :Music} - Plays the songs of the panel.
 
-  {Terminal          :Terminal} - Open terminal window.
-  {Navigator Link    :NavyLink} - Run serial port link
-  {Manual Dial       :ManualDial} - Dial a phonenumber.
-  {Disconnect        :_} - Modem goes on hook and cancels dialing
+  {Terminal          :Terminal} - The shell of your system in a window.
+  {New terminal      :Terminal} - One more of them.
                            of telephone number.
 
   {User Menu         :UserMenu} - Show user menu, if there is no local
@@ -1593,29 +1591,32 @@ accordance with finding of files.
 .topic Terminal
 .title Terminal
 
-The terminal supports emulation of the ANSI and AVATAR standards.
+Your shell in a window of the desktop. It starts in the folder of the
+panel, and programs that use the whole screen or the mouse work in it.
 
-Supported file transfer protocols are: XModem, YModem, ZModem, Kermit -
-They work in background mode.
+ Alt-J  leads to the terminal, and from there back to the panels.
+        What runs in it goes on meanwhile. A new one: menu Utilities.
 
-The terminal works in background mode.
+Almost every key belongs to the shell. These belong to the windows:
 
-The use {is possible using of telephone book :Phone} and
-auto redial from it.
+ Alt-0             The list of all windows
+ Alt-Tab, Ctrl-Tab The next window, the one before
+ Alt-Z             All of the desktop, or a part of it
+ Ctrl-F5           Move the window or change its size
+ Ctrl-F4           Close it. "exit" does the same
 
-The following operations on keys are possible:
+ Shift-PgUp, Shift-PgDn, Shift-Home, Shift-End
+                   Show what has scrolled away. The wheel does it too
+ Mouse             Chooses text, a double click a word. With Shift
+                   also where a program has the mouse
+ Ctrl-Ins, or Ctrl-C after choosing, or the right button
+                   Copies what is chosen
+ Shift-Ins, on Windows also Ctrl-V, or the right button
+                   Pastes
 
- F2 -     The record in file
-
- F3 -     The definition LOG-file
-
- Alt-V - Toggle local echo on or off
-
- Alt-R - Receive a file
-
- Alt-S - Send a file
-
-Configuration see {Communication:Communication}
+Which shell it is: the environment variable DNR_SHELL, or the line
+shell= in the settings of the window version. Otherwise PowerShell or
+the command prompt on Windows, and your login shell elsewhere.
 
 .topic ArcSetup
 .title Installation of achiever

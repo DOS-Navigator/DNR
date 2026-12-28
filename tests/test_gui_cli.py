@@ -2612,6 +2612,129 @@ class TuiLetters(Tui):
         s.until(lambda: s.shows("\u043f\u0440\u0438\u0432\u0435\u0442 \u03ba\u03cc\u03c3\u03bc\u03bf\u03c2"))
 
 
+class TuiTerminal(Tui):
+    """A shell in a window of the terminal interface. tests/terminal.py plays it"""
+
+    J = "\x1bj"
+
+    def shell(self, what):
+        p = mock.patch.dict(os.environ, {"DNR_SHELL": '"%s" "%s" %s' % (sys.executable, ROOT / "tests" / "terminal.py", what)})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def term(self, what, *words):
+        self.shell(what)
+        s = self.start()
+        s.send(self.J)
+        s.until(lambda: s.shows(*words))
+        return s
+
+    def test_there_and_back(self):
+        s = self.term("ask", "ask>")
+        s.send("later job\r")
+        s.send(self.J)
+        s.until(lambda: s.shows("F10", "plain") and not s.shows("ask>"))
+        s.drain(1.2, 3)
+        s.send(self.J)
+        s.until(lambda: s.shows("done job"))
+        s.send("\x1b0")
+        s.until(lambda: s.shows("Window", "File Manager"))
+        s.send("\x1b")
+        s.send(self.J)
+        s.until(lambda: s.shows("F10", "plain"))
+        self.assertTrue(s.close(), "Alt-X does not lead out")
+        # it is there again the next time, as a new shell
+        s = Terminal(self.exe, self.t)
+        self.addCleanup(s.close)
+        s.until(lambda: s.shows("F10", "plain"))
+        s.send(self.J)
+        s.until(lambda: s.shows("ask>") and not s.shows("done job"))
+        s.send(self.J)
+
+    def test_leaving_the_shell(self):
+        with mock.patch.dict(os.environ, {"DNR_SHELL": "cmd.exe" if WIN else "/bin/sh"}):
+            s = self.start()
+            s.send(self.J)
+            s.until(lambda: s.shows("Alt-J", "Panels", "t>" if WIN else "$") or not WIN and s.shows("#"))
+            s.send("echo 1 > made.txt\r")
+            s.drain(0.6)
+            s.send("exit\r")
+            s.until(lambda: s.shows("F10", "plain", "made"))
+
+    def test_what_programs_write(self):
+        s = self.term("show", "ready", "red       |", "\u6f22\u5b57 \u20ac", "    at 5,8", "A title")
+        self.assertIn("38;2;1;200;3", s.raw.replace("48;", "38;"))
+        s.send("\r")
+        s.until(lambda: s.shows("other screen", "second") and not s.shows("ready"))
+        s.send("\r")
+        s.until(lambda: s.shows("ready", "plain"))
+        s.send(self.J)
+
+    def test_looking_back(self):
+        s = self.term("ask", "ask>")
+        s.send("count 100\r")
+        s.until(lambda: s.shows("row 100"))
+        s.send("\x1b[5;2~")
+        s.until(lambda: s.shows("row 60") and not s.shows("row 100"))
+        s.send("now\r")
+        s.until(lambda: s.shows("row 100", "got [now]"))
+        s.send(self.J)
+
+    def test_the_size_follows_the_window(self):
+        s = self.term("ask", "ask>")
+        s.send("size\r")
+        s.until(lambda: s.shows("size 98 x 26"))
+        s.send("\x1bz")
+        s.until(lambda: s.shows("ask>", "plain"))
+        s.send("size\r")
+        s.until(lambda: re.search(r"size 7\d x 2\d", str(s.screen)))
+        s.send(self.J)
+
+    def test_ending_it(self):
+        pid = self.tmp / "pid"
+        s = self.term('child "%s"' % pid, "ask>")
+        s.drain(1.2, 3)
+        s.send("\x1b[1;5S")
+        s.until("End it?")
+        s.send("n")
+        s.until(lambda: s.shows("ask>") and not s.shows("End it?"))
+        self.assertTrue(alive(int(pid.read_text())))
+        s.send("\x1b[1;5S")
+        s.until("End it?")
+        s.send("y")
+        s.until(lambda: s.shows("F10", "plain") and not s.shows("ask>"))
+        s.drain(0.5)
+        self.assertFalse(alive(int(pid.read_text())))
+
+    def test_one_that_does_not_start(self):
+        s = self.term("fail", "no luck", "Ended with code")
+        s.send("\r")
+        s.drain(1)
+        s.until(lambda: s.shows("no luck", "Ended with code"))
+        s.send("\x1b")
+        s.until(lambda: s.shows("F10", "plain") and not s.shows("no luck"))
+
+    @unittest.skipIf(WIN, "Windows gives programs keys and not bytes, and the clipboard belongs to the user")
+    def test_keys_mouse_and_clipboard(self):
+        s = self.term("keys", "keys")
+        want = {"\x1b[A": "1b5b41", "\x1b[3~": "1b5b337e", "\x1bOP": "1b4f50", "\x1b[15~": "1b5b31357e", "\x17": "17", "\t": "09",
+                "\x1b[1;5D": "1b5b313b3544", "\x1bx": "1b78", "\x7f": "7f", "\r": "0d", "\x03": "03", "\u00e9": "c3a9", "\u0634": "d8b4"}
+        for i, (k, v) in enumerate(want.items(), 1):
+            s.send(k)
+            s.until(lambda: s.shows("%d %s" % (i, v)))
+        s.send(self.J)
+        s.until(lambda: s.shows("F10", "plain"))
+        s.close()
+        s = self.term("ask", "ask>")
+        s.send("first second\r")
+        s.until(lambda: s.shows("got [first second]"))
+        s.send("\x1b[<0;9;2M\x1b[<0;9;2m\x1b[<0;9;2M\x1b[<0;9;2m")
+        s.send("\x1b[2;5~")
+        s.send("\x1b[2;2~\r")
+        s.until(lambda: s.shows("got [first]"))
+        s.send(self.J)
+
+
 class TuiFind(Tui):
     TOOL = "fd"
 

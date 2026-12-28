@@ -207,7 +207,7 @@ begin
       M := Keys[I].M;
       Result := Keys[I].K;
       { Shift with a movement key selects }
-      if (Result >= kkUp) and (Result <= kkPgDn) and (PlatGetShiftState and 3 <> 0) then M := M or kmShift;
+      if (Result >= kkUp) and (Result <= kkPgDn) and (PlatKeyShift and 3 <> 0) then M := M or kmShift;
       { these also type }
       case Result of kkStar: Ch := '*'; kkPlus: Ch := '+'; kkMinus: Ch := '-' end;
       Exit;
