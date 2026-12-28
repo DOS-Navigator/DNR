@@ -1601,6 +1601,7 @@ begin
              end;
   evKeyDown: _CheckKB;
   evBroadcast: case Event.Command of
+                 cmPanelHere: if Event.InfoPtr = @Self then CE;
                  cmGetCurrentPosFiles: _GetCurrentPosFiles;
                  cmFindForced: if ForceReading then _FindForced;
                  cmInsertDrive: InsertDrive;

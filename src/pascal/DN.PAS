@@ -111,7 +111,7 @@ uses
      DNFormat,
      Format,
 {$IFNDEF CPUI8086}
-     MusView, CodeView,
+      MusView, CodeView, ToolWin,
 {$ENDIF}
 
 {$ifdef CdPlayer}
@@ -732,6 +732,7 @@ begin
   TinySlice;
 {$IFNDEF CPUI8086}
   MusicIdle;
+  ToolsIdle;
   CodeIdle;
 {$ENDIF}
 
@@ -753,7 +754,7 @@ begin
                Break;
              end;
 {$IFNDEF CPUI8086}
-             if MusicDue then Break;
+             if MusicDue or ToolsDue then Break;
 {$ENDIF}
            until TimerExpired(L_Tmr);
            L_On;
@@ -982,9 +983,13 @@ end;
 {$ENDIF}
 
 { Shows the folders named on the command line }
+var
+  StartedIn: string;                     { by somebody in a folder, and not by a click on the program }
+
 procedure OpenStartPaths;
 var
   W: PDoubleWindow;
+  Front: PView;
 
   procedure Show(P: PFilePanel; Dir: string);
   begin
@@ -994,9 +999,18 @@ var
   end;
 
 begin
-  if StartPath[1] = '' then Exit;
   W := Message(@MyApplication, evBroadcast, cmLookForPanels, nil);
   if W = nil then Exit;
+  if StartPath[1] = '' then
+  begin
+    { the panels are where they were the last time; the one in front goes where dn was called }
+    if StartedIn = '' then Exit;
+    Front := Desktop^.Current;
+    if W^.Current = PView(W^.RightView) then Show(W^.RPanel, StartedIn) else Show(W^.LPanel, StartedIn);
+    if Front <> nil then Front^.Select;
+    Exit;
+  end;
+  W^.Select;
   Show(W^.RPanel, StartPath[2]);
   Show(W^.LPanel, StartPath[1]);
   if W^.LeftView^.GetState(sfVisible) then W^.LeftView^.Select;
@@ -1005,6 +1019,10 @@ end;
 begin
 {$IF DEFINED(MSWINDOWS) OR DEFINED(UNIX)}
   DispatchInterface; { returns only when the terminal interface is wanted }
+  GetDir(0, StartedIn);
+  if Length(StartedIn) > 240 then StartedIn := '';
+  if (StartedIn <> '') and not (StartedIn[Length(StartedIn)] in ['\', '/']) then StartedIn := StartedIn + DirectorySeparator;
+  if UpStrg(StartedIn) = UpStrg(StartupDir) then StartedIn := '';
 {$ENDIF}
   if (FindParam('/?') > 0) or (FindParam('/H') > 0) or
      (FindParam('-H') > 0) or (FindParam('--HELP') > 0) then

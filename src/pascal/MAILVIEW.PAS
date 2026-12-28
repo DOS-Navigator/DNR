@@ -18,7 +18,7 @@ interface
 
 uses
   { the views come last: both worlds have a TEvent and a TRect }
-  SysUtils, dngfs, dngwin, dngtext, dngtool, dngmail, Objects, Advance, DnHelp, Drivers, Views;
+  SysUtils, dngfs, dngwin, dngtext, dngtool, dngmail, Objects, Advance, DnHelp, Drivers, Views, ToolWin;
 
 procedure CM_Mail(AFP: Pointer);
 { The files that are chosen in the panel, in a new message }
@@ -122,11 +122,15 @@ type
   end;
 
   PMailDlg = ^TMailDlg;
-  TMailDlg = object(TDialog)
+  TMailDlg = object(TToolWin)
     View: PMailView;
-    constructor Init;
-    procedure GetEvent(var Event: TEvent); virtual;
-    procedure Named(const S: ShortString);
+    procedure Make; virtual;
+    procedure Poll; virtual;
+    function  MayGo(Quit: Boolean): Boolean; virtual;
+    procedure Bye; virtual;
+    function  Doc: AnsiString; virtual;
+    procedure Again(const ADoc: AnsiString; APlace: LongInt); virtual;
+    procedure Begin_(const ADir: AnsiString; const Files: TStrings_);
   end;
 
 var
@@ -195,6 +199,8 @@ var
   I: Integer;
 begin
   M := 0; Ch := '';
+  { those of every window }
+  if (E.KeyCode = kbCtrlF4) or (E.KeyCode = kbCtrlF5) then Exit(0);
   for I := 0 to High(Keys) do
     if Keys[I].Code = E.KeyCode then
     begin
@@ -244,40 +250,26 @@ end;
 
 { ---- the window ---- }
 
-constructor TMailDlg.Init;
+procedure TMailDlg.Make;
 var
   R: TRect;
   B: PScrollBar;
 begin
-  R.Assign(0, 0, Desktop^.Size.X, Desktop^.Size.Y);
-  inherited Init(R, '');
   { it has all of the desktop, like a page or a file that is viewed }
   R.Assign(Size.X - 2, 2, Size.X - 1, Size.Y - 2);
   B := New(PScrollBar, Init(R));
   Insert(B);
+  B^.GrowMode := gfGrowLoX or gfGrowHiX or gfGrowHiY;
   R.Assign(1, 1, Size.X - 2, Size.Y - 1);
   View := New(PMailView, Init(R, B));
   Insert(View);
+  View^.GrowMode := gfGrowHiX or gfGrowHiY;
   View^.Select;
 end;
 
-procedure TMailDlg.GetEvent(var Event: TEvent);
+procedure TMailDlg.Poll;
 begin
-  inherited GetEvent(Event);
-  { Alt-X was answered with Yes: this window ends first, see Poll }
-  if (Event.What = evCommand) and (Event.Command = cmQuit) then begin Application^.EndModal(cmQuit); ClearEvent(Event) end;
-  if Event.What = evNothing then View^.Poll;
-end;
-
-procedure TMailDlg.Named(const S: ShortString);
-var
-  T: ShortString;
-begin
-  T := ' ' + Copy(S, 1, Size.X - 14) + ' ';
-  if (Title <> nil) and (Title^ = T) then Exit;
-  DisposeStr(Title);
-  Title := NewStr(T);
-  Frame^.DrawView;
+  View^.Poll;
 end;
 
 constructor TMailView.Init(var R: TRect; ABar: PScrollBar);
@@ -1799,18 +1791,11 @@ var
   S: ShortString;
   Ask: TAsk;
   Ctx: Word;
+  Front: Boolean;
 begin
   if Ml = nil then Exit;
-  if Application^.EndState <> 0 then
-  begin
-    { a letter comes first }
-    U8On;
-    if (Mode = mdWrite) and (Touched or Doc.Modified) then begin Application^.EndState := 0; Key(kkEsc, 0); New_ := False end
-    else New_ := True;
-    U8Off;
-    if New_ then PMailDlg(Owner)^.EndModal(cmCancel) else DrawView;
-    Exit;
-  end;
+  { questions wait until this window is in front }
+  Front := Owner^.State and sfActive <> 0;
   Ask := asNone;
   U8On;
   New_ := Ml.Tick;
@@ -1849,7 +1834,7 @@ begin
     Files := nil;
     New_ := True;
   end;
-  if Start and Ml.Known then
+  if Start and Ml.Known and (Front or (Ml.Accounts <> nil)) then
   begin
     Start := False;
     if Ml.Accounts = nil then Ask := asAccount
@@ -1860,7 +1845,7 @@ begin
     end;
     New_ := True;
   end;
-  if Ml.AskPassword then Ask := asPassword;
+  if Ml.AskPassword and Front then Ask := asPassword;
   { new mail shows up by itself while somebody is looking }
   if (Mode <> mdWrite) and (NowMs - Auto > 60000) then
   begin
@@ -1924,33 +1909,84 @@ begin
   Note^.Free;
 end;
 
-procedure Run_(P: PFilePanelRoot; const Files: TStrings_);
-var
-  W: PMailDlg;
+procedure TMailDlg.Begin_(const ADir: AnsiString; const Files: TStrings_);
 begin
-  W := New(PMailDlg, Init);
   U8On;
-  if (P^.Drive <> nil) and (P^.Drive^.DriveType = dtDisk) then W^.View^.Dir := FullPath(FromPanel(P^.DirectoryName), '')
-  else W^.View^.Dir := HomeDir;
+  View^.Dir := ADir;
   PickDir := '';
-  W^.View^.Files := Files;
-  W^.View^.Want := LastAcc;
+  View^.Files := Files;
+  View^.Want := LastAcc;
   if Ml = nil then
   begin
     Ml := TMail.Create;
     Ml.Load;
-    W^.View^.Start := True;
+    View^.Start := True;
   end
   else if Ml.Acc >= 0 then Ml.Refresh
-  else begin Ml.Load; W^.View^.Start := True end;
-  W^.View^.Auto := NowMs;
+  else begin Ml.Load; View^.Start := True end;
+  View^.Auto := NowMs;
   U8Off;
-  Desktop^.ExecView(W);
-  Dispose(W, Done);
+end;
+
+function TMailDlg.Doc: AnsiString;
+begin
+  Result := '';
+  if (Ml <> nil) and (Ml.Accounts <> nil) then Result := 'mail';
+end;
+
+procedure TMailDlg.Again(const ADoc: AnsiString; APlace: LongInt);
+var
+  Here: Boolean;
+begin
+  U8On; Here := ToolPath(tlMail) <> ''; U8Off;
+  if Here and (Ml = nil) then Begin_(HomeDir, nil) else Missing := True;
+end;
+
+{ A letter that is not sent comes first }
+function TMailDlg.MayGo(Quit: Boolean): Boolean;
+begin
+  Result := True;
+  if Ml = nil then Exit;
+  with View^ do
+    if (Mode = mdWrite) and (Touched or Doc.Modified) then
+    begin
+      U8On; Key(kkEsc, 0); U8Off;
+      DrawView;
+      Result := Mode <> mdWrite;
+    end;
+  if Result and Quit then Finish_;
+end;
+
+procedure TMailDlg.Bye;
+var
+  S: ShortString;
+begin
   { the session stays open: coming back is instant }
   Finish_;
-  if Ml.HasMsg or (Files <> nil) then ;
-  RereadDirectory(P^.DirectoryName);
+  U8On; S := ToPanel(View^.Dir); U8Off;
+  RereadDirectory(S);
+end;
+
+procedure Run_(P: PFilePanelRoot; const Files: TStrings_);
+var
+  W: PMailDlg;
+  Dir: AnsiString;
+begin
+  U8On;
+  Dir := HomeDir;
+  if P <> nil then if (P^.Drive <> nil) and (P^.Drive^.DriveType = dtDisk) then Dir := FullPath(FromPanel(P^.DirectoryName), '');
+  U8Off;
+  W := PMailDlg(ToolOf(TypeOf(TMailDlg)));
+  if W <> nil then
+  begin
+    W^.View^.Dir := Dir;
+    if Files <> nil then W^.View^.Files := Files;
+    W^.Select;
+    Exit;
+  end;
+  W := New(PMailDlg, Init);
+  W^.Begin_(Dir, Files);
+  ShowTool(W, P);
 end;
 
 function Here_: Boolean;
@@ -1982,6 +2018,16 @@ begin
   Run_(PFilePanelRoot(AFP), L);
 end;
 
+const
+  RMailDlg: TStreamRec = (
+    ObjType: 3393;
+    VmtLink: TypeOf(TMailDlg);
+    Load:    @TMailDlg.Load;
+    Store:   @TMailDlg.Store
+  );
+
+initialization
+  RegisterType(RMailDlg);
 finalization
   if Ml <> nil then begin U8On; FreeAndNil(Ml); U8Off end;
 end.

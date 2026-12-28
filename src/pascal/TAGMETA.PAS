@@ -102,17 +102,38 @@ type
 
 { The files that are chosen in a panel. Call inside U8On. }
 function  Chosen(AFP: Pointer; NoFolders: Boolean): TStrings_;
+{ The cursor of the panel goes to this file, if the panel is still open and has it. Outside U8On }
+procedure PanelGo(AFP: Pointer; const F: AnsiString);
 
 implementation
 
 uses
 {$IFDEF MSWINDOWS} Windows, {$ENDIF}
   SysUtils, Advance, DnHelp, DnApp, DnMessages,
-  Commands, FilesCol, FlPanelX, FlTools, Drives, DnPlat, DnUtil, dngtext;
+  Commands, FilesCol, FlPanelX, FlTools, Drives, DnPlat, DnUtil, ToolWin, dngtext;
 
 const
   hsTagQuery = 150;
   hsWebAddress = 151;
+
+procedure PanelGo(AFP: Pointer; const F: AnsiString);
+var
+  FP: PFilePanelRoot absolute AFP;
+  R: PFileRec;
+  I: Integer;
+  Same: Boolean;
+begin
+  if (F = '') or not PanelHere(AFP) then Exit;
+  for I := 0 to FP^.Files^.Count - 1 do
+  begin
+    R := FP^.Files^.At(I);
+    if (R^.Attr and faDirectory <> 0) or (R^.Owner = nil) then Continue;
+    U8On; Same := FullPath(FromPanel(MakeNormName(R^.Owner^, FileRecName(R))), '') = F; U8Off;
+    if not Same then Continue;
+    if I <> FP^.ScrollBar^.Value then FP^.ScrollBar^.SetValue(I);
+    Exit;
+  end;
+end;
 
 { ---- text ---- }
 

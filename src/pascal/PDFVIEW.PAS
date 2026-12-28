@@ -30,7 +30,7 @@ implementation
 uses
   { the views come last: both worlds have a TEvent and a TRect }
   SysUtils, dngfs, dngwin, dngtext, dngtool, dngjob, dngmail, dngpdf, Objects, Advance, DnHelp, Drivers, Views, Dialogs, DnApp,
-  DnMessages, Commands, FlPanelX, Drives, DnPlat, DnUtil, TagMeta, MailView, SheetVw;
+  DnMessages, Commands, FlPanelX, Drives, DnPlat, DnUtil, TagMeta, ToolWin, MailView, SheetVw;
 
 const
   hsPdfFind = 154;
@@ -56,6 +56,7 @@ type
     Ready, NeedPw, WrongPw, Over: Boolean;
     Problem: AnsiString;
     Discard: Boolean;
+    PageWas: LongInt;                    { where it was when dn ended }
     Heads: TPdfHeads;
     Txt: array of TPageText;
     TxtW: Integer;
@@ -123,11 +124,15 @@ type
   end;
 
   PPdfDlg = ^TPdfDlg;
-  TPdfDlg = object(TDialog)
+  TPdfDlg = object(TToolWin)
     View: PPdfView;
-    constructor Init;
-    procedure GetEvent(var Event: TEvent); virtual;
-    procedure Named(const S: ShortString);
+    procedure Make; virtual;
+    procedure Poll; virtual;
+    function  MayGo(Quit: Boolean): Boolean; virtual;
+    procedure Bye; virtual;
+    function  Doc: AnsiString; virtual;
+    function  Place: LongInt; virtual;
+    procedure Again(const ADoc: AnsiString; APlace: LongInt); virtual;
   end;
 
 function T8(const En, Ru: ShortString): AnsiString;
@@ -143,39 +148,25 @@ end;
 
 { ---- the window ---- }
 
-constructor TPdfDlg.Init;
+procedure TPdfDlg.Make;
 var
   R: TRect;
   B: PScrollBar;
 begin
-  R.Assign(0, 0, Desktop^.Size.X, Desktop^.Size.Y);
-  inherited Init(R, '');
   R.Assign(Size.X - 2, 1, Size.X - 1, Size.Y - 2);
   B := New(PScrollBar, Init(R));
   Insert(B);
+  B^.GrowMode := gfGrowLoX or gfGrowHiX or gfGrowHiY;
   R.Assign(1, 1, Size.X - 2, Size.Y - 1);
   View := New(PPdfView, Init(R, B));
   Insert(View);
+  View^.GrowMode := gfGrowHiX or gfGrowHiY;
   View^.Select;
 end;
 
-procedure TPdfDlg.GetEvent(var Event: TEvent);
+procedure TPdfDlg.Poll;
 begin
-  inherited GetEvent(Event);
-  { Alt-X was answered with Yes: this window ends first, see Poll }
-  if (Event.What = evCommand) and (Event.Command = cmQuit) then begin Application^.EndModal(cmQuit); ClearEvent(Event) end;
-  if Event.What = evNothing then View^.Poll;
-end;
-
-procedure TPdfDlg.Named(const S: ShortString);
-var
-  T: ShortString;
-begin
-  T := ' ' + Copy(S, 1, Size.X - 14) + ' ';
-  if (Title <> nil) and (Title^ = T) then Exit;
-  DisposeStr(Title);
-  Title := NewStr(T);
-  Frame^.DrawView;
+  View^.Poll;
 end;
 
 constructor TPdfView.Init(var R: TRect; ABar: PScrollBar);
@@ -190,7 +181,7 @@ begin
   Heads := nil; Txt := nil; TxtW := 0;
   At_.Page := 0; At_.Row := 0; Left_ := 0; Wide := 0; Printed := False;
   LkPage := -1; LkAt := -1; HitPage := -1; HitAt := 0; HitN := 0; Hits := nil; Hist := nil; HistAt := 0;
-  Mark := nil; Cur := 0; Top := 0;
+  Mark := nil; Cur := 0; Top := 0; PageWas := 0;
 end;
 
 destructor TPdfView.Done;
@@ -1095,7 +1086,7 @@ begin
   else Say(T8('Not saved, the old file is as it was: ', 'Не сохранено, старый файл цел: ') + Pd.Err, True);
 end;
 
-{ What becomes of the changes is asked after the window has closed, however that came: see Run_ }
+{ What becomes of the changes is asked before the window closes, however that came: see MayGo }
 procedure TPdfView.Leave;
 begin
   U8Off;
@@ -1365,7 +1356,6 @@ var
   T0: QWord;
 begin
   if Pd = nil then Exit;
-  if Application^.EndState <> 0 then begin U8On; Leave; U8Off; Exit end;
   New_ := False;
   U8On;
   if not Ready then
@@ -1376,7 +1366,10 @@ begin
       if Good and (Pd.Sheets > 0) then begin Good := False; R := T8('this is a workbook', 'это книга Excel') end;
       if not Good then begin Problem := R; Leave end
       else if Pd.NeedPass then NeedPw := True
-      else Opened;
+      else begin
+        Opened;
+        if (PageWas > 0) and (PageWas < Pd.Pages) then At_.Page := PageWas;
+      end;
     end;
   end
   else if Pd.Gone then
@@ -1398,7 +1391,7 @@ begin
   if Pd.Office then if Over then I := hcOfficePages else I := hcOfficeRead;
   if I <> HelpCtx then begin HelpCtx := I; New_ := True end;
   if New_ then DrawView;
-  if NeedPw then
+  if NeedPw and (Owner^.State and sfActive <> 0) then
   begin
     NeedPw := False;
     S := Tr(' This document is protected ', ' Документ защищён ');
@@ -1414,6 +1407,70 @@ begin
 end;
 
 { ---- the commands ---- }
+
+function TPdfDlg.Doc: AnsiString;
+begin
+  Result := '';
+  if View^.Pd <> nil then Result := View^.Pd.Path;
+end;
+
+function TPdfDlg.Place: LongInt;
+begin
+  if View^.Ready then Result := View^.At_.Page else Result := View^.PageWas;
+end;
+
+procedure TPdfDlg.Again(const ADoc: AnsiString; APlace: LongInt);
+begin
+  if not PdfHere or not Exists(ADoc) then begin Missing := True; Exit end;
+  U8On;
+  with View^ do
+  begin
+    Dir := ParentOf(ADoc); Other := Dir;
+    WordPicture := T8('Picture', 'Рисунок'); WordNotes := T8('Notes', 'Заметки');
+    PageWas := APlace;
+    Pd := TPdfDoc.Create;
+    Pd.Open(ADoc);
+  end;
+  U8Off;
+end;
+
+function TPdfDlg.MayGo(Quit: Boolean): Boolean;
+begin
+  Result := True;
+  U8On;
+  with View^ do
+    if Ready and not Pd.Gone and Pd.Modified then
+      case Confirm(Tr('Save changes to ', 'Сохранить изменения в ') + Cut(Name_, 40) + '?', mfYesButton + mfNoButton + mfCancelButton) of
+        cmYes: Result := Save;
+        cmNo: ;
+      else Result := False;
+      end;
+  U8Off;
+end;
+
+{ What went wrong is told }
+procedure TPdfDlg.Bye;
+var
+  S, F, A, B: ShortString;
+  Was, Edit: Boolean;
+begin
+  U8On;
+  with View^ do
+  begin
+    S := ToDos(Problem); F := ToPanel(Doc); A := ToPanel(Dir); B := ToPanel(Other);
+    Was := Ready; Edit := Over;
+  end;
+  U8Off;
+  if S <> '' then
+    if Was then Fail_(S)
+    else begin
+      { its bytes can still be looked at }
+      Fail_(Tr('Shown as plain bytes: ', 'Показан как обычный файл: ') + S);
+      ShowPlain(F, Edit);
+    end;
+  RereadDirectory(A);
+  if A <> B then RereadDirectory(B);
+end;
 
 function New_(P: PFilePanelRoot): PPdfDlg;
 var
@@ -1435,40 +1492,12 @@ begin
   U8Off;
 end;
 
-{ What went wrong is told, unless it is about the first look at the file }
-procedure Run_(P: PFilePanelRoot; W: PPdfDlg);
-var
-  Again: Boolean;
-  S: ShortString;
-begin
-  repeat
-    Again := False;
-    Desktop^.ExecView(W);
-    U8On;
-    with W^.View^ do
-      if Ready and not Pd.Gone and Pd.Modified then
-        case Confirm(Tr('Save changes to ', 'Сохранить изменения в ') + Cut(Name_, 40) + '?', mfYesButton + mfNoButton + mfCancelButton) of
-          cmYes: Again := not Save;
-          cmNo: ;
-        else Again := True;
-        end;
-    { then dn stays as well }
-    if Again then Application^.EndState := 0;
-    U8Off;
-  until not Again;
-  U8On; S := ''; if W^.View^.Ready then S := ToDos(W^.View^.Problem); U8Off;
-  if S <> '' then Fail_(S);
-  U8On; S := ToPanel(W^.View^.Other); U8Off;
-  RereadDirectory(P^.DirectoryName);
-  if S <> P^.DirectoryName then RereadDirectory(S);
-end;
-
 function CM_Pdf(AFP: Pointer; const Name: ShortString; Edit: Boolean): Boolean;
 var
   Kind: TDocKind;
   P: PFilePanelRoot absolute AFP;
   W: PPdfDlg;
-  S: ShortString;
+  F: AnsiString;
 begin
   Result := False;
   U8On; Kind := DocKind(FromPanel(Name)); Result := PdfHere and (Kind <> dkOther); U8Off;
@@ -1477,18 +1506,15 @@ begin
   if Edit then begin if ExecExtFile('DN.EDT', Name, dlLoadingEditor) then Exit end
   else if ExecExtFile('DN.VWR', Name, dlLoadingViewer) then Exit;
   if Kind = dkSheets then Exit(CM_Sheet(AFP, Name));
+  U8On; F := FullPath(FromPanel(Name), ''); U8Off;
+  W := PPdfDlg(ToolWith(TypeOf(TPdfDlg), F));
+  if W <> nil then begin W^.Select; Exit end;
   W := New_(P);
   U8On;
   W^.View^.Over := Edit;
-  W^.View^.Pd.Open(FullPath(FromPanel(Name), ''));
+  W^.View^.Pd.Open(F);
   U8Off;
-  Run_(P, W);
-  S := '';
-  if not W^.View^.Ready then begin U8On; S := ToDos(W^.View^.Problem); U8Off end;
-  Dispose(W, Done);
-  { its bytes can still be looked at }
-  Result := S = '';
-  if S <> '' then Fail_(Tr('Shown as plain bytes: ', 'Показан как обычный файл: ') + S);
+  ShowTool(W, P);
 end;
 
 procedure CM_PdfJoin(AFP: Pointer);
@@ -1528,8 +1554,19 @@ begin
   end;
   S := ToDos(Why);
   U8Off;
-  if N > 0 then Run_(P, W) else Fail_(S);
+  if N > 0 then begin ShowTool(W, P); Exit end;
+  Fail_(S);
   Dispose(W, Done);
 end;
 
+const
+  RPdfDlg: TStreamRec = (
+    ObjType: 3392;
+    VmtLink: TypeOf(TPdfDlg);
+    Load:    @TPdfDlg.Load;
+    Store:   @TPdfDlg.Store
+  );
+
+initialization
+  RegisterType(RPdfDlg);
 end.

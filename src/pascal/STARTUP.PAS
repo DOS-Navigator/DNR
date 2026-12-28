@@ -54,6 +54,9 @@ USES
   Objects,
   Dos,
   Commands,
+{$IFNDEF CPUI8086}
+  DnPlat,
+{$ENDIF}
   Advance,
   ObjType;
 
@@ -169,7 +172,7 @@ CONST
 
   StartupData: TStartupData =
     ( Load: osuRestoreScrMode + osuOverlayXMS + osuOverlayEMS;
-      Unload: 0;
+      Unload: {$IFDEF CPUI8086} 0 {$ELSE} osuAutosave {$ENDIF};
       Slice: 0;
       OvrSize: 95
     );
@@ -331,7 +334,7 @@ begin
   if SourceDir = '' then SourceDir := '.' + {$IFDEF FPC}DirectorySeparator{$ELSE}'\'{$ENDIF};
   StartupDir := SourceDir;
   SourceDir := Advance.GetEnv('DN');
-  if SourceDir = '' then SourceDir := StartupDir;
+  if SourceDir = '' then SourceDir := {$IFDEF CPUI8086} StartupDir {$ELSE} PlatSettingsDir(StartupDir) {$ENDIF};
   if (Length(SourceDir) > 0) and (SourceDir[Length(SourceDir)] <> '\') and (SourceDir[Length(SourceDir)] <> '/') then
     AddStr(SourceDir, {$IFDEF FPC}DirectorySeparator{$ELSE}'\'{$ENDIF});
 {$IFNDEF UNIX}

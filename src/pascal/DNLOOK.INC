@@ -16,7 +16,8 @@ const
   LookSums = 8191;
 
 var
-  MostLooks: LongInt = 65000;           { fewer for a test, DNR_LOOKS }
+  UsualLooks: LongInt = 65000;          { fewer for a test, DNR_LOOKS }
+  MostLooks: LongInt = 65000;           { pictures take some }
   LookedLast: LongInt = -10000;         { when they were forgotten }
   Looks: TLooks;
   LookCount: LongInt = 1;               { 0 is none }
@@ -168,7 +169,11 @@ begin
     N := Looks[N].Next;
   end;
   if LookCount > MostLooks then begin PlatLooksLost := True; Exit(0) end;
-  if Looks = nil then MostLooks := StrToIntDef(SysUtils.GetEnvironmentVariable('DNR_LOOKS'), MostLooks);
+  if Looks = nil then
+  begin
+    UsualLooks := StrToIntDef(SysUtils.GetEnvironmentVariable('DNR_LOOKS'), UsualLooks);
+    if UsualLooks < MostLooks then MostLooks := UsualLooks;
+  end;
   if LookCount + 2 > Length(Looks) then SetLength(Looks, Length(Looks) * 2 + 256);
   N := LookCount;
   Looks[N].Text := Text; Looks[N].Fg := Fg; Looks[N].Bg := Bg; Looks[N].Style := Style; Looks[N].Part := Ord(Wide);
@@ -250,6 +255,12 @@ begin
   PlatPutUtf8 := At_;
 end;
 
+{ This cell has a character of the table, and not one of a PC or part of a picture }
+function HasLook(Cell: LongWord): Boolean; inline;
+begin
+  HasLook := (Cell shr 16 <> 0) and (LongInt(Cell shr 16) < LookCount);
+end;
+
 { What is seen in cell Idx of a screen W wide: half of a wide character is nothing }
 function CellHere(Buf: PPlatCells; Idx, W: LongInt): LongWord;
 var
@@ -258,6 +269,7 @@ begin
   Result := Buf^[Idx];
   N := Result shr 16;
   if N = 0 then Exit;
+  if PicOf(Result) <> 0 then Exit;
   if N >= LookCount then Exit(Result and $FFFF);
   case Looks[N].Part of
     1: if ((Idx + 1) mod W = 0) or (LongInt(Buf^[Idx + 1] shr 16) <> N + 1) then Result := Result and $FF00 or 32;

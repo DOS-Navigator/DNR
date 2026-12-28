@@ -588,6 +588,9 @@ const
 { True if the command set has changed since being set to false }
 
   CommandSetChanged: Boolean = False;
+
+{ What ExecView shows now }
+  TheTopView: PView = nil;
   UpdateViews: PCollection = nil;
   UpdatePrior: PCollection = nil;
 
@@ -607,7 +610,6 @@ type
 const
   OwnerGroup: PGroup = nil;
   FixupList: PFixupList = nil;
-  TheTopView: PView = nil;
 
 const
 

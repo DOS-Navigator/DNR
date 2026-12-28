@@ -98,6 +98,8 @@ procedure TXDoubleWindow.HandleEvent;
       LVisible, RVisible, LSelected: Boolean;
       EV: TEvent;
 begin
+  { the panels already ask while the window is read from the desktop file }
+  if (LeftView = nil) or (RightView = nil) then Exit;
   RVisible := RightView^.GetState(sfVisible);
   LVisible := LeftView^.GetState(sfVisible);
   LSelected := LeftView^.GetState(sfSelected);

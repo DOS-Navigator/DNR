@@ -623,6 +623,7 @@ CONST
   cmMusNext         = 11162;
   cmMusPrev         = 11163;
   cmMailLast        = 11163;
+  cmPanelHere       = 11170;            { asks whether this panel is still there }
 
   {  Additional Commands   }
   cmRunAmin         = 11202;

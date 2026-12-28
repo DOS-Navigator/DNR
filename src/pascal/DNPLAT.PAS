@@ -89,13 +89,19 @@ procedure PlatFlushScreen(Buf: PPlatCells; W, H: Word;
 function  PlatCheckResize(var NewW, NewH: Word): Boolean;
 procedure PlatClearNativeScreen;
 
-{ A picture over some cells of the screen. Each has two pixels, one above the other. It is seen
-  where the character in the cell is #0, so that windows and menus stand before it; where the
-  colour is not PlatPicAttr there is a shadow. Pix: W x 2H of $RRGGBB, which have to stay until
-  the next call. nil: there is no picture any more }
-procedure PlatSetPicture(X, Y, W, H: Integer; Pix: Pointer);
+{ A picture of W x H cells. Each has two pixels, one above the other. The answer is a number for
+  Ext of its first cell; the others follow, row by row, and 0 means that there is no room. The
+  cells can stand anywhere, as those of a window that moves do; where the colour is not
+  PlatPicAttr there is a shadow. Pix: W x 2H of $RRGGBB, which have to stay until the next call.
+  Id is 0 before the first one }
+function  PlatPicture(var Id: Integer; W, H: Integer; Pix: Pointer): Word;
+procedure PlatPictureEnd(var Id: Integer);
 { How many colours a picture can have: 16, 256 or 16777216 }
 function  PlatColours: LongInt;
+
+{ Where the settings go: this folder, that of the program, when files can be written there, and
+  otherwise the one that the system has for settings. Both end with a slash }
+function  PlatSettingsDir(const Dir: ShortString): ShortString;
 
 { Events (separate key & mouse queues - never drops events) }
 procedure PlatInitEvents;
@@ -392,19 +398,21 @@ const
   { which of 16 neighbours gets the next colour first }
   Order: array[0..3, 0..3] of ShortInt = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5));
 
+type
+  TOnePic = record
+    First, W, H: LongInt;                { the numbers of its cells, W = 0: nothing }
+    Pix: PPicPix;
+  end;
+
+const
+  FewLooks = 4096;                       { pictures leave this much to the letters }
+
 var
-  PicX, PicY, PicW, PicH: Integer;
-  PicPix: PPicPix = nil;
+  AllPics: array[1..12] of TOnePic;
+  PicsOpen: Integer = 0;
   PicFresh: Boolean = False;            { it has changed since the screen was written }
   PicSeen: PPicCells = nil;              { what is on the screen; nil until the first picture }
   PicCells: LongInt = 0;
-
-procedure PlatSetPicture(X, Y, W, H: Integer; Pix: Pointer);
-begin
-  PicX := X; PicY := Y; PicW := W; PicH := H;
-  PicPix := Pix;
-  PicFresh := True;
-end;
 
 function Close16(R, G, B: Integer): LongWord;
 var
@@ -469,22 +477,103 @@ begin
   Result := Close16(In_(R + D), In_(G + D), In_(B + D));
 end;
 
-{ What belongs in cell Idx of a screen W wide; False: its character }
-function PicHere(Idx, W: LongInt; Cell: LongWord; out Q: TPicCell): Boolean;
+{ The picture that this cell is part of, or 0 }
+function PicOf(Cell: LongWord): Integer;
 var
+  I: Integer;
+begin
+  Result := 0;
+  Cell := Cell shr 16;
+  if (PicsOpen = 0) or (Cell = 0) then Exit;
+  for I := 1 to High(AllPics) do
+    if AllPics[I].W > 0 then
+      if (LongInt(Cell) >= AllPics[I].First) and (LongInt(Cell) < AllPics[I].First + AllPics[I].W * AllPics[I].H) then Exit(I);
+end;
+
+{ What belongs in this cell; False: its character }
+function PicHere(Cell: LongWord; out Q: TPicCell): Boolean;
+var
+  I: Integer;
   X, Y, N: LongInt;
 begin
   Q.Up := NoPic; Q.Low := NoPic;
-  if (PicPix = nil) or (Byte(Cell) <> 0) or (Cell shr 16 <> 0) then Exit(False);
-  X := Idx mod W - PicX; Y := Idx div W - PicY;
-  if (X < 0) or (Y < 0) or (X >= PicW) or (Y >= PicH) then Exit(False);
-  N := Y * 2 * PicW + X;
-  Q.Up := PicTone(PicPix^[N], Byte(Cell shr 8) <> PlatPicAttr, X, Y * 2);
-  Q.Low := PicTone(PicPix^[N + PicW], Byte(Cell shr 8) <> PlatPicAttr, X, Y * 2 + 1);
+  Result := False;
+  I := PicOf(Cell);
+  if I = 0 then Exit;
+  with AllPics[I] do
+  begin
+    N := LongInt(Cell shr 16) - First;
+    X := N mod W; Y := N div W;
+    N := Y * 2 * W + X;
+    Q.Up := PicTone(Pix^[N], Byte(Cell shr 8) <> PlatPicAttr, X, Y * 2);
+    Q.Low := PicTone(Pix^[N + W], Byte(Cell shr 8) <> PlatPicAttr, X, Y * 2 + 1);
+  end;
   Result := True;
 end;
 
 {$I DNLOOK.INC}
+
+procedure PicRoom;
+var
+  I: Integer;
+begin
+  PicsOpen := 0;
+  MostLooks := UsualLooks;
+  for I := 1 to High(AllPics) do
+    if AllPics[I].W > 0 then
+    begin
+      Inc(PicsOpen);
+      if AllPics[I].First - 2 < MostLooks then MostLooks := AllPics[I].First - 2;
+    end;
+  { letters have some of the numbers that a picture has got now }
+  if LookCount > MostLooks + 1 then begin PlatLooksLost := True; LookedLast := -10000 end;
+  PicFresh := True;
+end;
+
+function PlatPicture(var Id: Integer; W, H: Integer; Pix: Pointer): Word;
+var
+  I, Last: LongInt;
+  Free_: Boolean;
+begin
+  PlatPicture := 0;
+  if (W <= 0) or (H <= 0) or (Pix = nil) or (W * H > 65535 - FewLooks) then begin PlatPictureEnd(Id); Exit end;
+  { no with here: a picture has a W, an H and a Pix as well }
+  if Id > 0 then
+    if AllPics[Id].W * AllPics[Id].H = W * H then
+    begin
+      AllPics[Id].W := W; AllPics[Id].H := H; AllPics[Id].Pix := PPicPix(Pix);
+      PicFresh := True;
+      Exit(AllPics[Id].First);
+    end
+    else AllPics[Id].W := 0;
+  if Id = 0 then
+    for I := 1 to High(AllPics) do if AllPics[I].W = 0 then begin Id := I; Break end;
+  if Id = 0 then Exit;
+  { from the end, below what others have }
+  Last := 65535;
+  repeat
+    Free_ := True;
+    for I := 1 to High(AllPics) do
+      if (AllPics[I].W > 0) and (AllPics[I].First <= Last) and (AllPics[I].First + AllPics[I].W * AllPics[I].H > Last - W * H + 1) then
+      begin
+        Last := AllPics[I].First - 1;
+        Free_ := False;
+      end;
+  until Free_;
+  if Last - W * H + 1 < FewLooks then begin Id := 0; PicRoom; Exit end;
+  AllPics[Id].First := Last - W * H + 1; AllPics[Id].Pix := PPicPix(Pix);
+  AllPics[Id].W := W; AllPics[Id].H := H;
+  PicRoom;
+  PlatPicture := AllPics[Id].First;
+end;
+
+procedure PlatPictureEnd(var Id: Integer);
+begin
+  if Id = 0 then Exit;
+  AllPics[Id].W := 0; AllPics[Id].Pix := nil;
+  Id := 0;
+  PicRoom;
+end;
 
 function PlatChar(P: PChar; Left: LongInt; out Cp: LongWord): Integer;
 var
@@ -496,7 +585,7 @@ end;
 { Before a screen of Need cells is written. False: there is nothing but characters of a PC, and never was }
 function PicReady(Need: LongInt): Boolean;
 begin
-  if (PicPix = nil) and (LookCount = 1) then if PicSeen = nil then Exit(False);
+  if (PicsOpen = 0) and (LookCount = 1) then if PicSeen = nil then Exit(False);
   if (PicSeen = nil) or (PicCells <> Need) then
   begin
     if PicSeen <> nil then FreeMem(PicSeen);
@@ -807,16 +896,16 @@ var
     begin
       Cell := CellHere(Buf, Idx + Col, W);
       if not PicFresh and not ForceFull and (Cell = ShadowBuf^[Idx + Col]) then Exit(False);
-      if (Cell shr 16 <> 0) and (Looks[Cell shr 16].Part = 2) then
+      if HasLook(Cell) and (Looks[Cell shr 16].Part = 2) then
       begin
         { it came with its left half }
         ShadowBuf^[Idx + Col] := Cell;
         PicSeen^[Idx + Col].Up := NoPic; PicSeen^[Idx + Col].Low := NoPic;
         Exit(False);
       end;
-      Fresh := PicHere(Idx + Col, W, Cell, Q);
+      Fresh := PicHere(Cell, Q);
       Changed := ForceFull or (Cell <> ShadowBuf^[Idx + Col]) or (Q.Up <> PicSeen^[Idx + Col].Up) or (Q.Low <> PicSeen^[Idx + Col].Low);
-      if Cell shr 16 <> 0 then
+      if HasLook(Cell) then
         with Looks[Cell shr 16] do
           Fresh := (Fg <> PlatNoColour) or (Bg <> PlatNoColour) or (Style <> 0) or LookOdd(Cell) or (Length(Text) > 3);
       if Fresh and (PlatColours = 16) then Fresh := False;
@@ -870,7 +959,7 @@ var
             end
             else begin
               POut^.UnicodeChar := DosByteToWideChar(Byte(Cell));
-              if Cell shr 16 <> 0 then
+              if HasLook(Cell) then
               begin
                 Wide := UTF8Decode(Looks[Cell shr 16].Text);
                 if (Length(Wide) = 1) and (Looks[Cell shr 16].Part = 0) then POut^.UnicodeChar := Wide[1];
@@ -887,7 +976,7 @@ var
         Alone := False;
         repeat
           Took;
-          if Cell shr 16 <> 0 then
+          if HasLook(Cell) then
           begin
             Wide := Wide + UnicodeString(AnsiString(LookSeq(Cell))) + UTF8Decode(Looks[Cell shr 16].Text);
             Last.Up := NoPic; Last.Low := NoPic;
@@ -1982,14 +2071,14 @@ begin
       if Pics and not PicFresh and not ForceFull and (Cell = ShadowBuf^[Idx + Col]) then Q := PicSeen^[Idx + Col]
       else if Pics then
       begin
-        PicHere(Idx + Col, W, Cell, Q);
+        PicHere(Cell, Q);
         Other := (Q.Up <> PicSeen^[Idx + Col].Up) or (Q.Low <> PicSeen^[Idx + Col].Low);
         PicSeen^[Idx + Col] := Q;
       end;
       if ForceFull or Other or (Cell <> ShadowBuf^[Idx + Col]) then
       begin
         ShadowBuf^[Idx + Col] := Cell;
-        if (Cell shr 16 <> 0) and (Looks[Cell shr 16].Part = 2) then begin InRun := False; Continue end;
+        if HasLook(Cell) and (Looks[Cell shr 16].Part = 2) then begin InRun := False; Continue end;
         if not InRun then
         begin
           if OutPos = 1 then
@@ -2014,7 +2103,7 @@ begin
           Continue;
         end;
         Last.Up := NoPic;
-        if Cell shr 16 <> 0 then
+        if HasLook(Cell) then
         begin
           AppendStr(LookSeq(Cell), OutStr, OutPos);
           AppendStr(Looks[Cell shr 16].Text, OutStr, OutPos);
@@ -2830,6 +2919,36 @@ begin
   S := ExpandFileName(P);
   if Length(S) > 255 then SetLength(S, 255);
   PlatExpandPath := S;
+end;
+
+function PlatSettingsDir(const Dir: ShortString): ShortString;
+var
+  S: AnsiString;
+{$IFDEF MSWINDOWS}
+  H: THandle;
+{$ENDIF}
+begin
+  PlatSettingsDir := Dir;
+{$IFDEF MSWINDOWS}
+  H := CreateFileA(PChar(AnsiString(Dir) + 'DN$TEST.TMP'), GENERIC_WRITE, 0, nil, CREATE_ALWAYS,
+                   FILE_ATTRIBUTE_TEMPORARY or FILE_FLAG_DELETE_ON_CLOSE, 0);
+  if H <> INVALID_HANDLE_VALUE then begin CloseHandle(H); Exit end;
+  S := SysUtils.GetEnvironmentVariable('APPDATA');
+  if S = '' then Exit;
+  S := S + '\DNR\';
+{$ELSE}
+  if FpAccess(AnsiString(Dir), W_OK) = 0 then Exit;
+  S := SysUtils.GetEnvironmentVariable('HOME');
+{$IFDEF DARWIN}
+  if S = '' then Exit;
+  S := S + '/Library/Application Support/DNR/';
+{$ELSE}
+  if SysUtils.GetEnvironmentVariable('XDG_CONFIG_HOME') <> '' then S := SysUtils.GetEnvironmentVariable('XDG_CONFIG_HOME') + '/dnr/'
+  else if S = '' then Exit
+  else S := S + '/.config/dnr/';
+{$ENDIF}
+{$ENDIF}
+  if (Length(S) < 200) and ForceDirectories(S) then PlatSettingsDir := S;
 end;
 
 function PlatGetBiosTicks: LongInt;

@@ -2873,6 +2873,41 @@ class TuiPdf(InTerminal, Pdf):
         s.until("Harbour report")
 
 
+class TuiWindows(InTerminal, Pdf):
+    """Documents, pictures and the like are windows of the desktop: several at a time, and there again the next time."""
+
+    def names_in(self, s, *names):
+        """The list of windows has all these"""
+        s.send("\x1b0")
+        s.until(lambda: s.shows("Window", *names))
+
+    def test_several(self):
+        (self.l / "tide.png").write_bytes(png())
+        s = self.open_(F3, "PNG", name="tide")
+        self.names_in(s, "tide.png", "File Manager")
+        s.send(DOWN + "\r")
+        s.until(lambda: s.shows("tide", "F10") and not s.shows("PNG"))
+        s.send(HOME + DOWN)
+        s.send(F3)
+        s.until(lambda: s.shows("Harbour report"))
+        self.names_in(s, "tide.png", "report.pdf", "File Manager")
+        s.send("\x1b")
+        s.drain(0.6)
+        self.assertTrue(s.close(), "Alt-X does not lead out")
+        s = Terminal(self.exe, self.l)
+        self.addCleanup(s.close)
+        s.until(lambda: s.shows("Harbour report"))
+        self.names_in(s, "tide.png", "report.pdf", "File Manager")
+
+    def test_side_by_side(self):
+        (self.l / "tide.png").write_bytes(png())
+        s = self.open_(F3, "PNG", name="tide")
+        s.send("\x1bz")
+        s.until(lambda: s.shows("PNG", "report  "))
+        s.send("\x1bz")
+        s.until(lambda: s.shows("PNG") and not s.shows("report  "))
+
+
 class TuiOffice(InTerminal, Office):
     def test_word(self):
         self.put("report.docx")
