@@ -2576,7 +2576,13 @@ end;
 function PlatPollKey(var KeyCode: Word; var Shift: Byte): Boolean;
 begin
   UnixPumpInput;
-  PlatPollKey := NextKey(KeyCode, Shift);
+  if NextKey(KeyCode, Shift) then
+  begin
+    { others may be read already, and Shift belongs to this one }
+    CurShiftState := Shift;
+    PlatPollKey := True;
+  end
+  else PlatPollKey := False;
 end;
 
 function PlatKeyPressed: Boolean;
