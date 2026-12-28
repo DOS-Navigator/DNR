@@ -19,6 +19,8 @@
 //  dngmbox.inc   mail
 //  dngdays.inc   appointments, tasks, contacts and notes
 //  dngseeks.inc  one box that finds everything
+//  dngdiffs.inc  two texts side by side
+//  dnggits.inc   git
 //  dngshell.inc  terminals
 //  dngwork.inc   several of them open at the same time
 //
@@ -42,7 +44,7 @@ function RunGui(const A: TStrings_): Integer;
 
 implementation
 
-uses Math, SysUtils, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob, dngspot, dngundo, dngnames, dngtool, dngpdf, dngsheet, dngpic, dngmus, dngmail, dngcode, dngterm, dngline, dngsafe, dngday, dngseek;
+uses Math, SysUtils, dngdiff, dnggit, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob, dngspot, dngundo, dngnames, dngtool, dngpdf, dngsheet, dngpic, dngmus, dngmail, dngcode, dngterm, dngline, dngsafe, dngday, dngseek;
 
 type
   TSort = (soName, soExt, soSize, soTime);
@@ -65,18 +67,20 @@ type
     procedure Focus(const Name: AnsiString);
   end;
 
-  TScreen = (scPanels, scView, scEdit, scOutput, scWeb, scMail, scWrite, scPdf, scSheet, scPics, scMusic, scTerm, scDay, scSeek);
+  TScreen = (scPanels, scView, scEdit, scOutput, scWeb, scMail, scWrite, scPdf, scSheet, scPics, scMusic, scTerm, scDay, scSeek, scDiff, scGit);
   TOverlay = (ovNone, ovMenu, ovPalette, ovPrompt, ovConfirm, ovPlaces, ovHelp, ovJob, ovAsk,
-              ovFind, ovErrors, ovTags, ovByTag, ovMeta, ovBoxes, ovAccount, ovHeads, ovPages, ovNaming, ovDay);
+              ovFind, ovErrors, ovTags, ovByTag, ovMeta, ovBoxes, ovAccount, ovHeads, ovPages, ovNaming, ovDay, ovGitMenu, ovCommit);
 
   TPrompt = (prCopy, prMove, prDuplicate, prRename, prMkDir, prNewFile, prGoto, prMark, prUnmark,
              prFilter, prFindText, prShell, prMeta, prWeb, prWebFind, prMailFind, prMailText,
              prMailPw, prAttach,
              prPdfPw, prPdfGo, prPdfFind, prPdfAdd, prPdfAddPw, prPdfOut, prPdfSave, prPdfMove, prPdfMark, prPdfUnmark,
-             prPicSize, prPicSave, prLine, prSpot, prUnpack, prPack, prPackPw, prPackPw2, prConnect, prDayNew, prDayFind, prSeekDir);
+             prPicSize, prPicSave, prLine, prSpot, prUnpack, prPack, prPackPw, prPackPw2, prConnect, prDayNew, prDayFind, prSeekDir,
+             prGitAsk, prGitBranch, prGitTag, prGitRename, prGitFind, prGitStash, prGitRemote, prGitWho, prGitWhoMail, prGitClone);
   TConfirm = (cfTrash, cfDelete, cfUndo, cfCloseEdit, cfQuitJob, cfOverwrite, cfTagDb, cfStrip,
               cfMailErase, cfMailOff, cfDraft, cfQuitMail, cfPdfClose, cfPdfSigned, cfPdfStale, cfPdfOver,
-              cfPicLeave, cfPicOver, cfPicThere, cfTermEnd, cfLost, cfSpot, cfPack, cfDayEdit, cfDayGone, cfDayAdd, cfDayOff);
+              cfPicLeave, cfPicOver, cfPicThere, cfTermEnd, cfLost, cfSpot, cfPack, cfDayEdit, cfDayGone, cfDayAdd, cfDayOff,
+              cfDiffSave, cfGitAsk, cfGitDiscard, cfGitDrop, cfGitAnyway, cfGitAbort, cfGitSolved, cfGitInit);
 
   THitKind = (hkCmd, hkKey, hkRow, hkPanel, hkCrumb, hkSort, hkMenu, hkItem, hkList, hkButton,
               hkPlace, hkOutside, hkText, hkLink, hkSide, hkMail, hkFile, hkField);
@@ -204,6 +208,13 @@ type
     TmPick, TmDrag: Boolean;           { text is chosen; the mouse is choosing it }
     TmX0, TmX1, TmMX, TmMY, TmButton: Integer;
     TmY0, TmY1: Int64;
+
+    Cmr: TCompare;                      { two texts side by side }
+    CpRows: Integer;
+    CpLeave: Boolean;                  { saving over what another program has written was asked for once }
+    CpBar: TRect;
+    Gt: TGit;
+    GtRows, GtPRows, GtAsk: Integer;   { GtAsk: how the answer to its question is typed }
     PgEnd: PtrInt;
     constructor Create;
     procedure TermEnd;
@@ -368,6 +379,14 @@ type
     Sk: TSeek;                         { finds everything; nil until it is needed }
     SkIn: TInput;
     SkRows: Integer;
+    AwayTick: Boolean;                 { the page that gets its time now is not in front }
+    GtMenu: array of TGitAct;
+    GtName: AnsiString;
+    CmIn: TInput;                      { the words for a commit }
+    CmDoc: TDoc;
+    CmAt, CmTop, CmRows: Integer;
+    CmAmend: Boolean;
+    CmErr: AnsiString;
     MlSendTo: AnsiString;              { whom a letter is for }
 
     { geometry helpers }
@@ -545,6 +564,44 @@ type
     function  SeekKey(K: Word; M: Byte): Boolean;
     procedure SeekTyped(const Str: AnsiString);
     procedure SeekPress(const H: THit; const E: TEvent);
+    procedure CompareFiles;
+    procedure ShowCompare(X: TCompare);
+    procedure CloseCompare;
+    procedure SaveCompare;
+    function  LineSpans(DC: TDoc; L: Integer; var Blk: Boolean; var At_: Integer): TSpans;
+    procedure DiffLine(X, Y, LeftCol, NCols: Integer; const Line: AnsiString; const Sp: TSpans; const Pt_: dngdiff.TParts; Tint: TColor);
+    procedure DrawCompare;
+    function  OnlyWord(On_: Boolean): AnsiString;
+    function  CompareKey(K: Word; M: Byte): Boolean;
+    procedure ComparePress(const H: THit; const E: TEvent);
+    procedure OpenGit(const Folder: AnsiString; What: Integer; const F: AnsiString);
+    procedure CloseGit;
+    procedure GitTick;
+    function  GitLane(N: Integer): TColor;
+    function  GitInk(L: Char): TColor;
+    procedure GitWay(X0, Y0, X1, Y1: Integer; Col: TColor);
+    procedure DrawGitTabs(const R: TRect);
+    function  GitRowH(I: Integer): Integer;
+    procedure DrawGitList(const R: TRect; Active: Boolean);
+    procedure DrawGitPane(const Z: TRect; Active: Boolean);
+    function  PaneX(const Q: TRect): Integer;
+    procedure DrawGit;
+    procedure OpenGitMenu;
+    procedure DrawGitMenu;
+    function  GitMenuKey(K: Word; M: Byte): Boolean;
+    procedure GitDo(A: TGitAct);
+    function  GitKey(K: Word; M: Byte): Boolean;
+    procedure GitTyped(const Str: AnsiString);
+    procedure GitPress(const H: THit; const E: TEvent);
+    procedure GitWheel(N: Integer);
+    procedure GitPrompt(const X: AnsiString; out Why: AnsiString);
+    procedure CloneTo(const Url: AnsiString);
+    procedure GitConfirm(K: TConfirm; B: Integer);
+    procedure OpenCommit;
+    procedure CommitText(const Text: AnsiString);
+    procedure DrawCommit;
+    procedure CommitAmend;
+    function  CommitKey(K: Word; M: Byte): Boolean;
     procedure DayTick;
     procedure AskNewDay(const Text: AnsiString);
     function  DayColour(const List_: AnsiString): TColor;
@@ -790,6 +847,8 @@ type
     procedure SwapWith(X: TPage);
     procedure TakePage(I: Integer);
     function  PageAt(I: Integer): TPage;
+    procedure PageBack;
+    function  GitPlace: AnsiString;
     function  IndexOf(X: TPage): Integer;
     procedure GoPage(I: Integer);
     procedure GoHome;
@@ -1348,6 +1407,8 @@ end;
 {$I dngmbox.inc}
 {$I dngdays.inc}
 {$I dngseeks.inc}
+{$I dngdiffs.inc}
+{$I dnggits.inc}
 {$I dngover.inc}
 {$I dngnaming.inc}
 {$I dngshell.inc}
@@ -2020,6 +2081,13 @@ begin
     cmMail: OpenMail;
     cmDay: OpenDay;
     cmSeek: OpenSeek;
+    cmDiff: CompareFiles;
+    cmGit: OpenGit(GitPlace, 0, '');
+    cmGitFile:
+      if (Screen in [scView, scEdit]) and (Doc <> nil) then OpenGit(ParentOf(Doc.Path), 1, Doc.Path)
+      else if (P[Act].Now_ <> nil) and (P[Act].Now_^.Kind <> kUp) then OpenGit(P[Act].Path, 1, JoinPath(P[Act].Path, P[Act].Now_^.Name))
+      else OpenGit(P[Act].Path, 1, P[Act].Path);
+    cmClone: Ask(prGitClone, 'Copy a repository from a server', 'Its address, https://... or git@... It gets a folder of its own here', 'Copy', '');
     cmMusic: if not GoKind([scMusic]) then begin GoHome; if Mu <> nil then ShowMusic else OpenMusic('') end;
     cmMusPlay: if Mu <> nil then Mu.Toggle else begin GoHome; OpenMusic('') end;
     cmMusNext: if Mu <> nil then MsStep(1) else Say('No music is playing');
@@ -2162,7 +2230,8 @@ begin
   { a reminder lies over everything }
   if (K = kkEsc) and (Agd <> nil) and (Agd.Rings <> nil) then begin Agd.Rings := nil; Exit(True) end;
   if (Cm in [cmPages, cmNextPage, cmPrevPage, cmBeside, cmTerm, cmNewTerm]) or
-     (Screen <> scPanels) and (Cm in [cmMail, cmDay, cmMusic, cmMusPlay, cmMusNext, cmSeek]) and ((Cm <> cmSeek) or not (Screen in [scView, scEdit, scWrite, scWeb, scMail, scPdf, scSheet]) or (K = Ord('F'))) then begin Exec(Cm); Exit(True) end;
+     (Screen = scEdit) and (Cm = cmDiff) or
+     (Screen <> scPanels) and (Cm in [cmMail, cmDay, cmMusic, cmMusPlay, cmMusNext, cmSeek, cmGit, cmGitFile]) and ((Cm <> cmSeek) or not (Screen in [scView, scEdit, scWrite, scWeb, scMail, scPdf, scSheet]) or (K = Ord('F'))) then begin Exec(Cm); Exit(True) end;
   if (Screen <> scPanels) and (K = Ord('W')) and (M = kmCtrl) then begin ClosePage; Exit(True) end;
   { closing one page after the other must not end the program by one key too many }
   if (Cm = cmQuit) and (K = Ord('W')) and (Length(Pages) > 1) then begin Say('More is open: ' + CmdKey(cmPages) + ' shows it. ' + CmdKey(cmQuit) + ' quits.'); Exit(True) end;
@@ -2184,6 +2253,8 @@ begin
     scMusic: Result := MsKey(K, M);
     scDay: Result := DayKey(K, M);
     scSeek: Result := SeekKey(K, M);
+    scDiff: Result := CompareKey(K, M);
+    scGit: Result := GitKey(K, M);
     scWrite: begin Result := WriteKey(K, M); if (Screen = scWrite) and (DrAt = DrText) and (K = kkEnter) then VLeft := 0 end;
   else Result := PanelKey(K, M);
   end;
@@ -2203,6 +2274,7 @@ begin
     ovMeta: begin InputInsert(Inp, Str); List := 0; ListTop := 0; FillMeta; Exit end;
     ovNaming: begin if NmAt <= High(NmIn) then begin InputInsert(NmIn[NmAt], Str); FillNaming end; Exit end;
     ovDay: begin if (DyAt <= High(DyIn)) and (Agd.Form.F[DyAt].Names = nil) and not Agd.FormWait then begin InputInsert(DyIn[DyAt], Str); Agd.FormErr := '' end; Exit end;
+    ovCommit: begin CmErr := ''; if CmAt = 1 then CmDoc.Insert_(Str, True) else if CmAt = 0 then InputInsert(CmIn, Str); Exit end;
     ovAccount:
       begin
         if AfAt <= High(AfIn) then begin InputInsert(AfIn[AfAt], Str); AfErr := ''; AccountGuess end;
@@ -2234,6 +2306,8 @@ begin
   end;
   if Screen = scDay then DayTyped(Str)
   else if Screen = scSeek then SeekTyped(Str)
+  else if Screen = scGit then GitTyped(Str)
+  else if Screen = scDiff then
   else if Screen = scTerm then TermTyped(Str)
   else if Screen = scEdit then Doc.Insert_(Str, True)
   else if Screen = scWrite then
@@ -2274,6 +2348,9 @@ begin
       H := Hits[I];
       if (Screen = scDay) and (Ov = ovNone) and (H.Kind in [hkSide, hkRow, hkMail, hkFile]) then begin DayPress(H, E); Exit end;
       if (Screen = scSeek) and (Ov = ovNone) and (H.Kind in [hkSide, hkMail, hkField]) then begin SeekPress(H, E); Exit end;
+      if (Screen = scDiff) and (Ov = ovNone) and (H.Kind in [hkSide, hkMail, hkRow]) then begin ComparePress(H, E); Exit end;
+      if (Screen = scGit) and (Ov = ovNone) and (H.Kind in [hkSide, hkMail, hkFile]) then begin GitPress(H, E); Exit end;
+      if (Ov = ovCommit) and (H.Kind = hkField) then begin CmAt := H.A; Btn := 0; if CmAt = 2 then CommitAmend; Exit end;
       case H.Kind of
         hkCmd: Exec(TCmd(H.A));
         hkKey: Key(H.A, H.B);
@@ -2361,6 +2438,8 @@ begin
   if Screen = scWeb then begin WebScroll(N); Exit end;
   if Screen = scDay then begin DayWheel(N); Exit end;
   if Screen = scSeek then begin Sk.Step(N); Exit end;
+  if Screen = scDiff then begin Cmr.Top := Max(Min(Cmr.Top + N, Length(Cmr.Rows) - CpRows), 0); Cmr.GoRow(Max(Min(Cmr.Cur, Cmr.Top + CpRows - 1), Cmr.Top)); Exit end;
+  if Screen = scGit then begin GitWheel(N); Exit end;
   if Screen = scSheet then begin GdWheel(N, E.Mods and kmShift <> 0); Exit end;
   if Screen = scPdf then
   begin
@@ -2440,6 +2519,7 @@ begin
         AltTap := False; Mods := 0; Dirty := True;
         { other programs may have changed the folders meanwhile }
         if (E.Key = 1) and ((Screen = scPanels) or Beside) and (Ov = ovNone) then Refresh;
+        if (E.Key = 1) and (Ov = ovNone) then PageBack;
       end;
     evClose: AskQuit;
   end;
@@ -2602,9 +2682,9 @@ end;
 
 function TApp.Dump: AnsiString;
 const
-  SN: array[TScreen] of AnsiString = ('panels', 'view', 'edit', 'output', 'web', 'mail', 'write', 'pdf', 'sheet', 'picture', 'music', 'terminal', 'day', 'search');
+  SN: array[TScreen] of AnsiString = ('panels', 'view', 'edit', 'output', 'web', 'mail', 'write', 'pdf', 'sheet', 'picture', 'music', 'terminal', 'day', 'search', 'compare', 'git');
   ON_: array[TOverlay] of AnsiString = ('none', 'menu', 'palette', 'prompt', 'confirm', 'places', 'help',
-                                        'job', 'ask', 'find', 'errors', 'tags', 'bytag', 'meta', 'boxes', 'account', 'heads', 'pages', 'naming', 'form');
+                                        'job', 'ask', 'find', 'errors', 'tags', 'bytag', 'meta', 'boxes', 'account', 'heads', 'pages', 'naming', 'form', 'actions', 'commit');
 var
   I: Integer;
 begin
@@ -2777,6 +2857,50 @@ begin
         if I = Sk.Cur then Result := Result + ' [here]';
       end;
     for I := 0 to High(Sk.Said) do Result := Result + #10'said=' + StringReplace(StringReplace(Sk.Said[I].Text, #1, '<', [rfReplaceAll]), #2, '>', [rfReplaceAll]);
+  end;
+  if (Cmr <> nil) and (Screen = scDiff) then
+  begin
+    Result := Result + #10'left=' + Cmr.Name[0] + #10'right=' + Cmr.Name[1] + #10'differences=' + IntToStr(Length(Cmr.Hunks)) + #10'side=' + IntToStr(Cmr.Side);
+    for I := 0 to High(Cmr.Rows) do
+    begin
+      Result := Result + #10'row=';
+      if Cmr.Rows[I].Skip > 0 then Result := Result + '... ' + IntToStr(Cmr.Rows[I].Skip)
+      else begin
+        if Cmr.Rows[I].Hunk < 0 then Result := Result + '= ' else if Cmr.Rows[I].L < 0 then Result := Result + '+ ' else if Cmr.Rows[I].R < 0 then Result := Result + '- ' else Result := Result + '* ';
+        Result := Result + Cmr.Line(0, I) + ' | ' + Cmr.Line(1, I);
+      end;
+      if I = Cmr.Cur then Result := Result + ' [here]';
+    end;
+  end;
+  if (Gt <> nil) and (Screen = scGit) then
+  begin
+    Result := Result + #10'part=' + GitTitle(Gt.Part) + #10'about=' + Gt.Summary + #10'find=' + Gt.Find + #10'only=' + Gt.OnlyPath + #10'inpane=' + IntToStr(Ord(Gt.InPane));
+    for I := 0 to High(Gt.Rows) do
+      with Gt.Rows[I] do
+      begin
+        if Kind = gkHead then Result := Result + #10'head=' + Title
+        else if Kind = gkFile then Result := Result + #10'row=' + Letter + ' ' + Path
+        else Result := Result + #10'row=' + Title;
+        if Kind = gkCommit then begin if Names <> '' then Result := Result + ' (' + Names + ')' end else if Here then Result := Result + ' [now]';
+        if I = Gt.Cur then Result := Result + ' [here]';
+      end;
+    for I := 0 to High(Gt.Pane) do
+      with Gt.Pane[I] do
+      begin
+        Result := Result + #10'line=';
+        case Kind of
+          glSame: Result := Result + '= ';
+          glOld: Result := Result + '- ';
+          glNew: Result := Result + '+ ';
+          glGap: Result := Result + '... ' + IntToStr(Plus);
+          glFile: Result := Result + Letter + ' ';
+          glWho: Result := Result + Old + '| ';
+        end;
+        Result := Result + Text;
+        if Gt.InPane and (I = Gt.PCur) then Result := Result + ' [here]';
+      end;
+    if Ov = ovGitMenu then for I := 0 to High(GtMenu) do begin Result := Result + #10'choice=' + Gt.ActTitle(GtMenu[I]); if I = List then Result := Result + ' [here]' end;
+    if Ov = ovCommit then Result := Result + #10'subject=' + CmIn.Text + #10'details=' + StringReplace(CmDoc.Bytes, #10, '|', [rfReplaceAll]) + #10'at=' + IntToStr(CmAt) + #10'amend=' + IntToStr(Ord(CmAmend)) + #10'error=' + CmErr;
   end;
   if (Agd <> nil) and (Screen = scDay) then
   begin
@@ -3006,6 +3130,7 @@ begin
   Ml.Free;
   Agd.Free;
   Sk.Free;
+  CmDoc.Free;
   Bk.Free; Pd.Free; Pict.Free;
   PvBook.Free; PvPdf.Free; PvCd.Free; CdDoc.Free;
   for I := 0 to High(Pages) do Pages[I].Free;

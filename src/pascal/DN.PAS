@@ -111,7 +111,7 @@ uses
      DNFormat,
      Format,
 {$IFNDEF CPUI8086}
-       MusView, CodeView, SafeText, ToolWin, TermView, DayView, SeekView, SpotDrv, dngspot, DnPlat,
+       MusView, CodeView, SafeText, ToolWin, TermView, DayView, SeekView, DiffView, GitView, SpotDrv, dngspot, DnPlat,
 {$ENDIF}
 
 {$ifdef CdPlayer}
@@ -849,6 +849,8 @@ begin
      cmMusic: begin ClearEvent(Event); CM_Music(nil) end;
      cmDay: begin ClearEvent(Event); CM_Day end;
      cmSeek: begin ClearEvent(Event); CM_Seek(nil) end;
+     cmGit: begin ClearEvent(Event); CM_Git(nil) end;
+     cmClone: begin ClearEvent(Event); CM_Clone(nil) end;
      cmDayFile: if CM_DayFile(PString(Event.InfoPtr)^) then ClearEvent(Event);
      cmTerminal: begin ClearEvent(Event); CM_Terminal(PlatKeyShift and 3 <> 0) end;
      cmNewTerminal: begin ClearEvent(Event); CM_Terminal(True) end;

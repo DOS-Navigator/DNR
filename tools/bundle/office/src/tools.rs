@@ -81,6 +81,10 @@ pub extern "C" fn dnr_tool_run() -> i32 {
         }
         "tmsu" => exit(crate::tags::main(args)),
         "places" => exit(crate::places::main()),
+        "git" => {
+            let args: Vec<String> = args.iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+            exit(crate::git::main(&args))
+        }
         "seek" => {
             let args: Vec<String> = args.iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
             exit(crate::seek::main(&args))

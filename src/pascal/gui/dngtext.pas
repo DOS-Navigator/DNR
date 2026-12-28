@@ -63,6 +63,8 @@ type
     { Why this file must not be edited as text; '' when it may. }
     function  EditBlock: AnsiString;
     function  Save: Boolean;
+    { It was saved another way }
+    procedure Saved;
     { What Save writes }
     function  Bytes: RawByteString;
     function  Modified: Boolean;
@@ -73,6 +75,8 @@ type
     procedure WrapTyped(Cols: Integer);
     { These lines instead of as many from Y on. The caret stays at its letter }
     procedure Change(Y: Integer; const N: TStrings_);
+    { These lines instead of NOld from L on }
+    procedure Swap(L, NOld: Integer; const N: TStrings_);
     procedure DelSel;
     procedure Undo;
     procedure Redo;
@@ -601,6 +605,13 @@ begin
   Unguard;
 end;
 
+procedure TDoc.Saved;
+begin
+  SavedAt := UPos;
+  if UPos > 0 then U[UPos - 1].Typing := False;
+  Unguard;
+end;
+
 function TDoc.Modified: Boolean;
 begin
   Result := UPos <> SavedAt;
@@ -650,6 +661,16 @@ begin
   end;
   Apply(L, NOld, N);
   CX := X; CY := Y; AX := X; AY := Y;
+end;
+
+procedure TDoc.Swap(L, NOld: Integer; const N: TStrings_);
+var
+  All: TStrings_;
+begin
+  All := N;
+  { a text has at least one line }
+  if (N = nil) and (NOld >= Count) then begin All := nil; SetLength(All, 1) end;
+  Replace(L, NOld, All, 0, Min(L, Count - NOld + Length(All) - 1), False);
 end;
 
 procedure TDoc.Undo;

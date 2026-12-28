@@ -632,6 +632,10 @@ CONST
     cmConnect         = 11176;
   cmDay             = 11177;
   cmSeek            = 11179;
+  cmCompareFiles    = 11180;
+  cmGit             = 11181;
+  cmGitFile         = 11182;
+  cmClone           = 11183;
   cmDayFile         = 11178;            { InfoPtr: the name of a file. Is it one for the calendar? }
   cmPanelHere       = 11170;            { asks whether this panel is still there }
 

@@ -781,3 +781,56 @@ impl Far {
         })
     }
 }
+
+/// A program on the other computer, to talk to. It is there for git
+pub struct Pipe {
+    run: Runtime,
+    lines: Vec<Line>,
+    to: Option<russh::ChannelStream<client::Msg>>,
+}
+
+impl Drop for Pipe {
+    fn drop(&mut self) {
+        // what ends here has a last word to say, and needs the runtime for it
+        let _in = self.run.enter();
+        self.to = None;
+        self.lines.clear()
+    }
+}
+
+impl Pipe {
+    pub fn open(what: &str, command: &str) -> Res<Pipe> {
+        // what is asked for once is enough for the next one
+        static WORDS: std::sync::Mutex<Option<HashMap<String, String>>> = std::sync::Mutex::new(None);
+        let host = host(what)?;
+        let run = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build()?;
+        let mut words = WORDS.lock().unwrap().take().unwrap_or_default();
+        let r: Res<_> = run.block_on(async {
+            let lines = call(&host, &mut words, 0).await?;
+            let c = patient(lines.last().unwrap().channel_open_session()).await??;
+            patient(c.exec(true, command)).await??;
+            Ok((lines, c.into_stream()))
+        });
+        *WORDS.lock().unwrap() = Some(words);
+        let (lines, to) = r?;
+        Ok(Pipe { run, lines, to: Some(to) })
+    }
+}
+
+impl io::Read for Pipe {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        let to = self.to.as_mut().unwrap();
+        self.run.block_on(patient(to.read(into))).map_err(|_| io::Error::other("stopped"))?
+    }
+}
+
+impl Write for Pipe {
+    fn write(&mut self, from: &[u8]) -> io::Result<usize> {
+        let to = self.to.as_mut().unwrap();
+        self.run.block_on(patient(to.write(from))).map_err(|_| io::Error::other("stopped"))?
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        let to = self.to.as_mut().unwrap();
+        self.run.block_on(patient(to.flush())).map_err(|_| io::Error::other("stopped"))?
+    }
+}

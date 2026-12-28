@@ -138,6 +138,12 @@ var
 { The next line of an answer, taken apart. From begins with 1 }
 function  TakeRow(const Body: RawByteString; var From: Integer; out W: TStrings_): Boolean;
 
+{ What a tool wants to know, in words. Input: 0 one of the buttons, 1 a line, 2 one that is not shown.
+  Careful: it should not be answered yes by accident }
+procedure TalkQuestion(S: TTalk; out Title: AnsiString; out Lines, Buttons: TStrings_; out Input: Integer; out Careful: Boolean);
+{ Why it did not work, in words }
+function  TalkWhy(const Code, Why: AnsiString): AnsiString;
+
 { Whether there can be any }
 function  SpotsHere: Boolean;
 { Is this a folder in one, or one itself? }
@@ -880,6 +886,11 @@ begin
     Result := Result + ': ' + Why;
 end;
 
+function TalkWhy(const Code, Why: AnsiString): AnsiString;
+begin
+  Result := Said(Code, Why, nil);
+end;
+
 { ===== jobs ============================================================= }
 
 procedure TSpotJob.Go(What: TSpotStep; S: TSpot; const W: TStrings_; const A: AnsiString);
@@ -1507,52 +1518,58 @@ begin
 end;
 
 { What the tool wants to know, in words }
-procedure TSpotJob.Question;
+procedure TalkQuestion(S: TTalk; out Title: AnsiString; out Lines, Buttons: TStrings_; out Input: Integer; out Careful: Boolean);
 var
   X: AnsiString;
   I: Integer;
 begin
-  X := Spot.AskText;
+  X := S.AskText;
   I := Pos(#10, X);
   if I = 0 then I := Length(X) + 1;
-  AskLines := nil;
-  AskInput := 2;
+  Lines := nil;
+  Input := 2;
   Careful := False;
-  AskButtons := Lst_(['OK', T('Cancel', 'Отмена')]);
-  AskTitle := T('Password for ', 'Пароль для ') + Copy(X, 1, I - 1);
-  case Spot.AskKind of
-    'wrong': Add_(AskLines, T('This was not the right one. Try again.', 'Пароль не подошёл. Попробуйте ещё раз.'));
+  Buttons := Lst_(['OK', T('Cancel', 'Отмена')]);
+  Title := T('Password for ', 'Пароль для ') + Copy(X, 1, I - 1);
+  case S.AskKind of
+    'name': begin Title := T('Your name at ', 'Ваше имя на ') + X; Input := 1 end;
+    'wrong': Add_(Lines, T('This was not the right one. Try again.', 'Пароль не подошёл. Попробуйте ещё раз.'));
     'phrase', 'wrongphrase':
       begin
-        AskTitle := T('Passphrase of the key ', 'Фраза-пароль ключа ') + NameOf(X);
-        if Spot.AskKind = 'wrongphrase' then Add_(AskLines, T('This was not the right one. Leave it empty to go on without the key.', 'Не подошла. Оставьте пустой, чтобы продолжить без ключа.'))
-        else Add_(AskLines, T('Leave it empty to go on without the key.', 'Оставьте пустой, чтобы продолжить без ключа.'));
+        Title := T('Passphrase of the key ', 'Фраза-пароль ключа ') + NameOf(X);
+        if S.AskKind = 'wrongphrase' then Add_(Lines, T('This was not the right one. Leave it empty to go on without the key.', 'Не подошла. Оставьте пустой, чтобы продолжить без ключа.'))
+        else Add_(Lines, T('Leave it empty to go on without the key.', 'Оставьте пустой, чтобы продолжить без ключа.'));
       end;
     'question', 'secret':
       begin
-        AskTitle := Copy(X, 1, I - 1);
+        Title := Copy(X, 1, I - 1);
         System.Delete(X, 1, I);
         repeat
           I := Pos(#10, X);
           if I = 0 then I := Length(X) + 1;
-          Add_(AskLines, Copy(X, 1, I - 1));
+          Add_(Lines, Copy(X, 1, I - 1));
           System.Delete(X, 1, I);
         until X = '';
-        if Spot.AskKind = 'question' then AskInput := 1;
+        if S.AskKind = 'question' then Input := 1;
       end;
     'hostkey':
       begin
-        AskInput := 0;
+        Input := 0;
         Careful := True;
-        AskTitle := T('Connect to ', 'Подключиться к ') + Copy(X, 1, I - 1) + '?';
+        Title := T('Connect to ', 'Подключиться к ') + Copy(X, 1, I - 1) + '?';
         System.Delete(X, 1, I);
-        Add_(AskLines, T('You have not been there before. Its key is', 'Вы там ещё не были. Ключ этого компьютера:'));
+        Add_(Lines, T('You have not been there before. Its key is', 'Вы там ещё не были. Ключ этого компьютера:'));
         I := Pos(#10, X);
-        Add_(AskLines, Copy(X, I + 1, MaxInt));
-        Add_(AskLines, T('Compare it with what its owner tells you, or go on if you trust the network.', 'Сравните его с тем, что сообщил владелец, или продолжайте, если доверяете сети.'));
-        AskButtons := Lst_([T('Trust it', 'Доверять'), T('Cancel', 'Отмена')]);
+        Add_(Lines, Copy(X, I + 1, MaxInt));
+        Add_(Lines, T('Compare it with what its owner tells you, or go on if you trust the network.', 'Сравните его с тем, что сообщил владелец, или продолжайте, если доверяете сети.'));
+        Buttons := Lst_([T('Trust it', 'Доверять'), T('Cancel', 'Отмена')]);
       end;
   end;
+end;
+
+procedure TSpotJob.Question;
+begin
+  TalkQuestion(Spot, AskTitle, AskLines, AskButtons, AskInput, Careful);
   State := jsAsk;
 end;
 

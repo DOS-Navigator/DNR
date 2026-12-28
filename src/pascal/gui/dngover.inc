@@ -135,6 +135,8 @@ begin
     ovPages: DrawPagesList;
     ovNaming: DrawNaming;
     ovDay: DrawDayForm;
+    ovGitMenu: DrawGitMenu;
+    ovCommit: DrawCommit;
   end;
 end;
 
@@ -390,7 +392,7 @@ end;
 { What is typed there is not for the eyes of others }
 function TApp.HiddenIn(K: TPrompt): Boolean;
 begin
-  Result := (K in [prMailPw, prPdfPw, prPdfAddPw, prPackPw, prPackPw2]) or (K = prSpot) and (Job <> nil) and (Job.AskInput = 2);
+  Result := (K in [prMailPw, prPdfPw, prPdfAddPw, prPackPw, prPackPw2]) or (K = prSpot) and (Job <> nil) and (Job.AskInput = 2) or (K = prGitAsk) and (GtAsk = 2);
 end;
 
 function Paired(const A, B: TStrings_): TStrings_;
@@ -420,6 +422,7 @@ begin
   case PrKind of
     prDayNew: Agd.New(X);
     prDayFind: Agd.Look(X);
+    prGitAsk..prGitClone: begin GitPrompt(X, Dst); if Dst <> '' then Bad(Dst) end;
     prSeekDir:
       begin
         Dst := FullPath(X, P[Act].Path);
@@ -638,6 +641,8 @@ begin
     cfDayEdit: if B < 2 then Agd.Edit(B = 0);
     cfDayGone: if B < 2 then Agd.Remove(B = 0);
     cfDayOff: if B = 0 then Agd.Remove(False);
+    cfDiffSave: if B < 2 then begin if B = 0 then SaveCompare; if (B = 1) or not Cmr.Modified then begin FreeAndNil(Cmr); Screen := scPanels; Refresh end end;
+    cfGitAsk..cfGitInit: GitConfirm(CfKind, B);
     cfDayAdd: if B = 0 then begin OpenDay; if Agd <> nil then Agd.Import(DyFile) end else if B = 1 then ShowDoc(DyFile, False);
     cfPack: if B = 0 then StartPack else PackPw := '';
     cfQuitMail: if B = 0 then Quit := True;
@@ -1397,6 +1402,7 @@ begin
             end;
             if PrKind = prPdfPw then ClosePdf;
             if PrKind = prSpot then AnswerSpot(99, '');
+            if (PrKind = prGitAsk) and (Gt <> nil) then Gt.Stop_;
             PackPw := '';
           end;
         kkEnter:
@@ -1517,6 +1523,8 @@ begin
     ovHeads: Result := HeadsKey(K, M);
     ovNaming: Result := NamingKey(K, M);
     ovDay: Result := DayFormKey(K, M);
+    ovGitMenu: Result := GitMenuKey(K, M);
+    ovCommit: Result := CommitKey(K, M);
     ovErrors:
       if K in [kkEsc, kkEnter, kkSpace, Ord('C')] then Ov := ovNone
       else ListKey(K, Length(Errs) - ListRows + 1);

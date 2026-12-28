@@ -44,6 +44,7 @@ mod cloud;
 mod day;
 mod far;
 mod font;
+mod git;
 mod ical;
 mod layout;
 mod music;

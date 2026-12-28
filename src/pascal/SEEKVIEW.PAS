@@ -24,7 +24,7 @@ implementation
 uses
   { the views come last: both worlds have a TEvent and a TRect }
   SysUtils, Classes, Math, dngfs, dngwin, dngtext, dngtool, dngspot, dngday, dngseek, Objects, Advance, DnHelp, Drivers, Views, Dialogs,
-  DnApp, Commands, DnPlat, TagMeta, ToolWin, MailView, DayView, PdfView, PicView, MusView, FViewer, Microed, Drives, FlPanelX, DblWnd;
+  DnApp, Commands, DnPlat, TagMeta, ToolWin, MailView, DayView, PdfView, PicView, MusView, FViewer, Microed, Drives, FlPanelX, DblWnd, DiffView;
 
 const
   hsSeekDir = 159;
@@ -73,35 +73,6 @@ type
 var
   Sk: TSeek = nil;
   IsOpen: Boolean = False;               { its window is on the screen }
-
-function T8(const En, Ru: ShortString): AnsiString;
-begin
-  Result := FromDos(Tr(En, Ru));
-end;
-
-function CellsOf(const S: AnsiString): Integer;
-begin
-  Result := Chars(S, Length(S));
-end;
-
-{ As much of it as fits. The number of columns it takes }
-function Say8(var B: TDrawBuffer; X, W: Integer; const S: AnsiString; C: Byte): Integer;
-begin
-  Result := CellsOf(S);
-  if W <= 0 then Exit(0);
-  if Result <= W then begin PutLong(B, X, W, S, C); Exit end;
-  Result := W;
-  if W > 12 then PutLong(B, X, W, Copy(S, 1, AtCol(S, W - 3)) + '...', C) else PutLong(B, X, W, Copy(S, 1, AtCol(S, W)), C);
-end;
-
-{ The end of a path says more than its beginning }
-function SayTail(var B: TDrawBuffer; X, W: Integer; const S: AnsiString; C: Byte): Integer;
-begin
-  Result := CellsOf(S);
-  if (Result <= W) or (W <= 6) then Exit(Say8(B, X, W, S, C));
-  PutLong(B, X, W, '...' + Copy(S, AtCol(S, Result - W + 3) + 1, Length(S)), C);
-  Result := W;
-end;
 
 { ---- the window ---- }
 

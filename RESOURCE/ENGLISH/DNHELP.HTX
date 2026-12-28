@@ -3409,6 +3409,66 @@ that was scanned is a picture, and its words are not read.
  Letters are looked for on the server of your accounts in dn, when
 dn knows the password. Your day needs no folder: it is always found.
 
+.topic Git=48096, GitLog=48098, GitRefs=48099
+.title Git
+
+ Ctrl-F8 shows the repository that the folder of the panel is in.
+Nothing has to be installed. At the left are the rows, at the right
+is what the row under the cursor is about: Right and Left go there
+and back, Tab goes from the changes to the history and the branches.
+
+  Space        Changes: put a file into the next commit, or take it
+               out. At the right: only this one difference
+  Ctrl-A       All of them
+  F2           Commit. With no file chosen, all changed ones go in
+  Enter        Changes, and a file of a commit: compare both versions
+               History: look at it. Branches: switch to it
+  F3, F4       View and edit the file
+  F5, F6       Pull from the server, push to it
+  Shift-F5     Only fetch
+  F7           Find in the history; there you can just type
+  F8           Discard the changes, or delete the branch
+  Ctrl-Z       Bring back what was discarded
+  Ctrl-N       A new branch, Ctrl-T - a tag for this commit
+  Ctrl-H       The history of this file
+  Ctrl-B       Who wrote each line
+  Ctrl-L       The history of all branches together
+  F9           All that can be done here: merge, put changes away,
+               take a commit back and more
+  Esc          Back; close
+
+ After a merge, files with a conflict stand at the top. Edit them,
+or take one of the two versions with F9, then press Space on them,
+and F2 ends the merge.
+
+ For servers dn uses the keys and the agent of ssh. It asks for a
+name and a password or token when the server wants one, and gives
+them to the program git to keep, when that is installed.
+
+ Utilities - Copy a repository from a server makes a new folder in
+the panel with it.
+
+.topic Diff=48097
+.title Compare files
+
+ Ctrl-F7 shows two files side by side: the two that are marked, or
+the one under the cursor and the file with the same name in the
+other panel, or else the one under the cursor there. The letters
+that differ in a line are marked.
+
+  Space        The next difference; Backspace - the previous one
+  Tab          The other side
+  F5           Copy this difference from this side to the other one
+  Alt-Left     Copy it to the left, Alt-Right - to the right
+  Ctrl-Z       Undo
+  F2           Save
+  F4           Edit the file of this side
+  F9           Only the differences, or everything
+  Shift-F9     Do not count spaces
+  Ctrl-C       Copy the lines to the clipboard
+  Ctrl-R       Read both files again
+  Esc          Close
+
 .topic Music=48089
 .title Music
 
