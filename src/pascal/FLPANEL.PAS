@@ -1523,6 +1523,9 @@ GotoKB:
                  cmInsertDrive,
                  cmUnarchive,
                  cmCopyCollection,
+{$IFNDEF CPUI8086}
+                 cmPanelHere,
+{$ENDIF}
                  cmDropped: CommandHandle(Event);
 
                  cmScrollBarChanged: if ScrollBar = Event.InfoPtr then begin

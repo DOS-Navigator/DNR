@@ -12,6 +12,7 @@ import atexit
 import codecs
 import email
 import email.policy
+import io
 import http.server
 import json
 import os
@@ -28,6 +29,7 @@ import threading
 import time
 import unicodedata
 import unittest
+import zipfile
 import zlib
 from pathlib import Path
 from unittest import mock
@@ -43,6 +45,7 @@ import pdfs
 import pictures
 import programs
 import songs
+import sshserver
 from pictures import BLACK, BLUE, GREEN, RED, WHITE
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -2211,7 +2214,7 @@ class Terminal:
 
 F12, SHIFT_F12, ALT_F12, ALT_F6 = "\x1b[24~", "\x1b[24;2~", "\x1b[24;3~", "\x1b[17;3~"
 CTRL_F12 = "\x1b[24;5~"
-F6, CTRL_Z = "\x1b[17~", "\x1a"
+F6, CTRL_Z, SHIFT_F1 = "\x1b[17~", "\x1a", "\x1b[1;2P"
 SHIFT_F2, SHIFT_F4 = "\x1b[1;2Q", "\x1b[1;2S"
 F2, F3, F4, F5, F7 = "\x1bOQ", "\x1bOR", "\x1bOS", "\x1b[15~", "\x1b[18~"
 F8, F9, F11, CTRL_RIGHT, ALT_F1 = "\x1b[19~", "\x1b[20~", "\x1b[23~", "\x1b[1;5C", "\x1b[1;3P"
@@ -3446,6 +3449,509 @@ class TuiOffice(InTerminal, Office):
         s.send(HOME + DOWN)
         s.send(4 * INS)
         s.until(lambda: re.search("4.*selected", str(s.screen)))
+
+
+class Archives(Case):
+    """Archives are folders: they are looked at, changed, made and unpacked in the panels."""
+    FILES = {"notes.txt": b"first line\nsecond line\n", "pictures/beach.txt": b"sand", "pictures/raw/a.txt": b"a",
+             "\u0447\u0438\u0442\u0430\u0439.txt": "\u043f\u0440\u0438\u0432\u0435\u0442".encode()}
+
+    def setUp(self):
+        super().setUp()
+        self.temp = self.tmp / "temp"
+        self.temp.mkdir()
+        for name in ("TEMP", "TMP", "TMPDIR"):
+            self.addCleanup(lambda n=name, v=os.environ.get(name): os.environ.pop(n, None) if v is None else os.environ.update({n: v}))
+            os.environ[name] = str(self.temp)
+        self.zip = self.pack(self.l / "trip.zip", self.FILES)
+
+    def pack(self, p, files):
+        with zipfile.ZipFile(p, "w", zipfile.ZIP_DEFLATED) as z:
+            for n, b in files.items():
+                z.writestr(n, b)
+        return p
+
+    def inside(self, p=None):
+        with zipfile.ZipFile(io.BytesIO((p or self.zip).read_bytes())) as z:
+            self.assertIsNone(z.testzip())
+            return {n: z.read(n) for n in z.namelist() if not n.endswith("/")}
+
+    def tree(self, p):
+        return {x.relative_to(p).as_posix(): x.read_bytes() for x in p.rglob("*") if x.is_file()}
+
+    def nothing_left(self):
+        """Copies that were looked at are gone, and so is what a change was written to"""
+        self.assertEqual([p.name for p in self.tmp.rglob("*") if "dn-new" in p.name or p.name.startswith(".dn-")], [])
+
+
+class GuiArchives(Archives):
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(self.nothing_left)
+
+    def test_looking_around(self):
+        s = self.gui("down", "enter", "wait", "down", "enter", "wait", "down", "enter", "wait")
+        self.assertEqual((s["path0"], s["items0"]), ([str(self.zip / "pictures" / "raw")], ["2"]))
+        steps = ("down", "enter", "wait", "down", "enter", "wait")
+        s = self.gui(*steps, "back", "wait")
+        self.assertEqual((s["path0"], s["cursor0"]), ([str(self.zip)], ["pictures"]))
+        s = self.gui(*steps, "back", "wait", "back", "wait")
+        self.assertEqual((s["path0"], s["cursor0"]), ([str(self.l)], ["trip.zip"]))
+        s = self.gui(*steps, "alt+left", "wait", "alt+left", "wait", "alt+right", "wait")
+        self.assertEqual(s["path0"], [str(self.zip)])
+
+    def test_taking_files_out(self):
+        s = self.gui("down", "enter", "wait", "ctrl+a", "f5", "enter", "wait")
+        self.assertEqual(s["message"], ["Copied 4 items, 40 B"])
+        self.assertEqual(self.tree(self.r), self.FILES)
+        # and back where they were
+        s = self.gui("down", "enter", "wait", "ctrl+a", "f5", "enter", "s", "wait")
+        self.assertEqual(self.tree(self.r), self.FILES)
+        shutil.rmtree(self.r)
+        self.r.mkdir()
+        self.gui("down", "enter", "wait", "ctrl+a", "f5", "enter", "wait", "ctrl+z", "enter", "wait")
+        self.assertEqual(self.tree(self.r), {})
+
+    def test_onto_a_file(self):
+        """An archive takes the place of one with its name, and other files go into it"""
+        old = self.pack(self.r / "trip.zip", {"old.txt": b"old"})
+        (self.l / "one.dat").write_bytes(b"new")
+        (self.r / "one.dat").write_bytes(b"old")
+        self.gui("down", "expect:cursor0=one.dat", "f5", "text:" + str(self.r / "one.dat"), "enter", "r", "wait")
+        self.assertEqual((self.r / "one.dat").read_bytes(), b"new")
+        self.gui("down", "down", "expect:cursor0=trip.zip", "f5", "text:" + str(old), "enter", "r", "wait")
+        self.assertEqual(self.inside(old), self.FILES)
+        self.gui("down", "expect:cursor0=one.dat", "f5", "text:" + str(old), "enter", "wait")
+        self.assertEqual(self.inside(old), {**self.FILES, "one.dat": b"new"})
+        s = self.gui("f7", "text:trip.zip", "enter")
+        self.assertEqual(s["overlay"], ["prompt"])
+
+    def test_putting_files_in(self):
+        (self.r / "new" / "deep").mkdir(parents=True)
+        (self.r / "new" / "deep" / "x").write_bytes(b"x")
+        (self.r / "notes.txt").write_bytes(b"other")
+        self.l, self.r = self.r, self.zip
+        self.gui("wait", "ctrl+a", "f5", "enter", "wait", "enter", "wait")          # Enter alone replaces nothing
+        self.assertEqual(self.inside(), {**self.FILES, "new/deep/x": b"x"})
+        s = self.gui("wait", "down", "down", "f6", "enter", "wait", "r", "wait")
+        self.assertEqual(self.inside(), {**self.FILES, "new/deep/x": b"x", "notes.txt": b"other"})
+        self.assertEqual((self.names(self.l), s["overlay"]), (["new"], ["none"]))
+
+    def test_changing_it(self):
+        self.gui("down", "enter", "wait", "end", "f2", "text:other", "enter", "wait", "f7", "text:made", "enter", "wait",
+                 "home", "down", "down", "expect:cursor0=pictures", "f8", "d", "wait")
+        now = dict(self.FILES)
+        now["other.txt"] = now.pop("\u0447\u0438\u0442\u0430\u0439.txt")
+        self.assertEqual(self.inside(), {k: v for k, v in now.items() if "/" not in k})
+        with zipfile.ZipFile(self.zip) as z:
+            self.assertIn("made/", z.namelist())
+
+    def test_editing_a_file_in_it(self):
+        s = self.gui("down", "enter", "wait", "down", "down", "expect:cursor0=notes.txt", "f4", "wait", "text:NEW ", "f2", "wait")
+        self.assertEqual(s["message"], ["Saved into trip.zip"])
+        self.assertEqual(self.inside(), {**self.FILES, "notes.txt": b"NEW first line\nsecond line\n"})
+        # a new one, which is there once it was saved
+        self.gui("down", "enter", "wait", "shift+f4", "text:list.txt", "enter", "wait", "text:milk", "f2", "wait")
+        self.assertEqual(self.inside()["list.txt"], b"milk")
+
+    def test_another_program_saves_it(self):
+        def saves():
+            for _ in range(300):
+                for p in self.temp.glob(".dn-*/notes.txt"):
+                    if p.stat().st_size == 23:
+                        time.sleep(0.3)
+                        p.write_bytes(b"from elsewhere")
+                        return
+                time.sleep(0.05)
+        t = threading.Thread(target=saves)
+        t.start()
+        s = self.gui("down", "enter", "wait", "down", "down", "f3", "wait", "esc", "await:message=Saved into")
+        t.join()
+        self.assertEqual(self.inside()["notes.txt"], b"from elsewhere")
+        self.assertEqual(s["message"], ["Saved into trip.zip"])
+
+    def test_one_in_another(self):
+        self.pack(self.l / "outer.zip", {"inner.zip": self.zip.read_bytes()})
+        s = self.gui("down", "expect:cursor0=outer.zip", "enter", "wait", "down", "enter", "wait", "end", "expect:cursor0=\u0447\u0438\u0442\u0430\u0439.txt", "f5", "enter", "wait",
+                     "home", "enter", "wait")
+        self.assertEqual((s["path0"], s["cursor0"]), ([str(self.l / "outer.zip")], ["inner.zip"]))
+        self.assertEqual(self.names(self.r), ["\u0447\u0438\u0442\u0430\u0439.txt"])
+        # a change would not find its way back, so there is none
+        s = self.gui("down", "enter", "wait", "down", "enter", "wait", "end", "f8", "d", "wait")
+        self.assertEqual(s["overlay"], ["errors"])
+        self.assertIn("cannot be changed", s["problem"][0])
+
+    def test_from_one_to_another(self):
+        other = self.pack(self.r / "b.zip", {"b": b"b"})
+        self.r = other
+        self.gui("wait", "down", "enter", "wait", "ctrl+a", "f6", "enter", "wait")
+        self.assertEqual(self.inside(other), {**self.FILES, "b": b"b"})
+        self.assertEqual(self.inside(), {})
+
+    def test_making_and_unpacking(self):
+        (self.l / "d").mkdir()
+        (self.l / "d" / "x.txt").write_text("x")
+        for name in ("one.zip", "one.7z", "one.tar.gz", "one.tar.zst"):
+            with self.subTest(name):
+                s = self.gui("home", "down", "expect:cursor0=d", "shift+f1", "ctrl+a", "text:" + name, "enter", "wait")
+                self.assertEqual((s["message"], s["cursor0"]), (["Made " + name], [name]))
+                s = self.gui("home", *["down"] * self.at(name), "expect:cursor0=" + name, "shift+f2", "enter", "wait")
+                self.assertEqual((self.r / "one" / "d" / "x.txt").read_text(), "x", s)
+                shutil.rmtree(self.r / "one")
+                (self.l / name).unlink()
+        s = self.gui("home", "down", "shift+f1", "ctrl+a", "text:trip.zip", "enter")
+        self.assertEqual(s["asks"], ["trip.zip already exists"])
+        s = self.gui("home", "down", "shift+f1", "ctrl+a", "text:trip.doc", "enter")
+        self.assertEqual(s["error"], ["It has to end with .zip, .7z or .tar.gz, for example."])
+
+    def at(self, name):
+        """How many times Down reaches it from the top"""
+        folders = sorted(p.name for p in self.l.iterdir() if p.is_dir())
+        return (folders + sorted(p.name for p in self.l.iterdir() if p.is_file())).index(name) + 1
+
+    def test_passwords(self):
+        lock = ("ctrl+p", "text:pack with a password", "enter", "ctrl+a", "text:safe.zip", "enter", "text:s\u00e9same")
+        s = self.gui("down", *lock, "enter", "text:other", "enter")
+        self.assertEqual(s["error"], ["This is not the same password."])
+        self.assertNotIn("other", " ".join(sum(s.values(), [])))
+        self.gui("down", *lock, "enter", "text:s\u00e9same", "enter", "wait")
+        s = self.gui("home", "down", "expect:cursor0=safe.zip", "enter", "wait", "down", "f5", "enter", "wait", "text:no", "enter", "wait")
+        self.assertEqual((s["overlay"], s["asks"]), (["prompt"], ["Password for safe.zip"]))
+        s = self.gui("home", "down", "enter", "wait", "down", "f5", "enter", "wait", "text:no", "enter", "wait", "text:s\u00e9same", "enter", "wait")
+        self.assertEqual((self.r / "trip.zip").read_bytes(), self.zip.read_bytes())
+
+    def test_what_is_wrong_is_said(self):
+        self.zip.write_bytes(b"this is only text")
+        s = self.gui("down", "enter", "wait")
+        self.assertEqual((s["path0"], s["message"]), ([str(self.l)], ["Cannot open trip.zip: it is damaged"]))
+        self.pack(self.zip, self.FILES)
+        s = self.gui("down", "ctrl+p", "text:test an archive", "enter", "wait")
+        self.assertEqual(s["message"], ["trip.zip is in order"])
+        b = bytearray(self.zip.read_bytes())
+        b[b.index(b"notes.txt") + 12] ^= 255
+        self.zip.write_bytes(b)
+        s = self.gui("down", "ctrl+p", "text:test an archive", "enter", "wait")
+        self.assertIn("damaged", s["problem"][0])
+        s = self.gui("down", "enter", "wait", "ctrl+a", "f6", "enter", "wait")
+        self.assertEqual(s["overlay"], ["errors"])
+        self.assertEqual(self.zip.read_bytes(), b)              # nothing is removed when not all arrived
+
+    def test_what_does_not_go(self):
+        for step in ("alt+f7", "f12", "shift+f1"):
+            s = self.gui("down", "enter", "wait", "down", step)
+            self.assertEqual((s["overlay"], s["message"]), (["none"], ["This works with files of this computer. Copy them out first."]), step)
+
+
+@unittest.skipUnless(sshserver.here(), "this computer has no sshd")
+class Far(Archives):
+    """Another computer, which is this one: files go there and come back through SFTP."""
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(self.nothing_left)
+        self.server = sshserver.Server(self.tmp / "server")
+        self.addCleanup(self.server.close)
+        p = mock.patch.dict(os.environ, {"DNR_SSH": str(self.server.ssh)})
+        p.start()
+        self.addCleanup(p.stop)
+        self.far = self.tmp / "far"
+        self.far.mkdir()
+        for n, b in self.FILES.items():
+            (self.far / n).parent.mkdir(parents=True, exist_ok=True)
+            (self.far / n).write_bytes(b)
+        self.url = "sftp://" + self.server.address + sshserver.there(self.far)
+
+    def trust(self, port=0):
+        """The computer is known from now on"""
+        kind, b64 = (self.tmp / "server" / "host.pub").read_text().split()[:2]
+        (self.server.ssh / "known_hosts").write_text("[127.0.0.1]:%d %s %s\n" % (port or self.server.port, kind, b64))
+
+
+class GuiFar(Far):
+    def test_somebody_new(self):
+        steps = ("ctrl+p", "text:connect to another", "enter", "text:" + self.server.address, "enter", "wait")
+        s = self.gui(*steps)
+        self.assertEqual((s["overlay"], s["asks"]), (["confirm"], ["Connect to %s?" % self.server.address.split("@")[1].split(":")[0]]))
+        out = subprocess.check_output([str(sshserver.KEYGEN), "-lf", str(self.tmp / "server" / "host.pub")], text=True, env=sshserver.ENV)
+        self.assertIn(out.split()[1], s["detail"])
+        s = self.gui(*steps, "enter", "wait")               # Enter alone trusts nobody
+        self.assertEqual((s["path0"], s["message"]), ([str(self.l)], ["Stopped"]))
+        self.assertFalse((self.server.ssh / "known_hosts").exists())
+        s = self.gui(*steps, "t", "wait")
+        self.assertTrue(s["path0"][0].startswith("sftp://" + self.server.address + "/"), s["path0"])
+        s = self.gui(*steps)
+        self.assertEqual(s["overlay"], ["none"])
+        # and one that says it is this one, but is not
+        self.server.close()
+        sshserver.key(self.tmp / "server" / "host")
+        self.server.start()
+        s = self.gui(*steps)
+        self.assertEqual(s["path0"], [str(self.l)])
+        self.assertIn("not the computer it was before", " ".join(sum(s.values(), [])))
+
+    def test_there_and_back(self):
+        self.trust()
+        zip_, self.l = self.zip, self.url
+        s = self.gui("wait", "ctrl+a", "f5", "enter", "wait")
+        self.assertEqual((s["path0"], s["message"]), ([self.url], ["Copied 4 items, 40 B"]))
+        self.assertEqual(self.tree(self.r), self.FILES)
+        self.gui("wait", "end", "f2", "text:other", "enter", "wait", "f7", "text:made", "enter", "wait", "home", "down", "down", "expect:cursor0=pictures", "f8", "d", "wait",
+                 "expect:cursor0=notes.txt", "f4", "wait", "text:NEW ", "f2", "wait")
+        self.assertEqual(self.tree(self.far), {"notes.txt": b"NEW first line\nsecond line\n", "other.txt": self.FILES["\u0447\u0438\u0442\u0430\u0439.txt"]})
+        self.assertTrue((self.far / "made").is_dir())
+        self.l, self.r = self.r, self.url
+        self.gui("wait", "down", "expect:cursor0=pictures", "f6", "enter", "wait")
+        self.assertEqual(self.names(self.l), ["notes.txt", "\u0447\u0438\u0442\u0430\u0439.txt"])
+        self.assertEqual((self.far / "pictures" / "raw" / "a.txt").read_bytes(), b"a")
+        # from the archive straight to the other computer
+        self.l = zip_
+        self.gui("wait", "down", "down", "expect:cursor0=notes.txt", "f5", "enter", "wait", "r", "wait")
+        self.assertEqual((self.far / "notes.txt").read_bytes(), self.FILES["notes.txt"])
+
+    def test_a_key_with_a_phrase(self):
+        """Keys of the other usual kind, one of them locked"""
+        self.server.close()
+        sshserver.key(self.tmp / "server" / "host", "ecdsa")
+        mine = self.server.ssh / "id_ed25519"
+        mine.unlink()
+        sshserver.key(self.server.ssh / "id_ecdsa", "ecdsa", "a phrase")
+        shutil.copy(self.server.ssh / "id_ecdsa.pub", self.tmp / "server" / "allowed")
+        self.server.start()
+        self.trust()
+        steps = ("ctrl+p", "text:connect to another", "enter", "text:" + self.server.address, "enter", "wait")
+        s = self.gui(*steps)
+        self.assertEqual(s["overlay"], ["prompt"])
+        s = self.gui(*steps, "text:wrong", "enter", "wait")
+        self.assertEqual(s["overlay"], ["prompt"])
+        s = self.gui(*steps, "text:wrong", "enter", "wait", "text:a phrase", "enter", "wait")
+        self.assertTrue(s["path0"][0].startswith("sftp://" + self.server.address + "/"), s["path0"])
+
+    def test_the_list_of_places(self):
+        self.trust()
+        user, rest = self.server.address.split("@")
+        (self.server.ssh / "config").write_text("Host box *.example\n  HostName 127.0.0.1\n  Port %d\n  User %s\n" % (self.server.port, user))
+        s = self.gui("alt+f1", "end", "up", "enter", "wait")
+        self.assertTrue(s["path0"][0].startswith("sftp://box/"), s["path0"])
+        s = self.gui("alt+f1", "end", "enter")
+        self.assertEqual(s["asks"], ["Connect to another computer"])
+
+    def test_it_goes_away(self):
+        self.trust()
+        self.server.close()
+        s = self.gui("ctrl+p", "text:connect to another", "enter", "text:" + self.server.address, "enter", "wait")
+        self.assertEqual(s["path0"], [str(self.l)])
+        self.assertIn("no answer", s["message"][0])
+
+
+class InPanels:
+    """An archive or another computer in the terminal, where it is a drive of a panel"""
+
+    def setUp(self):
+        if WIN:
+            try:
+                import winpty  # noqa: F401
+            except ImportError:
+                self.skipTest("needs pywinpty")
+        super().setUp()
+        (self.tmp / "app").mkdir()
+        self.exe = shutil.copy2(DN, self.tmp / "app" / DN.name)
+        self.addCleanup(self.nothing_left)
+
+    def open_(self, *where):
+        s = Terminal(self.exe, self.tmp, *map(str, where or (self.l, self.r)))
+        self.addCleanup(s.close)
+        s.until("F10")
+        s.drain(0.6)
+        s.send(HOME)
+        return s
+
+    def done(self, s, what):
+        """The work is over, and so is the window that shows it"""
+        s.until(what)
+        s.until(lambda: "Stop" not in str(s.screen))
+        s.drain(0.4)
+
+
+class TuiArchives(InPanels, Archives):
+    def test_looking_and_taking_out(self):
+        s = self.open_()
+        s.send(DOWN + "\r")
+        s.until("pictures")
+        s.send(HOME + DOWN + "\r")
+        s.until("beach.txt")
+        s.send(HOME + "\r")                                   # .. leads up, to where one was
+        s.until("notes.txt")
+        s.send(F5)
+        s.until("Copy Directory")
+        s.send("\r")
+        self.done(s, lambda: (self.r / "pictures" / "raw" / "a.txt").exists())
+        self.assertEqual(self.names(self.r), ["pictures"])
+        s.send(HOME + "\r")
+        s.until("trip.zip")
+        s.send("\r")
+        s.until("notes.txt")
+        self.assertTrue(s.close())
+
+    def test_changing_it(self):
+        (self.r / "new.txt").write_bytes(b"new")
+        s = self.open_(self.r, self.zip)
+        s.until("pictures")
+        s.send(HOME + DOWN + F5)
+        s.until("Copy file")
+        s.send("\r")
+        self.done(s, lambda: "new.txt" in self.inside())
+        s.send("\t" + HOME + DOWN * 2 + F8)
+        s.until("no trash")
+        s.send("y")
+        self.done(s, lambda: len(self.inside()) == 4)
+        s.send(F7)
+        s.until("New folder")
+        s.send("made\r")
+        self.done(s, lambda: b"made/" in self.zip.read_bytes())
+        self.assertTrue(s.close())
+
+    def test_onto_a_file(self):
+        old = self.pack(self.r / "trip.zip", {"old.txt": b"old"})
+        s = self.open_()
+        s.send(DOWN + F5)
+        s.until("Copy file")
+        s.send("\r")
+        s.until("already")
+        s.send("r")
+        s.until(lambda: "already" not in str(s.screen))
+        self.done(s, lambda: "notes.txt" in self.inside(old))
+        self.assertEqual(self.inside(old), self.FILES)
+        self.assertTrue(s.close())
+
+    def test_editing_a_file_in_it(self):
+        s = self.open_()
+        s.send(DOWN + "\r")
+        s.until("notes.txt")
+        s.send(HOME + DOWN * 2 + F4)
+        s.until("second line")
+        s.send("NEW ")
+        s.drain(0.3)
+        s.send(F2)
+        s.until(lambda: self.inside().get("notes.txt", b"").startswith(b"NEW first"))
+        self.assertTrue(s.close())
+
+    def test_packing_and_unpacking(self):
+        (self.l / "d").mkdir()
+        (self.l / "d" / "x.txt").write_text("x")
+        s = self.open_()
+        s.send(DOWN + SHIFT_F1)
+        s.until("Pack into an archive")
+        s.send("\r")
+        self.done(s, lambda: (self.l / "d.zip").exists())
+        self.assertEqual(self.inside(self.l / "d.zip"), {"d/x.txt": b"x"})
+        s.send(SHIFT_F2)
+        s.until("Into the folder")
+        s.send("\r")
+        s.until(lambda: (self.r / "d" / "d" / "x.txt").exists())
+        self.assertTrue(s.close())
+
+    def test_a_password(self):
+        s = self.open_()
+        s.send(DOWN + SHIFT_F1)
+        s.until("Pack into an archive")
+        s.send("safe.tar\tsecret\tsecret\r")
+        s.until("Only .zip and .7z")
+        s.send("\r")
+        s.drain(0.2)
+        s.send("\x1b")
+        s.drain(0.3)
+        s.send(HOME + DOWN + SHIFT_F1)
+        s.until("Pack into an archive")
+        s.send("safe.7z\tsecret\tsecret\r")
+        self.done(s, lambda: (self.l / "safe.7z").exists())
+        s.send(HOME + DOWN + "\r")
+        s.until("..")
+        s.drain(0.5)
+        s.send(HOME + DOWN + F5)
+        s.until("Copy file")
+        s.send("\r")
+        s.until("Password for")
+        s.send("wrong\r")
+        s.until("not the right one")
+        s.send("secret\r")
+        s.until(lambda: (self.r / "trip.zip").exists())
+        self.assertNotIn("secret", s.raw)
+        self.assertTrue(s.close())
+
+
+class TuiFar(InPanels, Far):
+    def test_somebody_new(self):
+        host, port = self.server.address.split("@")[1].split(":")
+        s = self.open_()
+        s.send(ALT_F1)
+        s.until("SFTP")
+        s.send("s")
+        s.until("Connect to another computer")
+        s.send(self.server.address + "\r")
+        s.until("Trust it")
+        self.assertTrue(s.shows(host, "SHA256:"), s.screen)
+        s.send("\r")                                         # Enter alone trusts nobody
+        s.until(lambda: "Trust it" not in str(s.screen))
+        s.drain(0.4)
+        self.assertFalse((self.server.ssh / "known_hosts").exists())
+        s.send(ALT_F1)
+        s.until("SFTP")
+        s.send("s")
+        s.until("Connect to another computer")
+        s.send(self.server.address + "\r")
+        s.until("Trust it")
+        s.send("t")
+        s.until(lambda: "sftp:" in str(s.screen))
+        self.assertIn("[127.0.0.1]:%s " % port, (self.server.ssh / "known_hosts").read_text())
+        self.assertTrue(s.close())
+
+    def test_there_and_back(self):
+        self.trust()
+        s = self.open_(self.url, self.r)
+        s.until("notes.txt")
+        s.send(HOME + DOWN + F5)
+        s.until("Copy Directory")
+        s.send("\r")
+        self.done(s, lambda: (self.r / "pictures" / "raw" / "a.txt").exists())
+        self.assertEqual(self.tree(self.r), {"pictures/beach.txt": b"sand", "pictures/raw/a.txt": b"a"})
+        s.send(HOME + DOWN * 2 + F4)
+        s.until("second line")
+        s.send("NEW ")
+        s.drain(0.3)
+        s.send(F2)
+        self.done(s, lambda: (self.far / "notes.txt").read_bytes().startswith(b"NEW first"))
+        s.send("\x1b")
+        s.until("F8 Del")
+        s.send(F7)
+        s.until("New folder")
+        s.send("made\r")
+        self.done(s, lambda: (self.far / "made").is_dir())
+        s.send(F8)                                            # the cursor is on it
+        s.until("no trash")
+        self.assertTrue(s.shows("Delete made?"), s.screen)
+        s.send("\r")                                         # Enter alone does no harm
+        s.until(lambda: "no trash" not in str(s.screen))
+        self.assertTrue((self.far / "made").exists())
+        s.send(F8)
+        s.until("no trash")
+        s.send("y")
+        self.done(s, lambda: not (self.far / "made").exists())
+        self.assertTrue(s.close())
+
+    def test_it_goes_away(self):
+        wire = sshserver.Wire(self.server.port)
+        self.addCleanup(wire.cut)
+        self.trust(wire.port)
+        s = self.open_(self.url.replace(":%d/" % self.server.port, ":%d/" % wire.port), self.r)
+        s.until("notes.txt")
+        wire.cut()
+        s.send(HOME + DOWN + "\r")
+        s.until("Not everything went well")
+        self.assertTrue(s.shows("no answer"), s.screen)
+        s.send("\r")
+        s.drain(0.5)
+        s.send("\t" + HOME)                                   # and the rest goes on
+        self.assertTrue(s.close())
 
 
 class Undoing(Case):

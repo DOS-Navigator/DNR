@@ -444,6 +444,9 @@ begin
 
  if IncludeTemp then Items := NewItem(' TEMP ', '', kbSpace, 1200,
                                           hcTempList, Items);
+{$IFNDEF CPUI8086}
+ if IncludeTemp then Items := NewItem(' ~S~FTP ', '', kbNoKey, 1300, hcPlaces, Items);
+{$ENDIF}
  for C := 'Z' downto 'A' do
   if ValidDrive(C) then
    begin
@@ -482,6 +485,9 @@ begin
  DisposeMenu(Menu);
  if N > 1000 then SelectDrive := Char(N - 1000)+':' else SelectDrive := '';
  if N = 1200 then SelectDrive := cTEMP_;
+{$IFNDEF CPUI8086}
+ if N = 1300 then SelectDrive := 'SFTP:';
+{$ENDIF}
  if N > 2000 then SelectDrive := '+' + Char(N - 2000);
 end;
 

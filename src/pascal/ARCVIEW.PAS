@@ -140,7 +140,7 @@ const
        Store: @TUserSaver.Store);
 
 Implementation uses Menus,DnApp,DnMessages,Dialogs,Gauge,FileCopy,
-                    Memory,Startup, Arvid, xTime;
+                    Memory,Startup, Arvid, xTime {$IFNDEF CPUI8086}, SpotDrv {$ENDIF};
 
 const
   LowMemSize = $4000;  {Local setting}
@@ -1024,6 +1024,9 @@ function ArcViewer;
      Xt: ExtStr;
 begin
  ArcViewer := False;
+{$IFNDEF CPUI8086}
+ if SpotViewer(AName) then begin ArcViewer := True; Exit end;
+{$ENDIF}
  P := New(PArcDrive, Init(AName));
  if Abort then Exit;
  if P = nil then

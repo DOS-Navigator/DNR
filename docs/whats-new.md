@@ -1,10 +1,12 @@
 ### What is new
 
-- **Several things stay open.** Files, documents, tables, pictures, web pages, mail, music and terminals no longer replace each other. In the window they are pages, in the terminal interface windows. **Alt+0** lists them, **Alt+Z** puts two side by side in the window, and they are there again when `dn` starts the next time.
-- **A terminal.** **Alt+J** leads to your own shell in the folder of the panel, and back. What runs in it goes on meanwhile. Programs that use the whole screen, the mouse and 24-bit colours work in it.
-- **Every alphabet.** Names, texts and what you type can be Greek, Persian, Hebrew, Hindi, Thai, Chinese and so on, also mixed, in both interfaces. The window joins letters and runs lines from right to left where they should. In the terminal interface that part is up to your terminal.
-- The terminal interface shows names on Windows that it replaced with question marks before, and edits UTF-8 as UTF-8.
-- In the terminal interface **Alt-J** no longer justifies a paragraph in the editor; Ctrl-B J still does.
-- The menu entries for serial links and dialling are gone. They did nothing any more.
+- **Archives are folders.** Enter opens .zip, .7z, .tar and its compressed kinds in the panel, in both interfaces. Look, edit, copy, rename and delete in them as anywhere else. **Shift+F1** packs, **Shift+F2** unpacks. A .zip or .7z can have a password (AES-256).
+- **Other computers are folders too**, through SFTP: Alt+F1 leads there. It uses your keys, those with a passphrase too, and your `.ssh/config`, or asks for a password.
+- **Ctrl+Z in the panel takes back** the last copying, moving or renaming.
+- **Many names at once.** Alt-F6, Ctrl+F2 in the window, gives the marked files new names after a pattern and shows them before anything changes.
+- **Text that was not saved is offered again** when `dn` ended without asking, for example because the power failed.
+- Copying in the terminal interface knows names of any length and alphabet and files above 4 GB.
+- After looking at pictures or hearing music in the terminal interface the cursor stands on the last file that was shown.
+- Leaving a folder that is gone no longer ends the terminal interface.
 
-Known limits: a line always begins at the left, emoji have one colour, and terminals need Windows 10 from October 2018 or later.
+Known limits: RAR archives need a program that is installed. Keys of PuTTY (.ppk) have to be converted for OpenSSH first.

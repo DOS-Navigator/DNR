@@ -155,6 +155,25 @@ What you open stays open until you close it. In the window these are pages, in t
 - Text that is not saved is asked about before `dn` ends.
 - The terminal interface keeps its settings beside the program. Where that folder cannot be written it takes the usual one for settings: `%APPDATA%\DNR`, `~/Library/Application Support/DNR` or `~/.config/dnr`.
 
+### Archives, other computers and a way back
+
+A panel shows an archive, or a folder of another computer, like any other folder. You look into files, edit, copy, move, rename and delete them with the usual keys.
+
+| | Window (`dn --gui`) | Terminal interface |
+| :--- | :--- | :--- |
+| Open an archive, leave it | Enter, Backspace | Enter, and Enter on `..` |
+| Pack the marked files | Shift+F1 | Shift-F1 |
+| Unpack into a folder | Shift+F2 | Shift-F2 |
+| Another computer | Alt+F1, "Another computer" | Alt-F1, SFTP |
+| Give many files new names | Ctrl+F2 | Alt-F6 |
+| Take back the last copying, moving or renaming | Ctrl+Z | Ctrl-Z |
+
+- **Archives:** zip, 7z, tar, and tar with gzip, bzip2, xz, lzma, lzip or zstd. A zip or 7z can have a password. For RAR and others the terminal interface uses the programs you have installed, and the window the program your system uses.
+- **Other computers** are reached with SFTP, which every SSH server has. Type `name@computer`, or start with `dn sftp://name@computer/folder`. `dn` reads `.ssh/config` and uses your keys and the SSH agent; otherwise it asks for a password and keeps it only until it ends. The first time it shows the key of the computer, and it does not connect when that key is another one later. For a key with a passphrase it asks for that, unless the agent has the key. Keys of PuTTY (`.ppk`) have to be converted for OpenSSH first.
+- A file you edit or open with another program comes as a copy and goes back when it is saved. If that is not possible, the copy stays and `dn` says where.
+- There is no trash in archives and on other computers.
+- Text that is being changed is kept in the folder `dn-unsaved` beside the settings. If `dn` ends without asking, it offers that text at the next start.
+
 ### A terminal
 
 **Alt+J** leads to a terminal in the folder of the panel, and from there back to the panels. What runs in it goes on meanwhile. **Alt+Shift+J** opens another one.

@@ -86,6 +86,11 @@ const
 
 function MessageBox( Msg: String; Params: Pointer; AOptions: Word ): Word;
 
+{$IFNDEF CPUI8086}
+{ The same for something that cannot be undone: Enter alone is the last button, which does no harm }
+function MessageBoxSafe( Msg: String; Params: Pointer; AOptions: Word ): Word;
+{$ENDIF}
+
 
 { MessageBoxRec allows the specification of a TRect for the     }
 { message box to occupy.                                        }
@@ -161,6 +166,18 @@ begin
                        Params2,
                        AOptions );
 end;
+
+{$IFNDEF CPUI8086}
+const
+  SafeEnter: Boolean = False;
+
+function MessageBoxSafe;
+begin
+  SafeEnter := True;
+  MessageBoxSafe := MessageBox(Msg, Params, AOptions);
+  SafeEnter := False;
+end;
+{$ENDIF}
 
 function MessageBox;
 var
@@ -292,6 +309,9 @@ begin
     SelectNext(False);
     SelectNext(True);
     SelectNext(False);
+{$IFNDEF CPUI8086}
+    if SafeEnter then ButtonList[ButtonCount - 1]^.Select;
+{$ENDIF}
   end;
   MsgActive:=True;
   {PP.X := 0; PP.Y := 0;

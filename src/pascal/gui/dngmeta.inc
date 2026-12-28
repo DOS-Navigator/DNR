@@ -98,7 +98,7 @@ var
   K: Integer;
   L: TStrings_;
 begin
-  if (TagRoot(P[I].Path) = '') or (ToolPath(tlTmsu) = '') then Exit;
+  if SpotDir(P[I].Path) or (TagRoot(P[I].Path) = '') or (ToolPath(tlTmsu) = '') then Exit;
   L := nil;
   for K := 0 to High(P[I].E) do
     if (P[I].E[K].Kind <> kUp) and (Length(L) < 3000) then Push(L, JoinPath(P[I].Path, P[I].E[K].Name));

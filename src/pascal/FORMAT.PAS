@@ -494,12 +494,12 @@ function FileExists(FileName: String): Boolean;
    var
     F: file;
    begin
-    {$I-}
+    {$PUSH}{$I-}
     Assign(F, FileName);
     FileMode := 0;  { Set file access to read only }
     Reset(F);
     Close(F);
-    {$I+}
+    {$POP}
     FileExists := (IOResult = 0) and (FileName <> '');
    end;  { FileExists }
 

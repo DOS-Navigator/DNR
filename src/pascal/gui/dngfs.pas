@@ -30,7 +30,7 @@ type
   PEntry = ^TEntry;
   TEntries = array of TEntry;
 
-  TPlaceKind = (pkDrive, pkHome, pkDesktop, pkDocs, pkDown, pkFolder);
+  TPlaceKind = (pkDrive, pkHome, pkDesktop, pkDocs, pkDown, pkFolder, pkFar);
   TPlace = record Title, Path: AnsiString; Kind: TPlaceKind end;
   TPlaces = array of TPlace;
 
@@ -46,6 +46,10 @@ function  ExePath: AnsiString;
 function  EnvStr(const Name: AnsiString): AnsiString;
 
 function  LastErr: AnsiString;                 { text of the last OS error }
+{ A folder of another computer, sftp://user@host/path. What is done with these is in dngspot; here
+  they are only taken apart and put together, with slashes on every system. }
+function  IsRemote(const P: AnsiString): Boolean;
+function  SepOf(const P: AnsiString): Char;
 function  JoinPath(const A, B: AnsiString): AnsiString;
 function  ParentOf(const P: AnsiString): AnsiString;     { '' at a root }
 function  NameOf(const P: AnsiString): AnsiString;
@@ -63,6 +67,10 @@ function  SameFile(const A, B: AnsiString): Boolean;
 function  ListDir(const P: AnsiString; out L: TEntries): Boolean;
 function  MakeDir(const P: AnsiString): Boolean;
 function  MakeDirs(const P: AnsiString): Boolean;
+{ A new folder in Base that nobody else can look into; '' when there cannot be one }
+function  PrivateDir(const Base: AnsiString): AnsiString;
+procedure MakeReadOnly(const P: AnsiString; On_: Boolean = True);
+function  TempBase: AnsiString;
 function  RemoveFile(const P: AnsiString): Boolean;
 function  RemoveDir_(const P: AnsiString): Boolean;
 { Replace=False never overwrites. Fails across volumes. }
@@ -1096,7 +1104,17 @@ end;
 
 function JoinPath(const A, B: AnsiString): AnsiString;
 begin
-  if (A = '') or (A[Length(A)] = Sep) then Result := A + B else Result := A + Sep + B;
+  if (A = '') or (A[Length(A)] = SepOf(A)) then Result := A + B else Result := A + SepOf(A) + B;
+end;
+
+function IsRemote(const P: AnsiString): Boolean;
+begin
+  Result := Copy(P, 1, 7) = 'sftp://';
+end;
+
+function SepOf(const P: AnsiString): Char;
+begin
+  if IsRemote(P) then Result := '/' else Result := Sep;
 end;
 
 function RootLen(const P: AnsiString): Integer;
@@ -1104,6 +1122,12 @@ function RootLen(const P: AnsiString): Integer;
 var
   N: Integer;
 begin
+  if IsRemote(P) then
+  begin
+    Result := 8;
+    while (Result < Length(P)) and (P[Result] <> '/') do Inc(Result);
+    Exit;
+  end;
   if (Length(P) >= 2) and (P[2] = ':') then
   begin
     if (Length(P) >= 3) and (P[3] = '\') then Exit(3);
@@ -1123,6 +1147,12 @@ begin
 end;
 {$ELSE}
 begin
+  if IsRemote(P) then
+  begin
+    Result := 8;
+    while (Result < Length(P)) and (P[Result] <> '/') do Inc(Result);
+    Exit;
+  end;
   if (P <> '') and (P[1] = '/') then Result := 1 else Result := 0;
 end;
 {$ENDIF}
@@ -1130,7 +1160,9 @@ end;
 function ParentOf(const P: AnsiString): AnsiString;
 var
   I, R: Integer;
+  Sep: Char;
 begin
+  Sep := SepOf(P);
   R := RootLen(P);
   I := Length(P);
   if (I > R) and (P[I] = Sep) then Dec(I);
@@ -1142,7 +1174,9 @@ end;
 function NameOf(const P: AnsiString): AnsiString;
 var
   I, E: Integer;
+  Sep: Char;
 begin
+  Sep := SepOf(P);
   E := Length(P);
   if (E > RootLen(P)) and (P[E] = Sep) then Dec(E);
   I := E;
@@ -1170,9 +1204,14 @@ function FullPath(const P, Base: AnsiString): AnsiString;
 var
   S, Part: AnsiString;
   I, J, R: Integer;
+  Sep: Char;
 begin
   S := P;
+  if IsRemote(Base) and not IsRemote(S) and (Copy(S, 1, 1) = '/') then S := Copy(Base, 1, RootLen(Base) - Ord(Base[RootLen(Base)] = '/')) + S;
+  Sep := SepOf(S);
+  if (Sep = SepOf('')) and IsRemote(Base) and (RootLen(S) = 0) then Sep := '/';
 {$IFDEF MSWINDOWS}
+  if Sep = '\' then
   for I := 1 to Length(S) do if S[I] = '/' then S[I] := '\';
 {$ENDIF}
   if (S = '~') or (Copy(S, 1, 2) = '~' + Sep) then S := HomeDir + Copy(S, 2, MaxInt);
@@ -1210,6 +1249,7 @@ end;
 function SameName(const A, B: AnsiString): Boolean;
 begin
 {$IF DEFINED(MSWINDOWS) OR DEFINED(DARWIN)}
+  if IsRemote(A) then Exit(A = B);
   Result := LowerU(A) = LowerU(B);
 {$ELSE}
   Result := A = B;
@@ -1219,7 +1259,9 @@ end;
 function IsInside(const Child, Dir: AnsiString): Boolean;
 var
   D: AnsiString;
+  Sep: Char;
 begin
+  Sep := SepOf(Dir);
   D := Dir;
   if (D <> '') and (D[Length(D)] <> Sep) then D := D + Sep;
   Result := SameName(Child, Dir) or SameName(Copy(Child, 1, Length(D)), D);
@@ -1247,6 +1289,42 @@ begin
   Up := ParentOf(P);
   if (Up <> '') and not MakeDirs(Up) then Exit(False);
   Result := MakeDir(P);
+end;
+
+function TempBase: AnsiString;
+begin
+{$IFDEF MSWINDOWS}
+  Result := EnvStr('TEMP');
+  if Result = '' then Result := EnvStr('TMP');
+{$ELSE}
+  Result := EnvStr('TMPDIR');
+{$ENDIF}
+  if (Result = '') or not DirExists_(Result) then Result := {$IFDEF MSWINDOWS}HomeDir{$ELSE}'/tmp'{$ENDIF};
+end;
+
+function PrivateDir(const Base: AnsiString): AnsiString;
+var
+  I: Integer;
+begin
+  for I := 0 to 99 do
+  begin
+    Result := JoinPath(Base, '.dn-' + LowerCase(IntToHex(NowMs * 100 + QWord(I), 8)));
+{$IFDEF MSWINDOWS}
+    if not Exists(Result) and MakeDir(Result) then Exit;
+{$ELSE}
+    if fpMkDir(Result, &700) = 0 then Exit;
+{$ENDIF}
+  end;
+  Result := '';
+end;
+
+procedure MakeReadOnly(const P: AnsiString; On_: Boolean = True);
+begin
+{$IFDEF MSWINDOWS}
+  if On_ then SetFileAttributesW(PWideChar(WP(P)), FILE_ATTRIBUTE_READONLY) else SetFileAttributesW(PWideChar(WP(P)), FILE_ATTRIBUTE_NORMAL);
+{$ELSE}
+  if On_ then fpChmod(PChar(P), &400) else fpChmod(PChar(P), &600);
+{$ENDIF}
 end;
 
 function LoadBytes(const P: AnsiString; Max: Int64; out S: RawByteString): Boolean;

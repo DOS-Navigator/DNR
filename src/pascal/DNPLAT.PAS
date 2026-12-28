@@ -2688,9 +2688,9 @@ begin
   AvailSwap := 0;
   {$IFDEF LINUX}
   Assign(F, '/proc/meminfo');
-  {$I-}
+  {$PUSH}{$I-}
   Reset(F);
-  {$I+}
+  {$POP}
   if IOResult = 0 then
   begin
     while not Eof(F) do
@@ -2766,9 +2766,9 @@ begin
 
   {$IFDEF LINUX}
   Assign(F, '/etc/os-release');
-  {$I-}
+  {$PUSH}{$I-}
   Reset(F);
-  {$I+}
+  {$POP}
   if IOResult = 0 then
   begin
     while not Eof(F) do
@@ -2788,9 +2788,9 @@ begin
 
   Cores := 0;
   Assign(F, '/proc/cpuinfo');
-  {$I-}
+  {$PUSH}{$I-}
   Reset(F);
-  {$I+}
+  {$POP}
   if IOResult = 0 then
   begin
     while not Eof(F) do

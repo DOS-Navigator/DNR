@@ -56,7 +56,6 @@ type
     Answer_: TAnswer;
     Failed: array of AnsiString;     { sources that must survive }
     procedure Add(K: TOpKind; const S, D: AnsiString; Size: Int64);
-    procedure Err(const P, Why: AnsiString);
     procedure Went(const A, B: AnsiString);
     procedure Trim_;
     function  NewDirs(const D: AnsiString): Boolean;
@@ -67,6 +66,8 @@ type
     procedure BeginFile;
     procedure FinishFile;
     procedure Drop;
+  protected
+    procedure Err(const P, Why: AnsiString);
   public
     Kind: TJobKind;
     State: TJobState;
@@ -85,15 +86,20 @@ type
     Ends: TStrings_;                 { for every source where it goes; '' when it did not begin }
     Verify: Boolean;                 { read every copy again }
     Room: Int64;                     { with AskDst = '' the question is whether to go on with only so much free }
+    { another question, with a text or a password when AskInput is 1 or 2. The last button is the harmless one }
+    Title, AskTitle: AnsiString;     { Title: what it does, when the kind does not say it }
+    AskLines, AskButtons: TStrings_;
+    AskInput: Integer;
     { NewName: rename a single source on the way; '' keeps names }
     constructor Create(AKind: TJobKind; const ASrcs: TStrings_; const ADir, ANewName: AnsiString);
     { every source has a place of its own to go to }
     constructor CreateTo(AKind: TJobKind; const ASrcs, ADsts: TStrings_);
     destructor Destroy; override;
-    procedure Step(BudgetMs: Integer);
-    procedure Answer(A: TAnswer);
+    procedure Step(BudgetMs: Integer); virtual;
+    procedure Answer(A: TAnswer); virtual;
+    procedure Reply(Button: Integer; const S: AnsiString); virtual;
     procedure SetPolicy(A: TAnswer);
-    procedure Cancel;
+    procedure Cancel; virtual;
     { what it was given to do, and where each of them went; '' when that was not begun }
     property Sources: TStrings_ read Srcs;
     { whether something in it, or itself, was skipped or failed }
@@ -584,6 +590,11 @@ begin
   Answer_ := A;
   Answered := True;
   State := jsRun;
+end;
+
+procedure TJob.Reply(Button: Integer; const S: AnsiString);
+begin
+  { only what is derived from this asks so }
 end;
 
 procedure TJob.SetPolicy(A: TAnswer);

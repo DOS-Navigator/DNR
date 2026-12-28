@@ -691,6 +691,7 @@ end;
 procedure TApp.Tick;
 var
   I: Integer;
+  F: AnsiString;
   Here: TPage;
 
   { Runs what belongs to page J. False: it asks the user something, and is in front now }
@@ -711,6 +712,12 @@ var
 begin
   C.View(PaneR);
   if Job <> nil then JobTick;
+  if SpotLent and (Job = nil) and (Ov = ovNone) then
+  begin
+    { a program that opened such a copy has saved it }
+    F := SpotChanged;
+    if F <> '' then SavedTo(F);
+  end;
   if FindOn then FindTick;
   if Sh <> nil then ShellTick;
   PageTick;
@@ -747,6 +754,7 @@ var
   A: TPage;
 begin
   Result := Wait;
+  if SpotLent and ((Result < 0) or (Result > 800)) then Result := 800;
   for I := 0 to High(Pages) do
   begin
     A := PageAt(I);
@@ -889,7 +897,7 @@ begin
     scTerm: K := 'terminal';
   else Exit;
   end;
-  if (A.Where_ = '') and (A.Screen <> scMail) then Exit;
+  if (A.Where_ = '') and (A.Screen <> scMail) or (AwayOf(A.Where_) <> '') then Exit;
   Result := K + '|' + IntToStr(N) + '|' + A.Where_;
 end;
 

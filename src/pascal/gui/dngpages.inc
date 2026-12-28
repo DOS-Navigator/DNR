@@ -1005,7 +1005,7 @@ begin
   Result := Pd.Save(F);
   if not Result then begin PdLeave := False; Exit end;
   if PdLeave then ClosePdf;
-  Say('Saved ' + NameOf(F));
+  Say('Saved ' + NameOf(F)); SavedTo(F);
 end;
 
 { Leaves the document, or asks what to do with the changes }

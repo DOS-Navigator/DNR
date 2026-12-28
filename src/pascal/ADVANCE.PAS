@@ -565,7 +565,15 @@ procedure MakeDate;
    TB2(S)[1] := Chr(48 + R mod 10);
  end;
 
+{$IFNDEF CPUI8086}
+var
+  Unknown: Boolean;
+{$ENDIF}
 begin
+{$IFNDEF CPUI8086}
+  { what NewFileRec makes of a file without a date }
+  Unknown := (Year = 1980) and (Month = 1) and (Day = 1) and (Hour = 1) and (Min = 1);
+{$ENDIF}
   Year := Year mod 100;
   FillChar(S, 16, 32);
   S[0] := #15;
@@ -598,6 +606,9 @@ begin
     end else Dec(S[0]);
   GetDig(Hour, S[10]);
   if S[10] = '0' then S[10] := ' ';
+{$IFNDEF CPUI8086}
+  if Unknown then FillChar(S[1], Length(S), ' ');
+{$ENDIF}
 end;
 (*assembler;
 asm
@@ -1777,7 +1788,7 @@ PROCEDURE SetDrive(a : byte);
 var S: string[3];
 begin
   S := Chr(a + 65) + ':';
-  {$I-} System.ChDir(S); {$I+} InOutRes := 0;
+  {$PUSH}{$I-} System.ChDir(S); {$POP} InOutRes := 0;
 end;
 
 function KeyPressed: Boolean;
@@ -1796,7 +1807,7 @@ procedure SetCurDrive(C: Char);
 var S: string[3];
 begin
   S := UpCase(C) + ':';
-  {$I-} System.ChDir(S); {$I+} InOutRes := 0;
+  {$PUSH}{$I-} System.ChDir(S); {$POP} InOutRes := 0;
 end;
 {$ELSE}
 FUNCTION GetDrive : byte; assembler; asm mov ah,$19; int 21h; end;
@@ -1833,10 +1844,10 @@ procedure EraseByName;
 var
   F: file;
 begin
-  {$I-}
+  {$PUSH}{$I-}
   Assign(F, FName);
   Erase(F);
-  {$I+}
+  {$POP}
   InOutRes := 0;
 end;
 
@@ -1846,7 +1857,7 @@ begin
   ClrIO;
   FileMode := $42;
   Assign(F, N);
-  {$I-}
+  {$PUSH}{$I-}
   Erase(F);
   case IOResult of
     5 : begin
@@ -1861,7 +1872,7 @@ begin
 {$ENDIF}
   end;
   ClrIO;
-  {$I+}
+  {$POP}
 end;
 
 FUNCTION MakeNormName(S, S1: string): string;
@@ -2448,18 +2459,18 @@ var
 begin
   Opened := False;
   ClrIO; FileMode := $40; Assign(Handle, FName);
-  {$I-}
+  {$PUSH}{$I-}
   Reset(Handle, 1);
-  {$I+}
+  {$POP}
   if (IOResult <> 0) or Abort then Fail;
   Opened := True;
   FileSz := FileSize(Handle);
   if (IOResult <> 0) or Abort then
   begin
     ClrIO;
-    {$I-}
+    {$PUSH}{$I-}
     Close(Handle);
-    {$I+}
+    {$POP}
     Opened := False;
     ClrIO;
     Fail;
@@ -2472,9 +2483,9 @@ begin
     if (IOResult <> 0) or Abort or (ToRead <> BufSz) then
     begin
       ClrIO;
-      {$I-}
+      {$PUSH}{$I-}
       Close(Handle);
-      {$I+}
+      {$POP}
       Opened := False;
       ClrIO;
       Fail;
@@ -2569,9 +2580,9 @@ begin
   if Opened then
   begin
     ClrIO;
-    {$I-}
+    {$PUSH}{$I-}
     Close(Handle);
-    {$I+}
+    {$POP}
     ClrIO;
     Opened := False;
   end;

@@ -37,8 +37,10 @@
 //!   what begins with code-               see code.rs
 //!   what begins with text-               see text.rs
 
+mod archive;
 mod blocks;
 mod code;
+mod far;
 mod font;
 mod layout;
 mod music;
@@ -48,6 +50,7 @@ mod own;
 mod pages;
 mod pdf;
 mod pictures;
+mod places;
 #[cfg(target_os = "linux")]
 mod pulse;
 mod screen;
@@ -55,6 +58,7 @@ mod sheets;
 mod song;
 mod tables;
 mod tags;
+mod tar;
 mod text;
 mod tools;
 mod wasi;

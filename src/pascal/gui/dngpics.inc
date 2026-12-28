@@ -157,7 +157,7 @@ begin
     Insert(NameOf(F), Pict.Files, Pict.At_ + 1);
     Inc(Pict.At_);
   end;
-  Say('Saved ' + NameOf(F));
+  Say('Saved ' + NameOf(F)); SavedTo(F);
   if PxQuit then begin PxQuit := False; PxLeave(PxThen) end;
 end;
 

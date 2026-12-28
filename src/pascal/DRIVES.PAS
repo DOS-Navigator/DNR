@@ -62,7 +62,7 @@ type
   TDrive = object(TObject)
    Owner: Pointer;
    Prev: PDrive;
-   DriveType: ( dtUndefined, dtDisk, dtFind, dtTemp, dtList, dtArc, dtLink,  dtArvid );
+   DriveType: ( dtUndefined, dtDisk, dtFind, dtTemp, dtList, dtArc, dtLink,  dtArvid{$IFNDEF CPUI8086}, dtPlace{$ENDIF} );
    CurDir: PathStr;
    DIZOwner: PathStr;
    NoMemory: Boolean;

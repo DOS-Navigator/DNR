@@ -141,7 +141,7 @@ uses
 
   CmdLine, ArcView, Archiver, UUcode, DiskImg, DiskInfo,
   FileCopy, DnUtil
-  {$IFNDEF CPUI8086}, TagMeta, MailView, PdfView, PicView, MusView, FileJob {$ENDIF}
+  {$IFNDEF CPUI8086}, TagMeta, MailView, PdfView, PicView, MusView, FileJob, SpotDrv {$ENDIF}
   {DNApp, Startup, Memory, FileCopy, DnMessages, Menus, DiskInfo, Validate,
   Dialogs, Commands, HistList, Tree, FBB, RStrings, UUCode, Swe,
   ArcView, CmdLine, Histries, Archiver, Gauges, Gauge, FileFind, FlPanel,
@@ -323,6 +323,10 @@ begin
 end;
 
 procedure TFilePanelRoot.Store;
+{$IFNDEF CPUI8086}
+var
+  P: PDrive;
+{$ENDIF}
 begin
  inherited Store(S);
  PutPeerViewPtr(S, ScrollBar);
@@ -330,7 +334,16 @@ begin
  PutPeerViewPtr(S, InfoView);
  PutPeerViewPtr(S, DriveLine);
  if (ActivePanel <> @Self) or (Drive^.DriveType <> dtDisk)
-    or (StartupData.UnLoad and osuPreserveDir <> 0) then S.Put(Drive) else S.Put(nil);
+    or (StartupData.UnLoad and osuPreserveDir <> 0) then
+{$IFNDEF CPUI8086}
+   if Drive^.DriveType = dtPlace then
+   begin
+     P := SpotLocal(Drive);
+     S.Put(P);
+     Dispose(P, Done);
+   end else
+{$ENDIF}
+   S.Put(Drive) else S.Put(nil);
  S.Write(FileMask, 1 + Length(FileMask));
  S.Write(SortMode, 1);
  S.Write(ShowFlags, 2);
@@ -408,7 +421,7 @@ procedure TFilePanelRoot.SendLocated;
  var S: String;
      R: Integer;
 begin
- if (Files^.Count = 0) or (Drive^.DriveType = dtArc) or
+ if (Files^.Count = 0) or (Drive^.DriveType = dtArc) or {$IFNDEF CPUI8086} (Drive^.DriveType = dtPlace) or {$ENDIF}
     (State and sfVisible = 0) then Exit;
  R := ScrollBar^.Value; if R >= Files^.Count then Exit;
  if not ViewEnabled and (Drive^.Flags and psShowLongDesc = 0) then Exit;
@@ -454,7 +467,7 @@ begin
  if Abort then begin Dispose(Files, Done); New(Files, Init(10, 10)); Abort := Off; Exit; end;
  NewDir := Drive^.GetRealDir;
  if Abort then begin Dispose(Files, Done); New(Files, Init(10, 10)); Abort := Off; Exit; end;
- if GetState(sfFocused) then CurrentDirectory := DirectoryName;
+ if GetState(sfFocused) {$IFNDEF CPUI8086} and (Drive^.DriveType <> dtPlace) {$ENDIF} then CurrentDirectory := DirectoryName;
  if Files^.Count = 0 then
   begin  DirectoryName := NewDir; ReadDirectory; ChDirName; Exit end;
  FC := PFilesCollection(Files); Files := nil; IncDrawDisabled;
@@ -578,6 +591,9 @@ begin
  Drive^.Owner := @Self;
  case Drive^.DriveType of
    dtArc: HelpCtx := hcArchives;
+{$IFNDEF CPUI8086}
+   dtPlace: HelpCtx := hcPlaces;
+{$ENDIF}
    dtLink: HelpCtx := hcLinkPanel;
     else HelpCtx := hcFilePanel;
  end;
@@ -670,10 +686,20 @@ var
  procedure GotoSingle(Name: String);
   var A: Integer;
  begin
+{$IFNDEF CPUI8086}
+  { the whole name, when it is known }
+  A := 0;
+  while (A < Files^.Count) and (UpStrg(FileRecName(PFileRec(Files^.At(A)))) <> UpStrg(Name)) do Inc(A);
+  if A >= Files^.Count then
+  begin
+{$ENDIF}
   Name := MakeFileName(UpStrg(Norm12(Name)));
   A := 0;
   While (A < Files^.Count) and
         (MakeFileName(UpStrg(PFileRec(Files^.At(A))^.Name)) <> Name) do Inc(A);
+{$IFNDEF CPUI8086}
+  end;
+{$ENDIF}
   if A >= Files^.Count then A := 0; IncDrawDisabled;
   OldDirectory := DirectoryName;
   ScrollBar^.SetValue(A);
@@ -719,6 +745,22 @@ var
              else Name := Nm+Xt;
   GotoSingle(Name);
  end;
+
+{$IFNDEF CPUI8086}
+ { A folder of an archive or of another computer }
+ procedure EnterPlace(const Name: String);
+ begin
+  if ChangeLocked then Exit;
+  Drive^.ChDir(Name);
+  if DirectoryName = Drive^.GetDir then Exit;
+  DeltaX := 0; OldDelta := -1; Delta := 0;
+  IncDrawDisabled;
+  ReadDirectory;
+  ScrollBar^.SetValue(0);
+  DecDrawDisabled;
+  Rebound;
+ end;
+{$ENDIF}
 
  function  isSeldir : boolean ;
    begin
@@ -872,6 +914,18 @@ var
       W: Word;
  begin
    W := Event.Command; CE; FC := nil;
+{$IFNDEF CPUI8086}
+   { on the disk the archive under the cursor is meant }
+   if (W = cmArcTest) and (Drive^.DriveType < dtArc) then
+   begin
+     if (CurPos < Files^.Count) and (PFileRec(Files^.At(CurPos))^.Attr and Directory = 0) then
+     begin
+       PF := Files^.At(CurPos);
+       SpotTest(MakeNormName(PF^.Owner^, FileRecName(PF)));
+     end;
+     Exit;
+   end;
+{$ENDIF}
    case W of
     cmExtractTo, cmArcTest: begin FC := GetSelection(@Self, Off); if FC = nil then Exit; end;
    end;
@@ -1010,6 +1064,14 @@ var
        else if (Drive^.DriveType = dtLink) then S[1] := '+'
             else S[1] := CurrentDirectory[1];
    S := SelectDrive(MPos.X, MPos.Y, S[1], On);
+{$IFNDEF CPUI8086}
+   if S = 'SFTP:' then
+   begin
+     Event.InfoPtr := SpotConnect;
+     if Event.InfoPtr <> nil then InsertDrive;
+     Exit;
+   end;
+{$ENDIF}
    if S = cTEMP_ then
    begin
      Event.InfoPtr := New(PTempDrive, Init);
@@ -1122,6 +1184,9 @@ var
        begin
           DirectoryName[1] := PArcDrive(Drive)^.ArcName[1];
        end;
+{$IFNDEF CPUI8086}
+     if (Drive^.DriveType = dtPlace) and (DirectoryName[2] <> ':') then DirectoryName := CurrentDirectory;
+{$ENDIF}
      DirectoryName[2] := ':';
      repeat
        if Event.What = evKeyDown then
@@ -1213,7 +1278,7 @@ var
  var
    S: string;
  begin
-   if (Drive^.DriveType <> dtArvid) and (Drive^.DriveType <> dtArc) then
+   if (Drive^.DriveType <> dtArvid) and (Drive^.DriveType <> dtArc) {$IFNDEF CPUI8086} and (Drive^.DriveType <> dtPlace) {$ENDIF} then
    begin
       if Drive^.DriveType = dtDisk then S := FileRecName(PF)
         else {S := MakeNormName(PF^.Owner^, FileRecName(PF));}
@@ -1253,6 +1318,9 @@ var
    if not ( Drive^.DriveType in [ dtFind, dtTemp, dtList ] ) then
     begin
       if PF^.Attr and Directory = 0 then Exit;
+{$IFNDEF CPUI8086}
+      if Drive^.DriveType = dtPlace then begin EnterPlace(FileRecName(PF)); Exit end;
+{$ENDIF}
       S := MakeNormName(MakeNormName(PF^.Owner^,FileRecName(PF)),'..');
       GotoFile(S);
     end else
@@ -1402,6 +1470,15 @@ kbCtrlEnter: _CtrlEnter;
                 if IsParentDirRec(PF) then _CtrlPgUp else _CtrlPgDn;
                 Exit;
                end;
+{$IFNDEF CPUI8086}
+               if Drive^.DriveType = dtPlace then
+               begin
+                 if IsParentDirRec(PF) then ChangeUp
+                 else if PF^.Attr and Directory <> 0 then EnterPlace(FileRecName(PF))
+                 else ViewFile(cmViewFile);
+                 Exit;
+               end;
+{$ENDIF}
                if (FMSetup.Options and fmoEnterArchives <> 0) and
                   (Event.KeyCode = kbEnter) and (ShiftState and 3 = 0)
                   and (PF^.Attr and Directory = 0) and (Drive^.DriveType <> dtArc )
@@ -1480,6 +1557,9 @@ end;
  var
    PDr: PDrive;
  begin
+{$IFNDEF CPUI8086}
+   if Drive^.DriveType = dtPlace then SpotAgain(Drive);
+{$ENDIF}
    if Drive^.DriveType = dtArc then
    begin
      if PArcDrive(Drive)^.ReadArchive then RereadDir else
@@ -1523,10 +1603,15 @@ begin
   evCommand: case Event.Command of
               cmToggleDescriptions: begin CM_ToggleDescriptions(@Self); CE end;
               cmToggleShowMode: begin CM_ToggleShowMode(@Self); CE end;
-              cmFastRename: begin {$IFNDEF CPUI8086} if ManyChosen(@Self) then CM_RenameMany(@Self) else {$ENDIF} CM_RenameSingle(@Self, @Event); CE end;
+              cmFastRename: begin {$IFNDEF CPUI8086} if ManyChosen(@Self) then CM_RenameMany(@Self) else if Drive^.DriveType = dtPlace then SpotRename(@Self) else {$ENDIF} CM_RenameSingle(@Self, @Event); CE end;
 {$IFNDEF CPUI8086}
                   cmRenameMany: begin CM_RenameMany(@Self); CE end;
                   cmUndoFiles: begin CM_UndoFiles; CE end;
+                  cmConnect: begin
+                               CE;
+                               Event.InfoPtr := SpotConnect;
+                               if Event.InfoPtr <> nil then InsertDrive;
+                             end;
 {$ENDIF}
               cmSingleTag, cmSingleUnTag : _TagUntag;
               cmQuickChange1..cmQuickChange9:
@@ -1545,6 +1630,10 @@ begin
                                       (Drive^.DriveType <> dtArvid) and
                                       (PF <> nil) and
                                       (PF^.Attr and Directory = 0) then
+{$IFNDEF CPUI8086}
+                                     if Drive^.DriveType = dtPlace then Message(@Self, evCommand, cmCopyFiles, nil) else
+                                     if not SpotUnpack(MakeNormName(PF^.Owner^, FileRecName(PF))) then
+{$ENDIF}
                                      UnarchiveFiles(MakeNormName(PF^.Owner^, FileRecName(PF)));
                                    CE
                                 end;
@@ -1705,7 +1794,7 @@ begin
                                 Drive^.CopyFiles(PCopyRec(Event.InfoPtr)^.FC, @Self, On);
                                 CE;
                               end;
-                 cmCopyCollection: if Drive^.DriveType < dtArc then begin
+                 cmCopyCollection: if (Drive^.DriveType < dtArc) {$IFNDEF CPUI8086} or (Drive^.DriveType = dtPlace) {$ENDIF} then begin
                                 Drive^.CopyFiles(Event.InfoPtr, @Self, ShiftState and 4 = 0);
                                 CE;
                               end;

@@ -341,7 +341,7 @@ begin
   begin
     S := StartupDir + 'dn.mnu';
     Assign(F1, S);
-    {$I-}
+    {$PUSH}{$I-}
     Rewrite(F1);
     if IOResult <> 0 then
     begin
@@ -376,7 +376,7 @@ begin
       Close(F1);
       F := New(PTextReader, Init(S));
     end;
-    {$I+}
+    {$POP}
   end;
  if F = nil then
   begin

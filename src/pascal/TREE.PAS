@@ -471,9 +471,9 @@ begin
   else
   begin
     RootPath := Slot + ':\';
-    {$I-}
+    {$PUSH}{$I-}
     GetDir(Byte(Slot) - 64, CurDir);
-    {$I+}
+    {$POP}
     if (IOResult <> 0) or (CurDir = '') then CurDir := RootPath;
   end;
   CurDirNorm := NormPath(CurDir);

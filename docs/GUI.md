@@ -32,8 +32,10 @@ Every action has a key, and the function keys are the ones DOS Navigator always 
 | Ctrl+L | Type a path | Ctrl+T | Run a command here |
 | Ctrl+E | Open a web page | F11 | Mail |
 | Ctrl+F11 | Music | Shift+F11, Alt+F11 | Play or pause, next song |
-| Ctrl+P | Find a command | F1 | Every key |
-| F2, F3, F4 | Rename, view, edit | Alt+X | Quit |
+| Shift+F1, Shift+F2 | Pack, unpack | Ctrl+Z | Take back copying, moving, renaming |
+| Ctrl+F2 | Rename many | Ctrl+P | Find a command |
+| F2, F3, F4 | Rename, view, edit | F1 | Every key |
+| Alt+X | Quit | | |
 
 The mouse works too, and calls the same commands.
 
@@ -225,7 +227,7 @@ To keep them on a USB stick, create an empty `dn-gui.ini` next to the binary. It
 - Lines have left to right as their main direction, also when all of their letters run the other way.
 - On Wayland it runs through XWayland, which desktops normally include. There is no native Wayland backend.
 - Copying keeps dates and basic permissions, but not extended attributes or access control lists.
-- Archives open in the program your system uses for them, not as folders. The terminal interface has its own archive support.
+- RAR, ISO and CAB archives open in the program your system uses for them. The others are folders.
 
 ## How it is built
 

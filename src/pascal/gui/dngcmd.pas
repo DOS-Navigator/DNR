@@ -15,9 +15,9 @@ uses dngwin;
 type
   TCmd = (cmNone,
     cmHelp, cmRename, cmView, cmEdit, cmCopy, cmMove, cmMkDir, cmDelete, cmPreview, cmMenu,
-    cmOpen, cmNewFile, cmDuplicate, cmRenameAll, cmUndo, cmPdfJoin, cmTrashNow, cmClipCopy, cmClipCut, cmClipPaste, cmCopyPath, cmQuit,
+    cmOpen, cmNewFile, cmDuplicate, cmRenameAll, cmUndo, cmPack, cmPackLock, cmUnpack, cmTestArc, cmPdfJoin, cmTrashNow, cmClipCopy, cmClipCut, cmClipPaste, cmCopyPath, cmQuit,
     cmMark, cmMarkAll, cmMarkNone, cmMarkInvert, cmMarkMask, cmUnmarkMask, cmCompare, cmDirSize,
-    cmSwitch, cmUp, cmBack, cmForward, cmRoot, cmHome, cmPlacesL, cmPlacesR, cmGoto, cmBookmark,
+    cmSwitch, cmUp, cmBack, cmForward, cmRoot, cmHome, cmPlacesL, cmPlacesR, cmGoto, cmConnect, cmBookmark,
     cmSwap, cmMirror,
     cmPalette, cmFind, cmByTag, cmTags, cmMeta, cmWeb, cmMail, cmMailTo, cmMusic, cmMusPlay, cmMusNext, cmShell, cmOutput, cmRefresh,
     cmBrief, cmHidden, cmFilter, cmSortName, cmSortExt, cmSortSize, cmSortTime,
@@ -34,7 +34,7 @@ type
 
   TMenu = record
     Title: AnsiString;           { first letter is the mnemonic }
-    Items: array[0..17] of TCmd; { cmNone after the first gap = separator / end }
+    Items: array[0..20] of TCmd; { cmNone after the first gap = separator / end }
     Count: Integer;
   end;
 
@@ -57,6 +57,10 @@ const
     (Title: 'Duplicate here'; Bar: 'Duplicate'; Key: kkF5; Mods: kmShift; Key2: 0; Mods2: 0; Words: 'copy clone'),
     (Title: 'Rename many files'; Bar: 'Rename all'; Key: kkF2; Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'names batch bulk pattern counter number replace letters'),
     (Title: 'Undo copying, moving or renaming'; Bar: 'Undo'; Key: Ord('Z'); Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'take back revert restore'),
+    (Title: 'Pack into an archive'; Bar: 'Pack'; Key: kkF1; Mods: kmShift; Key2: 0; Mods2: 0; Words: 'compress zip 7z tar gz xz archive'),
+    (Title: 'Pack with a password'; Bar: 'Pack'; Key: 0; Mods: 0; Key2: 0; Mods2: 0; Words: 'compress zip encrypt lock secret archive'),
+    (Title: 'Unpack an archive'; Bar: 'Unpack'; Key: kkF2; Mods: kmShift; Key2: 0; Mods2: 0; Words: 'extract decompress zip 7z tar gz archive'),
+    (Title: 'Test an archive'; Bar: 'Test'; Key: 0; Mods: 0; Key2: 0; Mods2: 0; Words: 'check damaged broken zip 7z tar verify'),
     (Title: 'Join into one PDF'; Bar: 'Join'; Key: 0; Mods: 0; Key2: 0; Mods2: 0; Words: 'merge combine document pages pictures'),
     (Title: 'Delete permanently'; Bar: 'Erase'; Key: kkF8; Mods: kmShift; Key2: kkDel; Mods2: kmShift; Words: 'erase remove'),
     (Title: 'Copy files to clipboard'; Bar: 'Copy'; Key: Ord('C'); Mods: kmCtrl; Key2: 0; Mods2: 0; Words: ''),
@@ -83,6 +87,7 @@ const
     (Title: 'Choose place for left panel'; Bar: 'Left'; Key: kkF1; Mods: kmAlt; Key2: Ord('1'); Mods2: kmAlt; Words: 'drive disk volume bookmarks'),
     (Title: 'Choose place for right panel'; Bar: 'Right'; Key: kkF2; Mods: kmAlt; Key2: Ord('2'); Mods2: kmAlt; Words: 'drive disk volume bookmarks'),
     (Title: 'Type a path'; Bar: 'Go to'; Key: Ord('L'); Mods: kmCtrl; Key2: Ord('G'); Mods2: kmCtrl; Words: 'address location cd'),
+    (Title: 'Connect to another computer'; Bar: 'Connect'; Key: 0; Mods: 0; Key2: 0; Mods2: 0; Words: 'sftp ssh server remote host network ftp scp'),
     (Title: 'Add or remove bookmark'; Bar: 'Bookmark'; Key: Ord('D'); Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'favourite pin'),
     (Title: 'Swap panels'; Bar: 'Swap'; Key: Ord('U'); Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'exchange'),
     (Title: 'Show this folder in other panel'; Bar: 'Mirror'; Key: Ord('M'); Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'same equal sync'),
@@ -122,16 +127,16 @@ const
   );
 
   Menus: array[0..4] of TMenu = (
-    (Title: 'File'; Items: (cmOpen, cmView, cmEdit, cmNone, cmCopy, cmMove, cmRename, cmRenameAll, cmDuplicate, cmPdfJoin,
-                            cmDelete, cmTrashNow, cmUndo, cmNone, cmMkDir, cmNewFile, cmQuit, cmNone); Count: 17),
+    (Title: 'File'; Items: (cmOpen, cmView, cmEdit, cmNone, cmCopy, cmMove, cmRename, cmRenameAll, cmDuplicate, cmPack, cmPackLock, cmUnpack, cmTestArc, cmPdfJoin,
+                            cmDelete, cmTrashNow, cmUndo, cmNone, cmMkDir, cmNewFile, cmQuit); Count: 21),
     (Title: 'Mark'; Items: (cmMark, cmMarkAll, cmMarkNone, cmMarkInvert, cmNone, cmMarkMask, cmUnmarkMask,
-                            cmCompare, cmNone, cmClipCopy, cmClipCut, cmClipPaste, cmCopyPath, cmNone, cmNone, cmNone, cmNone, cmNone); Count: 13),
-    (Title: 'Go'; Items: (cmPlacesL, cmPlacesR, cmGoto, cmBookmark, cmNone, cmUp, cmBack, cmForward,
-                          cmRoot, cmHome, cmNone, cmSwitch, cmSwap, cmMirror, cmNone, cmNone, cmNone, cmNone); Count: 14),
+                            cmCompare, cmNone, cmClipCopy, cmClipCut, cmClipPaste, cmCopyPath, cmNone, cmNone, cmNone, cmNone, cmNone, cmNone, cmNone, cmNone); Count: 13),
+    (Title: 'Go'; Items: (cmPlacesL, cmPlacesR, cmConnect, cmGoto, cmBookmark, cmNone, cmUp, cmBack, cmForward,
+                          cmRoot, cmHome, cmNone, cmSwitch, cmSwap, cmMirror, cmNone, cmNone, cmNone, cmNone, cmNone, cmNone); Count: 15),
     (Title: 'View'; Items: (cmPreview, cmBrief, cmHidden, cmFilter, cmNone, cmSortName, cmSortExt, cmSortSize,
-                            cmSortTime, cmNone, cmTheme, cmBigger, cmSmaller, cmNormalSize, cmNone, cmPages, cmBeside, cmNone); Count: 17),
+                            cmSortTime, cmNone, cmTheme, cmBigger, cmSmaller, cmNormalSize, cmNone, cmPages, cmBeside, cmNone, cmNone, cmNone, cmNone); Count: 17),
     (Title: 'Tools'; Items: (cmPalette, cmFind, cmNone, cmMail, cmMailTo, cmWeb, cmMusic, cmTags, cmByTag, cmMeta, cmNone, cmTerm, cmDirSize,
-                             cmShell, cmOutput, cmRefresh, cmNone, cmHelp); Count: 18)
+                             cmShell, cmOutput, cmRefresh, cmNone, cmHelp, cmNone, cmNone, cmNone); Count: 18)
   );
 
 function FindCmd(Key: Word; Mods: Byte): TCmd;
@@ -277,7 +282,7 @@ begin
   for A := Succ(cmNone) to High(TCmd) do
   begin
     { few keys are free in both interfaces, so these are only in the menu and the palette }
-    if (Cmds[A].Title = '') or (Cmds[A].Bar = '') or ((Cmds[A].Key = 0) and not (A in [cmMailTo, cmPdfJoin])) then
+    if (Cmds[A].Title = '') or (Cmds[A].Bar = '') or ((Cmds[A].Key = 0) and not (A in [cmMailTo, cmPdfJoin, cmPackLock, cmTestArc, cmConnect])) then
     begin Inc(Result); WriteLn('incomplete command #', Ord(A)) end;
     if A < High(TCmd) then
       for B := Succ(A) to High(TCmd) do

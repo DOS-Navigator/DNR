@@ -13,7 +13,7 @@ unit FileJob;
 
 interface
 
-uses Objects, Drivers, Views, FilesCol;
+uses Objects, Drivers, Views, FilesCol, dngfs, dngjob;
 
 { What was typed in the dialog of F5 or F6 is done to these files. Mode and Opts as in FILECOPY.PAS }
 procedure JobFiles(Files: PCollection; Owner: PView; Move: Boolean; FromTemp: Byte; const Typed: ShortString; Mode, Opts: Word);
@@ -27,11 +27,19 @@ procedure NameChanged(const A, B: ShortString);
 procedure NotesFor(const Dir: ShortString; Files: PFilesCollection; Notes: Objects.PString);
 { One description in such a file; Name as in the panels, no Text takes it out }
 function  SetNote(const Notes, Name, Text: ShortString): Boolean;
+{ Does a job and shows how far it is; then what is to be done after every job: errors, undo, the panels }
+procedure JobRun(J: TJob; const Title: ShortString);
+procedure JobOver(J: TJob);
+procedure ShowErrors(const L: TStrings_);
+
+var
+  { The files that F5 and F6 are for when they are in an archive or on another computer }
+  SpotFrom: TStrings_ = nil;
 
 implementation
 
 uses
-  SysUtils, Classes, dngfs, dngtext, dngtool, dngjob, dngundo, dngnames, Advance, DnHelp, Dialogs, DnApp, DnMessages, Commands, FlPanelX, Drives,
+  SysUtils, Classes, dngtext, dngtool, dngundo, dngnames, dngspot, SpotDrv, Advance, DnHelp, Dialogs, DnApp, DnMessages, Commands, FlPanelX, Drives,
   Startup, FileFind, Archiver, Tree, RStrings, TagMeta, DnPlat;
 
 type
@@ -256,18 +264,122 @@ begin
   if MessageBox(^C + Plain(S), nil, mfWarning + mfYesButton + mfNoButton) = cmYes then J.Answer(anReplace) else J.Answer(anCancel);
 end;
 
+{ What a place wants to know: a password, whether to trust it, what to do with a name that is there }
+procedure AskMore(J: TJob);
+var
+  D: PAskBox;
+  R: TRect;
+  L: PInputLine;
+  T, S: ShortString;
+  Rows, Buts: TShorts;
+  I, X, Y, N, Def: Integer;
+  C: Word;
+  Reply: AnsiString;
+begin
+  U8On;
+  T := ToDos(J.AskTitle);
+  SetLength(Rows, Length(J.AskLines));
+  for I := 0 to High(Rows) do Rows[I] := ToDos(J.AskLines[I]);
+  SetLength(Buts, Length(J.AskButtons));
+  for I := 0 to High(Buts) do begin S := ToDos(J.AskButtons[I]); Buts[I] := '~' + CutCells(S, 1) + '~' + Copy(S, Length(CutCells(S, 1)) + 1, 255) end;
+  U8Off;
+  Y := 2;
+  for I := 0 to High(Rows) do Inc(Y, (StrCells(Rows[I]) + 69) div 60);
+  R.Assign(0, 0, 66, Y + 4 + 2 * Ord(J.AskInput <> 0));
+  New(D, Init(R, CutCells(T, 58)));
+  D^.Options := D^.Options or ofCentered;
+  D^.HelpCtx := hcPlaces;
+  Y := 2;
+  for I := 0 to High(Rows) do
+  begin
+    N := (StrCells(Rows[I]) + 69) div 60;
+    R.Assign(3, Y, 63, Y + N);
+    D^.Insert(New(PStaticText, Init(R, Rows[I])));
+    Inc(Y, N);
+  end;
+  L := nil;
+  if J.AskInput <> 0 then
+  begin
+    R.Assign(3, Y, 63, Y + 1);
+    L := New(PInputLine, Init(R, 200));
+    if J.AskInput = 2 then L^.Options := L^.Options or ofSecurity;
+    D^.Insert(L);
+    Inc(Y, 2);
+  end
+  else Inc(Y);
+  { the last one is harmless, and nothing is replaced because of a hasty Enter }
+  Def := High(Buts) - Ord(not ((J is TSpotJob) and TSpotJob(J).Careful));
+  X := 3;
+  for I := 0 to High(Buts) do
+  begin
+    R.Assign(X, Y, X + CStrLen(Buts[I]) + 4, Y + 2);
+    if I = Def then C := bfDefault else C := bfNormal;
+    if I = High(Buts) then N := cmCancel else N := bnReplace + I;
+    D^.Insert(New(PButton, Init(R, Buts[I], N, C)));
+    X := R.B.X + 1;
+  end;
+  if L <> nil then L^.Select
+  else begin
+    D^.SelectNext(False);
+    for I := 1 to Def do D^.SelectNext(False);
+  end;
+  C := Desktop^.ExecView(D);
+  Reply := '';
+  U8On;
+  if L <> nil then
+  begin
+    Reply := FromDos(L^.Data^);
+    FillChar(L^.Data^[1], L^.MaxLen, 0);
+  end;
+  if (C >= bnReplace) and (C <= bnSkip) then J.Reply(C - bnReplace, Reply) else J.Reply(High(J.AskButtons), '');
+  U8Off;
+  Dispose(D, Done);
+end;
+
 procedure ShowErrors(const L: TStrings_);
+const
+  W = 69;
 var
   D: PToolDlg;
   Rows: TShorts;
   I: Integer;
+
+  { Long ones go on in the next line, a path can end in the middle of a word }
+  procedure Put(S: AnsiString);
+  var
+    K, N, Gap: Integer;
+    Lead: string[2];
+  begin
+    Lead := '';
+    repeat
+      K := 1; N := 0; Gap := 0;
+      while K <= Length(S) do
+      begin
+        if Ord(S[K]) and $C0 <> $80 then
+        begin
+          if N = W - Length(Lead) then Break;
+          Inc(N);
+          if S[K] = ' ' then Gap := K;
+        end;
+        Inc(K);
+      end;
+      if (K <= Length(S)) and (Gap > W div 3) then K := Gap;
+      SetLength(Rows, Length(Rows) + 1);
+      Rows[High(Rows)] := Lead + ToDos(Copy(S, 1, K - 1));
+      S := TrimLeft(Copy(S, K, MaxInt));
+      Lead := '  ';
+    until S = '';
+  end;
+
 begin
   Rows := nil;
   U8On;
-  SetLength(Rows, Length(L));
-  for I := 0 to High(L) do Rows[I] := ToDos(L[I]);
+  for I := 0 to High(L) do Put(L[I]);
   U8Off;
-  New(D, Init(Tr('Not everything went well', 'Не всё удалось'), 76, 18, '', ''));
+  I := Length(Rows) + 7;
+  if I < 10 then I := 10;
+  if I > 18 then I := 18;
+  New(D, Init(Tr('Not everything went well', 'Не всё удалось'), 76, I, '', ''));
   D^.HelpCtx := hcCopyDialog;
   D^.List^.Fill(Rows, 0);
   D^.Button('O~K~', cmOK, bfDefault);
@@ -279,11 +391,12 @@ end;
 
 { ---- running it ---- }
 
-procedure Run(J: TJob; const Title: ShortString);
+procedure JobRun(J: TJob; const Title: ShortString);
 var
   B: PJobBox;
   T0, Last: QWord;
   E: TEvent;
+  T: ShortString;
 begin
   B := nil;
   T0 := NowMs; Last := 0;
@@ -291,7 +404,7 @@ begin
   begin
     if J.State = jsAsk then
     begin
-      if J.AskDst = '' then AskRoom(J) else AskWhat(J);
+      if J.AskTitle <> '' then AskMore(J) else if J.AskDst = '' then AskRoom(J) else AskWhat(J);
       Continue;
     end;
     U8On;
@@ -300,7 +413,9 @@ begin
     { most of them are done before a window could be read }
     if (B = nil) and (J.State in [jsScan, jsRun]) and (NowMs - T0 > 400) then
     begin
-      New(B, Init(Title, J));
+      T := Title;
+      if J.Title <> '' then begin U8On; T := ToDos(J.Title); U8Off end;
+      New(B, Init(CutCells(T, 54), J));
       Desktop^.Insert(B);
     end;
     if B = nil then Continue;
@@ -548,7 +663,7 @@ begin
 end;
 
 { After every job: the tags follow, it can be taken back, the panels show it }
-procedure Finish(J: TJob);
+procedure JobOver(J: TJob);
 var
   I: Integer;
 begin
@@ -640,7 +755,8 @@ begin
   Src := nil; Dst := nil; J := nil; Why := '';
   if Move then K := jkMove else K := jkCopy;
   U8On;
-  for I := 0 to Files^.Count - 1 do
+  if SpotFrom <> nil then Src := Copy(SpotFrom, 0, Length(SpotFrom))
+  else for I := 0 to Files^.Count - 1 do
   begin
     PF := Files^.At(I);
     Add_(Src, FullPath(FromPanel(MakeNormName(CnvString(PF^.Owner), FileRecName(PF))), ''));
@@ -649,6 +765,30 @@ begin
   if FromTemp <> 0 then Base := FullPath(FromPanel(CurrentDirectory), '');
   X := Trim(FromDos(Typed));
   Nm := NameOf(X);
+  Dir := '';
+  if X <> '' then Dir := FullPath(X, Base);
+  if (Dir <> '') and ((SpotFrom <> nil) or SpotTarget(Dir, Src)) then
+  begin
+    { from an archive or another computer, to one, or both }
+    if (Pos('*', Nm) > 0) or (Pos('?', Nm) > 0) then
+    begin
+      Dir := ParentOf(Dir);
+      if (Nm = '*') or (Nm = '*.*') then Nm := ''
+      else if Length(Src) = 1 then Nm := ByMask(Nm, NameOf(Src[0]))
+      else Why := FromDos(Tr('Here only one file at a time can get a new name.', 'Здесь новое имя можно дать только одному файлу.'));
+    end
+    else Nm := '';
+    if (Why = '') and not SpotTarget(Dir, Src) and (Nm = '') then PlaceFor(Src, X, Base, Dir, Nm, Why);
+    if Why = '' then J := TSpotJob.Transfer(K, Src, Dir, Nm);
+    U8Off;
+    if J = nil then begin Fail_(Ru(Why)); Exit end;
+    SpotRun(TSpotJob(J));
+    if not J.Cancelled and (J.Errors = nil) and (Owner <> nil) then
+      for I := 0 to Files^.Count - 1 do Message(Owner, evCommand, cmCopyUnselect, Files^.At(I));
+    JobOver(J);
+    J.Free;
+    Exit;
+  end;
   if (X <> '') and not (X[Length(X)] in [Sep{$IFDEF MSWINDOWS}, '/'{$ENDIF}]) and ((Pos('*', Nm) > 0) or (Pos('?', Nm) > 0)) then
   begin
     Dir := FullPath(Copy(X, 1, Length(X) - Length(Nm)), Base);
@@ -668,7 +808,7 @@ begin
   if (Mode <= High(Policies)) and (Mode <> 2) then J.SetPolicy(Policies[Mode]);
   J.Verify := Opts and $02 <> 0;
   if Move then Title := Tr('Moving', 'Перенос') else Title := Tr('Copying', 'Копирование');
-  Run(J, Title);
+  JobRun(J, Title);
   if not J.Cancelled then
     for I := 0 to High(Src) do
     begin
@@ -683,7 +823,7 @@ begin
     if Opts and $04 <> 0 then CarryNotes(J, nil) else CarryNotes(J, Files);
     U8Off;
   end;
-  Finish(J);
+  JobOver(J);
   if (Dir <> '') and (Dir[1] in ['A'..'Z', 'a'..'z']) then
   begin
     S := UpCase(Dir[1]);
@@ -725,8 +865,8 @@ begin
   J := UndoJob;
   U8Off;
   if J = nil then begin Fail_(Tr('Nothing is left of it', 'От этого ничего не осталось')); Exit end;
-  Run(J, Tr('Undoing', 'Отмена'));
-  Finish(J);
+  JobRun(J, Tr('Undoing', 'Отмена'));
+  JobOver(J);
   J.Free;
 end;
 
@@ -920,21 +1060,22 @@ var
   J: TJob;
 begin
   U8On;
-  L := Chosen(AFP, False);
+  if PFilePanelRoot(AFP)^.Drive^.DriveType = dtPlace then L := SpotChosen(AFP) else L := Chosen(AFP, False);
   U8Off;
   if L = nil then Exit;
   New(D, Init(L));
   C := Desktop^.ExecView(D);
   J := nil;
   U8On;
-  if (C = cmOK) and (D^.Bad = 0) and Renaming(L, D^.New_, A, B) then J := TJob.CreateTo(jkMove, A, B);
+  if (C = cmOK) and (D^.Bad = 0) and Renaming(L, D^.New_, A, B) then 
+    if InSpot(A[0]) then J := TSpotJob.Rename(SpotPairs(A, B)) else J := TJob.CreateTo(jkMove, A, B);
   U8Off;
   D^.List^.Rows := nil;
   D^.Files := nil; D^.New_ := nil; D^.Wrong := nil;
   Dispose(D, Done);
   if J = nil then Exit;
-  Run(J, Tr('Renaming', 'Переименование'));
-  Finish(J);
+  JobRun(J, Tr('Renaming', 'Переименование'));
+  JobOver(J);
   J.Free;
 end;
 

@@ -111,7 +111,7 @@ uses
      DNFormat,
      Format,
 {$IFNDEF CPUI8086}
-       MusView, CodeView, SafeText, ToolWin, TermView, DnPlat,
+       MusView, CodeView, SafeText, ToolWin, TermView, SpotDrv, dngspot, DnPlat,
 {$ENDIF}
 
 {$ifdef CdPlayer}
@@ -735,6 +735,7 @@ begin
   ToolsIdle;
   CodeIdle;
   SafeIdle;
+  SpotIdle;
 {$ENDIF}
 
   if StartupData.Slice and osuSleep <> 0 then
@@ -997,6 +998,9 @@ var
   procedure Show(P: PFilePanel; Dir: string);
   begin
     if (Dir = '') or (P = nil) then Exit;
+{$IFNDEF CPUI8086}
+    if IsPlace(Dir) then begin SpotOpen(P, Dir); Exit end;
+{$ENDIF}
     if not (Dir[Length(Dir)] in ['\', '/']) then Dir := Dir + {$IFDEF FPC}DirectorySeparator{$ELSE}'\'{$ENDIF};
     Message(P, evCommand, cmFindGotoFile, @Dir);
   end;
@@ -1176,6 +1180,9 @@ GrabPalette;
  SafeReady := True;
 {$ENDIF}
  MyApplication.Run;
+{$IFNDEF CPUI8086}
+ SpotsEnd;
+{$ENDIF}
  GlobalMessage(evCommand, cmKillUsed, nil);
  TottalExit := On;
  MyApplication.Done;

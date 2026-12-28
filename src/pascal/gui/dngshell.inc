@@ -25,7 +25,7 @@ procedure TApp.OpenTerm(const Folder: AnsiString);
 begin
   GoHome;
   TmDir := Folder;
-  if (TmDir = '') or not DirExists_(TmDir) then TmDir := P[Act].Path;
+  if (TmDir = '') or not DirExists_(TmDir) then TmDir := LocalDir(P[Act].Path);
   TmArgs := ShellArgs(ShellWant);
   TermStart;
 end;
