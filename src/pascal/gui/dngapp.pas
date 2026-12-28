@@ -17,6 +17,7 @@
 //  dngmusic.inc  the music player
 //  dngcodes.inc  program text: its colours, definitions, pieces, comments
 //  dngmbox.inc   mail
+//  dngdays.inc   appointments, tasks, contacts and notes
 //  dngshell.inc  terminals
 //  dngwork.inc   several of them open at the same time
 //
@@ -40,7 +41,7 @@ function RunGui(const A: TStrings_): Integer;
 
 implementation
 
-uses Math, SysUtils, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob, dngspot, dngundo, dngnames, dngtool, dngpdf, dngsheet, dngpic, dngmus, dngmail, dngcode, dngterm, dngline, dngsafe;
+uses Math, SysUtils, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob, dngspot, dngundo, dngnames, dngtool, dngpdf, dngsheet, dngpic, dngmus, dngmail, dngcode, dngterm, dngline, dngsafe, dngday;
 
 type
   TSort = (soName, soExt, soSize, soTime);
@@ -63,18 +64,18 @@ type
     procedure Focus(const Name: AnsiString);
   end;
 
-  TScreen = (scPanels, scView, scEdit, scOutput, scWeb, scMail, scWrite, scPdf, scSheet, scPics, scMusic, scTerm);
+  TScreen = (scPanels, scView, scEdit, scOutput, scWeb, scMail, scWrite, scPdf, scSheet, scPics, scMusic, scTerm, scDay);
   TOverlay = (ovNone, ovMenu, ovPalette, ovPrompt, ovConfirm, ovPlaces, ovHelp, ovJob, ovAsk,
-              ovFind, ovErrors, ovTags, ovByTag, ovMeta, ovBoxes, ovAccount, ovHeads, ovPages, ovNaming);
+              ovFind, ovErrors, ovTags, ovByTag, ovMeta, ovBoxes, ovAccount, ovHeads, ovPages, ovNaming, ovDay);
 
   TPrompt = (prCopy, prMove, prDuplicate, prRename, prMkDir, prNewFile, prGoto, prMark, prUnmark,
              prFilter, prFindText, prShell, prMeta, prWeb, prWebFind, prMailFind, prMailText,
              prMailPw, prAttach,
              prPdfPw, prPdfGo, prPdfFind, prPdfAdd, prPdfAddPw, prPdfOut, prPdfSave, prPdfMove, prPdfMark, prPdfUnmark,
-             prPicSize, prPicSave, prLine, prSpot, prUnpack, prPack, prPackPw, prPackPw2, prConnect);
+             prPicSize, prPicSave, prLine, prSpot, prUnpack, prPack, prPackPw, prPackPw2, prConnect, prDayNew, prDayFind);
   TConfirm = (cfTrash, cfDelete, cfUndo, cfCloseEdit, cfQuitJob, cfOverwrite, cfTagDb, cfStrip,
               cfMailErase, cfMailOff, cfDraft, cfQuitMail, cfPdfClose, cfPdfSigned, cfPdfStale, cfPdfOver,
-              cfPicLeave, cfPicOver, cfPicThere, cfTermEnd, cfLost, cfSpot, cfPack);
+              cfPicLeave, cfPicOver, cfPicThere, cfTermEnd, cfLost, cfSpot, cfPack, cfDayEdit, cfDayGone, cfDayAdd, cfDayOff);
 
   THitKind = (hkCmd, hkKey, hkRow, hkPanel, hkCrumb, hkSort, hkMenu, hkItem, hkList, hkButton,
               hkPlace, hkOutside, hkText, hkLink, hkSide, hkMail, hkFile, hkField);
@@ -357,6 +358,14 @@ type
 
     PvCdAt: QWord;
 
+    Agd: TDay;                          { appointments and the rest; nil until it is needed }
+    DySide, DyRows, DyAt, DyFTop: Integer;   { side 0: the month, 1: its day. DyAt: in the form }
+    DyIn: array of TInput;
+    DyRing: TRect;                     { the reminder }
+    DyFile: AnsiString;                { to be added to the calendar }
+    DyLook: QWord;                     { when to look for reminders the first time }
+    MlSendTo: AnsiString;              { whom a letter is for }
+
     { geometry helpers }
     function  D(V: Single): Integer;
     function  R_(V: Single): Single;
@@ -516,6 +525,31 @@ type
     procedure PageText(const R: TRect; const Pg: TWebPage; Top, Rows_, X0, Sel, Match: Integer; Quotes: Boolean);
     procedure CloseWeb;
     function  WebKey(K: Word; M: Byte): Boolean;
+
+    procedure OpenDay;
+    procedure CloseDay;
+    procedure DayTick;
+    procedure AskNewDay(const Text: AnsiString);
+    function  DayColour(const List_: AnsiString): TColor;
+    procedure DayPanel(const R: TRect; Active: Boolean);
+    procedure DrawDayTabs(const R: TRect);
+    function  DayRowH(I: Integer): Integer;
+    procedure DrawDayList(const R: TRect; Active: Boolean);
+    procedure DrawDayGrid(const R: TRect; Active, Small: Boolean);
+    procedure DrawDayCard(const R: TRect);
+    procedure DrawDay;
+    procedure DayAskOne(What: TConfirm);
+    function  DayKey(K: Word; M: Byte): Boolean;
+    procedure DayWrite(I: Integer);
+    procedure DayPress(const H: THit; const E: TEvent);
+    procedure DayWheel(N: Integer);
+    procedure DayTyped(const Str: AnsiString);
+    procedure OpenDayForm;
+    procedure DrawDayForm;
+    procedure DayPick(I, N: Integer);
+    function  DayFormKey(K: Word; M: Byte): Boolean;
+    procedure DrawRing;
+    function  RingPress(X, Y: Integer): Boolean;
 
     procedure PdReset;
     procedure OpenPdf(const F: AnsiString; Over: Boolean);
@@ -951,6 +985,12 @@ begin
   if N = 1 then Result := '1 ' + One else Result := Grouped(N) + ' ' + Many;
 end;
 
+{ The keys in it the way this system calls them }
+function KeyWords(const L: AnsiString): AnsiString;
+begin
+  Result := StringReplace(L, 'Ctrl+N', KeyName('Ctrl+N'), []);
+end;
+
 function When(X: TDateTime): AnsiString;
 begin
   if X = 0 then Exit('');
@@ -1289,6 +1329,7 @@ end;
 {$I dngpics.inc}
 {$I dngmusic.inc}
 {$I dngmbox.inc}
+{$I dngdays.inc}
 {$I dngover.inc}
 {$I dngnaming.inc}
 {$I dngshell.inc}
@@ -1959,6 +2000,7 @@ begin
     cmMeta: OpenMeta(Sel);
     cmWeb: if (E <> nil) and E^.IsDir then OpenWeb('') else OpenWeb(F);
     cmMail: OpenMail;
+    cmDay: OpenDay;
     cmMusic: if not GoKind([scMusic]) then begin GoHome; if Mu <> nil then ShowMusic else OpenMusic('') end;
     cmMusPlay: if Mu <> nil then Mu.Toggle else begin GoHome; OpenMusic('') end;
     cmMusNext: if Mu <> nil then MsStep(1) else Say('No music is playing');
@@ -2098,8 +2140,10 @@ begin
        (Cm in [cmBigger, cmSmaller, cmNormalSize]) then begin Exec(Cm); Exit(True) end;
     Exit(TermKey(K, M));
   end;
+  { a reminder lies over everything }
+  if (K = kkEsc) and (Agd <> nil) and (Agd.Rings <> nil) then begin Agd.Rings := nil; Exit(True) end;
   if (Cm in [cmPages, cmNextPage, cmPrevPage, cmBeside, cmTerm, cmNewTerm]) or
-     (Screen <> scPanels) and (Cm in [cmMail, cmMusic, cmMusPlay, cmMusNext]) then begin Exec(Cm); Exit(True) end;
+     (Screen <> scPanels) and (Cm in [cmMail, cmDay, cmMusic, cmMusPlay, cmMusNext]) then begin Exec(Cm); Exit(True) end;
   if (Screen <> scPanels) and (K = Ord('W')) and (M = kmCtrl) then begin ClosePage; Exit(True) end;
   { closing one page after the other must not end the program by one key too many }
   if (Cm = cmQuit) and (K = Ord('W')) and (Length(Pages) > 1) then begin Say('More is open: ' + CmdKey(cmPages) + ' shows it. ' + CmdKey(cmQuit) + ' quits.'); Exit(True) end;
@@ -2119,6 +2163,7 @@ begin
     scSheet: Result := GdKey(K, M);
     scPics: Result := PxKey(K, M);
     scMusic: Result := MsKey(K, M);
+    scDay: Result := DayKey(K, M);
     scWrite: begin Result := WriteKey(K, M); if (Screen = scWrite) and (DrAt = DrText) and (K = kkEnter) then VLeft := 0 end;
   else Result := PanelKey(K, M);
   end;
@@ -2137,6 +2182,7 @@ begin
     ovHeads: if HeadsFind then begin InputInsert(Inp, Str); FillHeads; Exit end;
     ovMeta: begin InputInsert(Inp, Str); List := 0; ListTop := 0; FillMeta; Exit end;
     ovNaming: begin if NmAt <= High(NmIn) then begin InputInsert(NmIn[NmAt], Str); FillNaming end; Exit end;
+    ovDay: begin if (DyAt <= High(DyIn)) and (Agd.Form.F[DyAt].Names = nil) and not Agd.FormWait then begin InputInsert(DyIn[DyAt], Str); Agd.FormErr := '' end; Exit end;
     ovAccount:
       begin
         if AfAt <= High(AfIn) then begin InputInsert(AfIn[AfAt], Str); AfErr := ''; AccountGuess end;
@@ -2166,7 +2212,8 @@ begin
     end;
     Exit;
   end;
-  if Screen = scTerm then TermTyped(Str)
+  if Screen = scDay then DayTyped(Str)
+  else if Screen = scTerm then TermTyped(Str)
   else if Screen = scEdit then Doc.Insert_(Str, True)
   else if Screen = scWrite then
   begin
@@ -2204,6 +2251,7 @@ begin
     if InRect(Hits[I].R, E.X, E.Y) then
     begin
       H := Hits[I];
+      if (Screen = scDay) and (Ov = ovNone) and (H.Kind in [hkSide, hkRow, hkMail, hkFile]) then begin DayPress(H, E); Exit end;
       case H.Kind of
         hkCmd: Exec(TCmd(H.A));
         hkKey: Key(H.A, H.B);
@@ -2250,7 +2298,13 @@ begin
         hkFile:
           if Screen = scWrite then begin DrAt := DrFiles; DrFile := H.A end
           else Ml.SaveFiles(Ml.Msg.Id, Ml.Msg.Files[H.A].Id, P[Act].Path);
-        hkField: if Ov = ovAccount then begin AfAt := H.A; Btn := 0 end else if Ov = ovNaming then begin NmAt := H.A; Btn := 0 end else DrAt := H.A;
+        hkField: if Ov = ovAccount then begin AfAt := H.A; Btn := 0 end else if Ov = ovNaming then begin NmAt := H.A; Btn := 0 end
+          else if Ov = ovDay then
+          begin
+            DyAt := H.A; Btn := 0;
+            if H.B = 1 then if (E.X > H.R.X + H.R.W - D(52)) and (E.X < H.R.X + H.R.W - D(29)) then DayPick(H.A, -1) else DayPick(H.A, 1);
+          end
+          else DrAt := H.A;
         hkText: if Screen = scTerm then begin if Ov = ovNone then TermPress(E) end
           else if Screen = scPics then begin if Ov = ovNone then PxPress(E.X, E.Y, E.Clicks) end
           else if (Screen = scPdf) and (Ov = ovNone) then PdPress(E.X, E.Y, E.Clicks)
@@ -2283,6 +2337,7 @@ begin
     Exit;
   end;
   if Screen = scWeb then begin WebScroll(N); Exit end;
+  if Screen = scDay then begin DayWheel(N); Exit end;
   if Screen = scSheet then begin GdWheel(N, E.Mods and kmShift <> 0); Exit end;
   if Screen = scPdf then
   begin
@@ -2524,9 +2579,9 @@ end;
 
 function TApp.Dump: AnsiString;
 const
-  SN: array[TScreen] of AnsiString = ('panels', 'view', 'edit', 'output', 'web', 'mail', 'write', 'pdf', 'sheet', 'picture', 'music', 'terminal');
+  SN: array[TScreen] of AnsiString = ('panels', 'view', 'edit', 'output', 'web', 'mail', 'write', 'pdf', 'sheet', 'picture', 'music', 'terminal', 'day');
   ON_: array[TOverlay] of AnsiString = ('none', 'menu', 'palette', 'prompt', 'confirm', 'places', 'help',
-                                        'job', 'ask', 'find', 'errors', 'tags', 'bytag', 'meta', 'boxes', 'account', 'heads', 'pages', 'naming');
+                                        'job', 'ask', 'find', 'errors', 'tags', 'bytag', 'meta', 'boxes', 'account', 'heads', 'pages', 'naming', 'form');
 var
   I: Integer;
 begin
@@ -2683,6 +2738,38 @@ begin
     begin
       Result := Result + #10'name=' + NameOf(NmFiles[I]) + ' > ' + NmNew[I];
       if NmWrong[I] <> '' then Result := Result + ' | ' + NmWrong[I];
+    end;
+  end;
+  if Agd <> nil then
+    for I := 0 to High(Agd.Rings) do Result := Result + #10'ring=' + Agd.Rings[I].Title;
+  if (Agd <> nil) and (Screen = scDay) then
+  begin
+    Result := Result + #10'part=' + DayTitle(Agd.Part) + #10'date=' + FormatDateTime('yyyy"-"mm"-"dd', Agd.Date) + #10'side=' + IntToStr(DySide) + #10'find=' + Agd.Find;
+    for I := 0 to High(Agd.Rows) do
+      with Agd.Rows[I] do
+      begin
+        case Kind of dkHead: Result := Result + #10'head='; dkWords: Result := Result + #10'words=' else Result := Result + #10'row=' end;
+        if When_ <> '' then Result := Result + When_ + ' | ';
+        Result := Result + Title;
+        if Sub <> '' then Result := Result + ' | ' + Sub;
+        if Done then Result := Result + ' [done]';
+        if Late then Result := Result + ' [late]';
+        if Again then Result := Result + ' [again]';
+        if Remind >= 0 then Result := Result + ' [bell]';
+        if Priority > 0 then Result := Result + ' [!' + IntToStr(Priority) + ']';
+        if I = Agd.Cur then Result := Result + ' [here]';
+      end;
+    for I := 0 to High(Agd.Facts) do Result := Result + #10'fact=' + Agd.Facts[I].Key + ' ' + Agd.Facts[I].Kind + '=' + StringReplace(Agd.Facts[I].Value, #10, '|', [rfReplaceAll]);
+    if Ov = ovDay then
+    begin
+      Result := Result + #10'asks=' + Agd.Form.Title + #10'error=' + Agd.FormErr + #10'note=' + Agd.FormNote;
+      for I := 0 to High(DyIn) do
+      begin
+        Result := Result + #10'field=' + Agd.Form.F[I].Title + ': ';
+        if Agd.Form.F[I].Names <> nil then Result := Result + '<' + Agd.Form.F[I].Names[Agd.Form.F[I].Pick] + '>'
+        else if Agd.Form.F[I].Key = 'password' then Result := Result + StringOfChar('*', Length(DyIn[I].Text)) else Result := Result + DyIn[I].Text;
+        if I = DyAt then Result := Result + ' [here]';
+      end;
     end;
   end;
   if Ov = ovAccount then
@@ -2867,6 +2954,8 @@ begin
   Dirty := True;
   if (Later <> nil) and (N = 0) then Reopen(Later, LaterFront);
   AskLost;
+  if not Headless then DyLook := NowMs + 2500
+  else if (EnvStr('DNR_DAY') <> '') and DayHere and (ToolPath(tlDay) <> '') then Agd := TDay.Create;
   if Headless then
   begin
     if From < 0 then Exit(0);
@@ -2879,6 +2968,7 @@ begin
     Result := 0;
   end;
   Ml.Free;
+  Agd.Free;
   Bk.Free; Pd.Free; Pict.Free;
   PvBook.Free; PvPdf.Free; PvCd.Free; CdDoc.Free;
   for I := 0 to High(Pages) do Pages[I].Free;

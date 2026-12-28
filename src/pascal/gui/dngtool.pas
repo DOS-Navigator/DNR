@@ -24,7 +24,7 @@ interface
 uses dngfs;
 
 type
-  TTool = (tlTmsu, tlExif, tlFd, tlWeb, tlMail, tlSpot);   { the last one is for dngspot }
+  TTool = (tlTmsu, tlExif, tlFd, tlWeb, tlMail, tlSpot, tlDay);   { the last two are for dngspot and dngday }
 
   { A child process with separate output and error text, polled without blocking }
   TProc = class
@@ -69,7 +69,7 @@ type
   TMetaFiles = array of TMetaFile;
 
 const
-  ToolName: array[TTool] of AnsiString = ('TMSU', 'ExifTool', 'fd', 'ELinks', 'Himalaya', 'dn');
+  ToolName: array[TTool] of AnsiString = ('TMSU', 'ExifTool', 'fd', 'ELinks', 'Himalaya', 'dn', 'dn');
 
 { Full path of the program, which is this one, or '' when there is none. A build without them looks elsewhere;
   DNR_TMSU, DNR_EXIFTOOL, DNR_FD, DNR_ELINKS and DNR_HIMALAYA name another one. }
@@ -949,8 +949,8 @@ end;
 
 function ToolPath(T: TTool): AnsiString;
 const
-  Base: array[TTool] of AnsiString = ('tmsu', 'exiftool', 'fd', 'elinks', 'himalaya', 'places');
-  Env: array[TTool] of AnsiString = ('DNR_TMSU', 'DNR_EXIFTOOL', 'DNR_FD', 'DNR_ELINKS', 'DNR_HIMALAYA', 'DNR_PLACES');
+  Base: array[TTool] of AnsiString = ('tmsu', 'exiftool', 'fd', 'elinks', 'himalaya', 'places', 'day');
+  Env: array[TTool] of AnsiString = ('DNR_TMSU', 'DNR_EXIFTOOL', 'DNR_FD', 'DNR_ELINKS', 'DNR_HIMALAYA', 'DNR_PLACES', 'DNR_DAYTOOL');
 var
   L, D: AnsiString;
   I: Integer;
@@ -991,8 +991,8 @@ begin
     Paths[T] := ExePath;
     Exit(Paths[T]);
   end;
-  { this is nowhere but in dn }
-  if T = tlSpot then Exit('');
+  { these are nowhere but in dn }
+  if T in [tlSpot, tlDay] then Exit('');
   if Try_(ParentOf(ExePath)) then Exit(Paths[T]);
   L := EnvStr('PATH');
 {$IFDEF MSWINDOWS}
@@ -1020,6 +1020,7 @@ begin
   else if T = tlWeb then Result := 'Web pages need ELinks, which is not installed. Get it at github.com/rkd77/elinks'
   else if T = tlMail then Result := 'Mail needs Himalaya, which is not installed. Get it at github.com/pimalaya/himalaya'
   else if T = tlSpot then Result := 'This build of dn has no archives and no SFTP'
+  else if T = tlDay then Result := 'This build of dn has no calendar'
   else if T = tlTmsu then Result := 'Tags need TMSU, which is not installed. Get it at tmsu.org'
   else Result := 'Metadata needs ExifTool, which is not installed. Get it at exiftool.org';
 end;

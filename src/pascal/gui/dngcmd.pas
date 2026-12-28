@@ -19,7 +19,7 @@ type
     cmMark, cmMarkAll, cmMarkNone, cmMarkInvert, cmMarkMask, cmUnmarkMask, cmCompare, cmDirSize,
     cmSwitch, cmUp, cmBack, cmForward, cmRoot, cmHome, cmPlacesL, cmPlacesR, cmGoto, cmConnect, cmBookmark,
     cmSwap, cmMirror,
-    cmPalette, cmFind, cmByTag, cmTags, cmMeta, cmWeb, cmMail, cmMailTo, cmMusic, cmMusPlay, cmMusNext, cmShell, cmOutput, cmRefresh,
+    cmPalette, cmFind, cmByTag, cmTags, cmMeta, cmWeb, cmMail, cmMailTo, cmDay, cmMusic, cmMusPlay, cmMusNext, cmShell, cmOutput, cmRefresh,
     cmBrief, cmHidden, cmFilter, cmSortName, cmSortExt, cmSortSize, cmSortTime,
     cmTheme, cmBigger, cmSmaller, cmNormalSize,
     cmPages, cmNextPage, cmPrevPage, cmBeside, cmTerm, cmNewTerm);
@@ -100,9 +100,10 @@ const
     (Title: 'Open web page'; Bar: 'Web page'; Key: kkF12; Mods: kmCtrl; Key2: Ord('E'); Mods2: kmCtrl; Words: 'elinks browser internet html address url site www'),
     (Title: 'Read and write mail'; Bar: 'Mail'; Key: kkF11; Mods: 0; Key2: 0; Mods2: 0; Words: 'himalaya email e-mail imap inbox message letter post'),
     (Title: 'Send files by mail'; Bar: 'Send'; Key: 0; Mods: 0; Key2: 0; Mods2: 0; Words: 'himalaya email e-mail attach message'),
+    (Title: 'Your day'; Bar: 'Day'; Key: kkF11; Mods: kmAlt; Key2: 0; Mods2: 0; Words: 'calendar appointments agenda today tasks todo contacts people address book notes reminder birthday ics vcf'),
     (Title: 'Music'; Bar: 'Music'; Key: kkF11; Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'player song audio sound play mp3 flac playlist album listen'),
     (Title: 'Play or pause music'; Bar: 'Play'; Key: kkF11; Mods: kmShift; Key2: 0; Mods2: 0; Words: 'song audio sound stop'),
-    (Title: 'Next song'; Bar: 'Next song'; Key: kkF11; Mods: kmAlt; Key2: 0; Mods2: 0; Words: 'music audio skip'),
+    (Title: 'Next song'; Bar: 'Next song'; Key: kkF11; Mods: kmCtrl + kmShift; Key2: 0; Mods2: 0; Words: 'music audio skip'),
     (Title: 'Run a command here'; Bar: 'Run'; Key: Ord('T'); Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'shell terminal command line prompt'),
     (Title: 'Show last command output'; Bar: 'Output'; Key: Ord('O'); Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'shell terminal result'),
     (Title: 'Refresh'; Bar: 'Refresh'; Key: Ord('R'); Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'reload reread'),
@@ -135,8 +136,8 @@ const
                           cmRoot, cmHome, cmNone, cmSwitch, cmSwap, cmMirror, cmNone, cmNone, cmNone, cmNone, cmNone, cmNone); Count: 15),
     (Title: 'View'; Items: (cmPreview, cmBrief, cmHidden, cmFilter, cmNone, cmSortName, cmSortExt, cmSortSize,
                             cmSortTime, cmNone, cmTheme, cmBigger, cmSmaller, cmNormalSize, cmNone, cmPages, cmBeside, cmNone, cmNone, cmNone, cmNone); Count: 17),
-    (Title: 'Tools'; Items: (cmPalette, cmFind, cmNone, cmMail, cmMailTo, cmWeb, cmMusic, cmTags, cmByTag, cmMeta, cmNone, cmTerm, cmDirSize,
-                             cmShell, cmOutput, cmRefresh, cmNone, cmHelp, cmNone, cmNone, cmNone); Count: 18)
+    (Title: 'Tools'; Items: (cmPalette, cmFind, cmNone, cmMail, cmMailTo, cmDay, cmWeb, cmMusic, cmTags, cmByTag, cmMeta, cmNone, cmTerm, cmDirSize,
+                             cmShell, cmOutput, cmRefresh, cmNone, cmHelp, cmNone, cmNone); Count: 19)
   );
 
 function FindCmd(Key: Word; Mods: Byte): TCmd;

@@ -26,16 +26,14 @@ interface
 uses dngfs, dngjob, dngtool;
 
 type
-  { An archive, or another computer }
-  TSpot = class
+  { A tool in a process of its own that answers one request after the other }
+  TTalk = class
   private
     P: TProc;
-    Dirs: TStrings_;
-    Lists: array of TEntries;
+    Tool_: TTool;
+    Argv_: TStrings_;
   public
-    Key: AnsiString;                 { the path of the archive, or sftp://user@host }
-    Remote, Ready, Busy: Boolean;    { Ready: it is open }
-    About: TStrings_;
+    Ready, Busy: Boolean;            { Ready: false again when it had to be started anew }
     { how the last request ended }
     Good: Boolean;
     Body: RawByteString;
@@ -44,12 +42,24 @@ type
     AskKind, AskText: AnsiString;
     BytesDone, BytesTotal, FilesDone, FilesTotal: Int64;
     Current: AnsiString;
-    constructor Create(const AKey: AnsiString);
+    constructor Open(ATool: TTool; const Argv: TStrings_);
     destructor Destroy; override;
     function  Send(const W: TStrings_): Boolean;
     procedure Poll;
     procedure Tell(const S: AnsiString);
     procedure Stop_;
+  end;
+
+  { An archive, or another computer }
+  TSpot = class(TTalk)
+  private
+    Dirs: TStrings_;
+    Lists: array of TEntries;
+  public
+    Key: AnsiString;                 { the path of the archive, or sftp://user@host }
+    Remote: Boolean;                 { Ready: it is open }
+    About: TStrings_;
+    constructor Create(const AKey: AnsiString);
     procedure Forget;
     procedure Keep(const Inner: AnsiString);
     function  Cached(const Inner: AnsiString; out L: TEntries): Boolean;
@@ -124,6 +134,9 @@ type
 
 var
   SpotRu: Boolean = False;           { say things in Russian }
+
+{ The next line of an answer, taken apart. From begins with 1 }
+function  TakeRow(const Body: RawByteString; var From: Integer; out W: TStrings_): Boolean;
 
 { Whether there can be any }
 function  SpotsHere: Boolean;
@@ -228,7 +241,7 @@ begin
     end;
 end;
 
-function TakeLine(var S: RawByteString; var From: Integer; out L: AnsiString): Boolean;
+function TakeLine(const S: RawByteString; var From: Integer; out L: AnsiString): Boolean;
 var
   I: Integer;
 begin
@@ -240,15 +253,31 @@ begin
   From := I + 1;
 end;
 
+function TakeRow(const Body: RawByteString; var From: Integer; out W: TStrings_): Boolean;
+var
+  L: AnsiString;
+begin
+  W := nil;
+  Result := TakeLine(Body, From, L);
+  if Result then W := Split_(L);
+end;
+
 { ===== the tool ========================================================= }
+
+constructor TTalk.Open(ATool: TTool; const Argv: TStrings_);
+begin
+  Tool_ := ATool;
+  Argv_ := Argv;
+end;
 
 constructor TSpot.Create(const AKey: AnsiString);
 begin
+  Open(tlSpot, nil);
   Key := AKey;
   Remote := IsRemote(Key);
 end;
 
-destructor TSpot.Destroy;
+destructor TTalk.Destroy;
 var
   T0: QWord;
 begin
@@ -263,7 +292,7 @@ begin
   inherited Destroy;
 end;
 
-function TSpot.Send(const W: TStrings_): Boolean;
+function TTalk.Send(const W: TStrings_): Boolean;
 var
   S: RawByteString;
   I: Integer;
@@ -276,7 +305,7 @@ begin
     P := TProc.Create;
     P.Talk := True;
     Ready := False;
-    if not ToolStart(P, tlSpot, nil, RunDir) then
+    if not ToolStart(P, Tool_, Argv_, RunDir) then
     begin
       FreeAndNil(P);
       Code := 'tool';
@@ -290,7 +319,7 @@ begin
   Busy := Result;
 end;
 
-procedure TSpot.Poll;
+procedure TTalk.Poll;
 var
   I, From, N: Integer;
   L: AnsiString;
@@ -339,13 +368,13 @@ begin
   if not Busy then AskKind := '';
 end;
 
-procedure TSpot.Tell(const S: AnsiString);
+procedure TTalk.Tell(const S: AnsiString);
 begin
   AskKind := '';
   if P <> nil then P.Send('answer'#9 + Pct(S) + #10);
 end;
 
-procedure TSpot.Stop_;
+procedure TTalk.Stop_;
 var
   T0: QWord;
 begin

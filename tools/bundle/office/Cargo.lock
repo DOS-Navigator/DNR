@@ -450,9 +450,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
  "iana-time-zone",
+ "js-sys",
  "num-traits",
  "serde",
+ "wasm-bindgen",
  "windows-link 0.2.1",
+]
+
+[[package]]
+name = "chrono-tz"
+version = "0.10.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a6139a8597ed92cf816dfb33f5dd6cf0bb93a6adc938f11039f371bc5bcd26c3"
+dependencies = [
+ "chrono",
+ "phf",
 ]
 
 [[package]]
@@ -914,26 +926,34 @@ name = "dnroffice"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "base64",
  "bzip2",
  "chrono",
+ "chrono-tz",
  "fd-find",
  "flate2",
  "harfrust",
  "himalaya",
+ "iana-time-zone",
  "image",
  "libc",
  "lzma-rust2",
  "md-5",
  "moxcms",
  "office_oxide",
+ "percent-encoding",
  "pimalaya-cli",
  "resvg",
+ "ring",
+ "roxmltree",
+ "rrule",
  "rusqlite",
  "russh",
  "russh-sftp",
  "rustls",
  "rustls-native-certs",
  "ruzstd",
+ "serde_json",
  "sevenz-rust2",
  "sha1",
  "sha2",
@@ -981,6 +1001,7 @@ dependencies = [
  "tree-sitter-zig",
  "unicode-bidi",
  "unicode-script",
+ "url",
  "wasmi",
  "webpki-root-certs",
  "windows-sys 0.61.2",
@@ -2705,6 +2726,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "phf"
+version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "913273894cec178f401a31ec4b656318d95473527be05c0752cc41cdc32be8b7"
+dependencies = [
+ "phf_shared",
+]
+
+[[package]]
+name = "phf_shared"
+version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "06005508882fb681fd97892ecff4b7fd0fee13ef1aa569f8695dae7ab9099981"
+dependencies = [
+ "siphasher",
+]
+
+[[package]]
 name = "pico-args"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3146,6 +3185,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "rrule"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "720acfb4980b9d8a6a430f6d7a11933e701ebbeba5eee39cc9d8c5f932aaff74"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "log",
+ "regex",
+ "thiserror 2.0.24",
 ]
 
 [[package]]

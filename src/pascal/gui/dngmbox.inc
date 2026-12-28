@@ -90,6 +90,12 @@ begin
     if Screen = scWrite then begin Dr.Files := MlSend; DrTouched := True; Doc.Touch end;
     MlSend := nil;
   end;
+  if (MlSendTo <> '') and (Ml.Boxes <> nil) and (Screen = scMail) and (Ov = ovNone) then
+  begin
+    OpenWrite(dkNew);
+    if Screen = scWrite then begin InputSet(DrIn[0], MlSendTo); DrIn[0].Anchor := DrIn[0].Caret; DrAt := 3 end;
+    MlSendTo := '';
+  end;
   if (DrLost.Name <> '') and (Ml.Boxes <> nil) and (Screen = scMail) and (Ov = ovNone) then OpenLost;
   if MlStart and Ml.Known and (Screen = scMail) and (Ov = ovNone) then
   begin

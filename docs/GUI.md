@@ -31,7 +31,8 @@ Every action has a key, and the function keys are the ones DOS Navigator always 
 | Alt+F1, Alt+F2 | Choose drive or place | Alt+F7 | Find files |
 | Ctrl+L | Type a path | Ctrl+T | Run a command here |
 | Ctrl+E | Open a web page | F11 | Mail |
-| Ctrl+F11 | Music | Shift+F11, Alt+F11 | Play or pause, next song |
+| Ctrl+F11 | Music | Shift+F11, Ctrl+Shift+F11 | Play or pause, next song |
+| Alt+F11 | Your day | | |
 | Shift+F1, Shift+F2 | Pack, unpack | Ctrl+Z | Take back copying, moving, renaming |
 | Ctrl+F2 | Rename many | Ctrl+P | Find a command |
 | F2, F3, F4 | Rename, view, edit | F1 | Every key |
@@ -107,6 +108,22 @@ The reader is for reading: forms cannot be filled in, scripts do not run, and no
 
 While you write, **F9** or **Ctrl+Enter** sends, **F5** attaches a file and **F2** keeps a draft. **F4** in Drafts goes on with it. A message that the server refuses stays open with the reason, so nothing you wrote is lost. "Send files by mail" in the Tools menu begins a message with the files chosen in the panel.
 
+## Your day
+
+![Today, with the month and what is under the cursor](images/gui-day.png)
+
+**Alt+F11** shows what today and the next days bring, with the month beside it. Tab goes on to the calendar, tasks, people, notes and accounts.
+
+| Key | Action | Key | Action |
+| :--- | :--- | :--- | :--- |
+| Ctrl+N | Something new, in one line | Enter | Change it |
+| Space | Done, or not | F8, Ctrl+Z | Delete, take back |
+| F9 | The note of this day | F2 | Write a letter to this contact |
+| F7, or letters | Find | Alt+F1 | Accounts |
+| Arrows, Page Up, Page Down, Home | Days, months, today | Ctrl+R | Synchronise now |
+
+A reminder appears in the corner of the window, over whatever is open. **Alt+F11** goes to it and **Esc** puts it away. The [README](../README.md#your-day) tells what can be typed, where the files are and which servers work.
+
 ## PDF documents
 
 **F3** opens a PDF for reading, with [PDFium](https://pdfium.googlesource.com/pdfium/), which is part of `dn` itself.
@@ -171,7 +188,7 @@ The [README](../README.md#pictures) has the formats and limits.
 
 ## Music
 
-**F3** on a song plays it and then the rest of its folder, or only the marked songs. **Ctrl+F11** opens the player from the panels. When you close it, the music goes on, and the bottom bar shows the song. **Shift+F11** pauses it there and **Alt+F11** goes to the next one.
+**F3** on a song plays it and then the rest of its folder, or only the marked songs. **Ctrl+F11** opens the player from the panels. When you close it, the music goes on, and the bottom bar shows the song. **Shift+F11** pauses it there and **Ctrl+Shift+F11** goes to the next one.
 
 ![The music player](images/gui-music.png)
 

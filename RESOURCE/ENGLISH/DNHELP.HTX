@@ -120,6 +120,7 @@ assisted by councils and ideas, as well as all who did not obstruct.
  ù {User Menus:UserMenu}
  ù {Point and shot:ExtFile} on [Enter], [Shift-Enter], [Alt-Enter]
  ù {Music:Music}, also while you work
+ ù {Your day:Day}: calendar, tasks, people and notes
  ù Games: {Tetris:Tetris} and {Pentix:Pentix}
 
 .topic WindowsFeature
@@ -140,7 +141,7 @@ assisted by councils and ideas, as well as all who did not obstruct.
   F8    {Delete     :DeleteFiles}{Single Del  :_}{UU Decode     :UUDecode}{Cmd history   :CmdHistory}
   F9    {Next Wnd   :WindowsFeature}{Prev Wnd    :WindowsFeature}{Print         :PrintManager}{Game          :Game}
   F10   {Main Menu  :MainMenu}{Ega Lines   :_}{VideoMode 1   :_}{VideoMode 2   :_}
-  F11              {Sprdsheet   :SpreadSheet}{Music         :Music}{Link          :NavyLink}
+  F11              {Sprdsheet   :SpreadSheet}{Music         :Music}{Your day      :Day}
 
 
          Alt                        Ctrl
@@ -297,6 +298,7 @@ This menu offers you various functions for working with disks.
   {Phone Book        :Phone} - Telephone book
   {Open spreadsheet  :SpreadSheet} - Create/open spreadsheet
   {Music             :Music} - Plays the songs of the panel.
+  {Your day          :Day} - Calendar, tasks, people and notes.
 
   {Terminal          :Terminal} - The shell of your system in a window.
   {New terminal      :Terminal} - One more of them.
@@ -3308,6 +3310,63 @@ does not connect.
  A file that you edit, or open with another program, comes here as
 a copy. When it is saved, dn puts it back. If that cannot be done,
 dn says where the copy is.
+
+.topic Day=48094
+.title Your day
+
+ Alt-F11 opens it from everywhere. Tab goes from page to page:
+today, the calendar, tasks, people, notes, accounts.
+
+  Ctrl-N       Something new, in one line:
+                 Dentist tomorrow 14:00-15:00 @Main street
+                 Team meeting monday 10:00 every week
+                 Pay the rent friday !!
+               With a day and a time it is an appointment, and
+               without a day it is a task. @ is where, ! how
+               important, #Work the list it goes to.
+  Enter, F4    Change it, or write in the note
+  Space        The task is done, or not
+  F8, Del      Delete. Of something that comes again only this
+               one, or all of them
+  Ctrl-Z       Take the last change back
+  F9           The note of this day
+  F2           Write a letter to this contact
+  F7           Find. Typing in the list does the same
+  Ctrl-R       Read everything again, and synchronise
+  Alt-F1       Accounts
+  Esc          Close
+
+ In the calendar the arrows go from day to day, PgUp and PgDn from
+month to month, and Home to today. Enter goes to the appointments
+of the day, and Left goes back.
+
+ Signs in the list: ! is important,  comes again,  reminds.
+When it is time, a small window says so in the corner, also while
+you do something else. Alt-F11 goes there, and Esc puts it away.
+
+ Everything is in ordinary files in the folder Day of your
+documents: .ics for appointments and tasks, .vcf for people, .md
+for notes. Other programs can read them too. Enter on a file .ics
+or .vcf in a panel adds what it has.
+
+ Accounts bring it together with a server, so that your phone
+shows the same: Ctrl-N on that page. A server that speaks CalDAV
+needs its address, your user name and the password. These need no
+more than their name as the address: icloud.com, fastmail.com,
+mailbox.org, posteo.de, gmx.net, web.de, yahoo.com. iCloud, Yahoo
+and Fastmail want a password that you make for an app in the
+settings of the account. A calendar that somebody publishes on the
+web can be read, not changed. Notes stay on this computer.
+
+ dn synchronises when you open this window, a moment after a change
+and every 15 minutes. When something was changed on both sides, the
+server has its way, and what you wrote stays beside it. F8 on an
+account removes only the account.
+
+ For Google and Microsoft you sign in in your web browser. Until dn
+has a registration of its own there, it needs one that you make:
+write google=ID SECRET or microsoft=ID in the file signin.ini in
+the folder with the settings of dn.
 
 .topic Music=48089
 .title Music

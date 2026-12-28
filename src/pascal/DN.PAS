@@ -111,7 +111,7 @@ uses
      DNFormat,
      Format,
 {$IFNDEF CPUI8086}
-       MusView, CodeView, SafeText, ToolWin, TermView, SpotDrv, dngspot, DnPlat,
+       MusView, CodeView, SafeText, ToolWin, TermView, DayView, SpotDrv, dngspot, DnPlat,
 {$ENDIF}
 
 {$ifdef CdPlayer}
@@ -736,6 +736,7 @@ begin
   CodeIdle;
   SafeIdle;
   SpotIdle;
+  DayIdle;
 {$ENDIF}
 
   if StartupData.Slice and osuSleep <> 0 then
@@ -756,7 +757,7 @@ begin
                Break;
              end;
 {$IFNDEF CPUI8086}
-             if MusicDue or ToolsDue or SafeDue then Break;
+             if MusicDue or ToolsDue or SafeDue or DayDue then Break;
 {$ENDIF}
            until TimerExpired(L_Tmr);
            L_On;
@@ -846,6 +847,8 @@ begin
      cmEnvEdit: ;
      { without a panel }
      cmMusic: begin ClearEvent(Event); CM_Music(nil) end;
+     cmDay: begin ClearEvent(Event); CM_Day end;
+     cmDayFile: if CM_DayFile(PString(Event.InfoPtr)^) then ClearEvent(Event);
      cmTerminal: begin ClearEvent(Event); CM_Terminal(PlatKeyShift and 3 <> 0) end;
      cmNewTerminal: begin ClearEvent(Event); CM_Terminal(True) end;
 {$ENDIF}

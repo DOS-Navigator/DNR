@@ -163,5 +163,9 @@ begin
   if SearchExt(Nm, Xt, HS) and (HS <> '') then
     ExecString(HS)
   else
+{$IFNDEF CPUI8086}
+    { a calendar or an address book is asked about }
+    if Message(Application, evCommand, cmDayFile, @Name) = nil then
+{$ENDIF}
     ExecString(Name);
 end;

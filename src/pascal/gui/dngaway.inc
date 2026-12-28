@@ -91,6 +91,11 @@ begin
       else ShowDoc(F, True);
   else
     if IsArchive(F) and SpotsHere then Load(Act, F, '')
+    else if IsDayFile(F) and (ToolPath(tlDay) <> '') then
+    begin
+      DyFile := F;
+      Confirm(cfDayAdd, 'Add ' + NameOf(F) + ' to your day?', ['Its appointments, tasks and people become yours.'], ['Add', 'View', 'Cancel'], False);
+    end
     else if Headless then Say('Opened ' + NameOf(F))
     else if OpenWithSystem(F) then Say('Opened ' + NameOf(F))
     else Say('Cannot open ' + NameOf(F) + ': ' + LastErr, True);
