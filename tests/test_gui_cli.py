@@ -1031,7 +1031,7 @@ class GuiTerminal(Case):
     def test_keys(self):
         """What xterm sends. The keys that dn keeps do not arrive"""
         want = {"up": "1b5b41", "home": "1b5b48", "del": "1b5b337e", "f1": "1b4f50", "f5": "1b5b31357e", "ctrl+w": "17", "ctrl+left": "1b5b313b3544",
-                "alt+x": "1b78", "tab": "09", "shift+tab": "1b5b5a", "esc": "1b", "backspace": "7f", "enter": "0d", "ctrl+c": "03", "text:\u00e9": "c3a9"}
+                "alt+x": "1b78", "tab": "09", "shift+tab": "1b5b5a", "esc": "1b", "back": "7f", "enter": "0d", "ctrl+c": "03", "text:\u00e9": "c3a9"}
         steps = []
         for i, (k, v) in enumerate(want.items(), 1):
             steps += [k, "await:line=%d %s" % (i, v)]

@@ -82,8 +82,14 @@ def keys():
 
 
 def child(name):
-    subprocess.Popen([sys.executable, "-c", "import os,sys,time;open(sys.argv[1],'w').write(str(os.getpid()));time.sleep(60)", name])
-    ask()
+    own = {} if os.name == "nt" else {"preexec_fn": os.setpgrp}
+    p = subprocess.Popen([sys.executable, "-c", "import os,sys,time;open(sys.argv[1],'w').write(str(os.getpid()));time.sleep(60)", name], **own)
+    say("ask>")
+    if own:          # as a shell does it
+        import signal
+        signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+        os.tcsetpgrp(0, p.pid)
+    p.wait()
 
 
 sys.stdin.reconfigure(encoding="utf-8")

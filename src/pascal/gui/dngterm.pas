@@ -1063,7 +1063,7 @@ function FileThere(const F: AnsiString): Boolean;
 var
   E: TEntry;
 begin
-  Result := Stat(F, E, True) and not E.IsDir;
+  Result := dngfs.Stat(F, E, True) and not E.IsDir;
 end;
 
 function InPath(const Name: AnsiString): AnsiString;
@@ -1475,7 +1475,7 @@ function TPty.Start(const A: TStrings_; const Dir: AnsiString; Cols, Rows: Integ
 var
   Slave, Exe, Arg0: AnsiString;
   Env: array of AnsiString;
-  EnvP, ArgP: array of PChar;
+  EnvL, ArgL: array of PChar;
   I, S, N: cint;
   P: PPChar;
   X: AnsiString;
@@ -1503,18 +1503,18 @@ begin
   Env[High(Env) - 2] := 'TERM=xterm-256color';
   Env[High(Env) - 1] := 'COLORTERM=truecolor';
   Env[High(Env)] := 'TERM_PROGRAM=dn';
-  SetLength(EnvP, Length(Env) + 1);
-  for I := 0 to High(Env) do EnvP[I] := PChar(Env[I]);
-  EnvP[High(EnvP)] := nil;
+  SetLength(EnvL, Length(Env) + 1);
+  for I := 0 to High(Env) do EnvL[I] := PChar(Env[I]);
+  EnvL[High(EnvL)] := nil;
   Arg0 := A[0];
 {$IFDEF DARWIN}
   { a program that is started from the Finder has no PATH worth the name; a login shell makes one }
   if Length(A) = 1 then Arg0 := '-' + NameOf(A[0]);
 {$ENDIF}
-  SetLength(ArgP, Length(A) + 1);
-  ArgP[0] := PChar(Arg0);
-  for I := 1 to High(A) do ArgP[I] := PChar(A[I]);
-  ArgP[High(ArgP)] := nil;
+  SetLength(ArgL, Length(A) + 1);
+  ArgL[0] := PChar(Arg0);
+  for I := 1 to High(A) do ArgL[I] := PChar(A[I]);
+  ArgL[High(ArgL)] := nil;
   if not NewPty(Fd, Slave) then begin Fd := -1; Err := 'the system gave no terminal: ' + SysErrorMessage(fpGetErrno); Exit end;
   Z.Rows := Rows; Z.Cols := Cols; Z.X := 0; Z.Y := 0;
   fpIOCtl(Fd, SETSIZE, @Z);
@@ -1529,11 +1529,11 @@ begin
     fpDup2(S, 0); fpDup2(S, 1); fpDup2(S, 2);
     for I := 3 to 255 do fpClose(I);
     { what dn ignores would be ignored by everything that is started here }
-    for I := 1 to 31 do if not (I in [9, 17, 19]) then fpSignal(I, SignalHandler(SIG_DFL));
+    for I := 1 to 31 do fpSignal(I, SignalHandler(SIG_DFL));
     fpSigEmptySet(Mask);
     fpSigProcMask(SIG_SETMASK, @Mask, nil);
     if (Dir = '') or (fpChDir(PChar(Dir)) <> 0) then fpChDir('/');
-    fpExecve(PChar(Exe), @ArgP[0], @EnvP[0]);
+    fpExecve(PChar(Exe), @ArgL[0], @EnvL[0]);
     fpExit(127);
   end;
   if Pid < 0 then
