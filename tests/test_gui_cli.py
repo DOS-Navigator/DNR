@@ -2662,6 +2662,8 @@ class TuiTerminal(Tui):
             s.until(lambda: s.shows("F10", "plain", "made"))
 
     def test_what_programs_write(self):
+        os.environ["COLORTERM"] = "truecolor"
+        self.addCleanup(os.environ.pop, "COLORTERM", None)
         s = self.term("show", "ready", "red       |", "\u6f22\u5b57 \u20ac", "    at 5,8", "A title")
         self.assertIn("38;2;1;200;3", s.raw.replace("48;", "38;"))
         s.send("\r")
@@ -2732,6 +2734,7 @@ class TuiTerminal(Tui):
         s.send("\x1b[2;5~")
         s.send("\x1b[2;2~\r")
         s.until(lambda: s.shows("got [first]"))
+        self.assertIn("]52;c;Zmlyc3Q=", s.raw)
         s.send(self.J)
 
 
@@ -2912,6 +2915,8 @@ class InTerminal:
         shutil.copy2(DN, self.exe)
 
     def open_(self, key, *words, name="report"):
+        for f in self.exe.parent.glob("*.DSK"):     # an empty desktop
+            f.unlink()
         s = self.s = Terminal(self.exe, self.l)
         self.addCleanup(s.close)
         s.until(lambda: s.shows("F10", name))
@@ -4026,6 +4031,12 @@ class TuiKeeps(InTerminal, Code):
         s.send(F2)
         s.drain(0.6)
         self.assertIn(b"$^y\n\tz\n\t@echo x\n" + self.LONG + b"\n \t mixed\r\n\n\nend", p.read_bytes())
+
+    @unittest.skipIf(WIN, "would use the real clipboard")
+    def test_cut_and_paste(self):
+        # Shift-End, Shift-Del, down, Shift-Ins twice
+        s, p = self.edit(b"one\ntwo\n", "\x1b[1;2F", "\x1b[3;2~", "\x1b[B", "\x1b[2;2~", "\x1b[2;2~")
+        self.assertEqual(p.read_bytes(), b"\noneonetwo\n")
 
     def test_ends(self):
         for data, end in ((b"a\r\nb\r\n", b"\r\n"), (b"a\nb\n", b"\n"), (b"a\rb", b"\r")):

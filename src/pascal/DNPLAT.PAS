@@ -669,6 +669,35 @@ begin
   end;
 end;
 
+{ Text of dn, where every run of letters is UTF-8 or of the code page }
+function MixedToWide(const S: AnsiString): UnicodeString;
+var
+  I, J, N, K: LongInt;
+  Cp: LongWord;
+begin
+  MixedToWide := '';
+  I := 1;
+  while I <= Length(S) do
+  begin
+    if S[I] < #128 then begin MixedToWide := MixedToWide + WideChar(S[I]); Inc(I); Continue end;
+    if PlatIsUtf8(@S[I], Length(S) - I + 1, N) then
+    begin
+      J := I;
+      while J < I + N do
+      begin
+        K := PlatChar(@S[J], I + N - J, Cp);
+        if K = 0 then Break;
+        if Cp < $10000 then MixedToWide := MixedToWide + WideChar(Cp)
+        else MixedToWide := MixedToWide + WideChar($D800 + (Cp - $10000) shr 10) + WideChar($DC00 + (Cp - $10000) and 1023);
+        Inc(J, K);
+      end;
+    end
+    else
+      for J := I to I + N - 1 do MixedToWide := MixedToWide + DosByteToWideChar(Ord(S[J]));
+    Inc(I, N);
+  end;
+end;
+
 { =========================================================================
   WINDOWS BACKEND (Win32 i386 / Win64 x86_64 / Win64 ARM64)
   ========================================================================= }
@@ -1239,12 +1268,12 @@ begin
     VK_INSERT:
       if IsAlt then DecodeWinKey := $A200
       else if IsCtrl then DecodeWinKey := $9200
-      else if IsShift then DecodeWinKey := $0500 { kbShiftIns }
+      else if IsShift then DecodeWinKey := $C300 { kbShiftIns }
       else DecodeWinKey := $5200;
     VK_DELETE:
       if IsAlt then DecodeWinKey := $A300
       else if IsCtrl then DecodeWinKey := $9300
-      else if IsShift then DecodeWinKey := $0700 { kbShiftDel }
+      else if IsShift then DecodeWinKey := $C400 { kbShiftDel }
       else DecodeWinKey := $5300;
     VK_RETURN:
       if IsAlt then DecodeWinKey := $1C00
@@ -1741,35 +1770,6 @@ begin
   PlatClipboardAvailable := True;
 end;
 
-{ Text of dn, where every run of letters is UTF-8 or of the code page }
-function MixedToWide(const S: AnsiString): UnicodeString;
-var
-  I, J, N, K: LongInt;
-  Cp: LongWord;
-begin
-  MixedToWide := '';
-  I := 1;
-  while I <= Length(S) do
-  begin
-    if S[I] < #128 then begin MixedToWide := MixedToWide + WideChar(S[I]); Inc(I); Continue end;
-    if PlatIsUtf8(@S[I], Length(S) - I + 1, N) then
-    begin
-      J := I;
-      while J < I + N do
-      begin
-        K := PlatChar(@S[J], I + N - J, Cp);
-        if K = 0 then Break;
-        if Cp < $10000 then MixedToWide := MixedToWide + WideChar(Cp)
-        else MixedToWide := MixedToWide + WideChar($D800 + (Cp - $10000) shr 10) + WideChar($DC00 + (Cp - $10000) and 1023);
-        Inc(J, K);
-      end;
-    end
-    else
-      for J := I to I + N - 1 do MixedToWide := MixedToWide + DosByteToWideChar(Ord(S[J]));
-    Inc(I, N);
-  end;
-end;
-
 function PlatClipboardSet(const Data: AnsiString): Boolean;
 var
   W: UnicodeString;
@@ -2251,8 +2251,8 @@ begin
   KC := 0;
   case Code of
     1, 7: if IsCtrl then KC := $7700 else if IsAlt then KC := $9700 else KC := $4700; { Home }
-    2:    if IsCtrl then KC := $9200 else if IsShift then KC := $0500 else if IsAlt then KC := $A200 else KC := $5200; { Ins }
-    3:    if IsCtrl then KC := $9300 else if IsShift then KC := $0700 else if IsAlt then KC := $A300 else KC := $5300; { Del }
+    2:    if IsCtrl then KC := $9200 else if IsShift then KC := $C300 else if IsAlt then KC := $A200 else KC := $5200; { Ins }
+    3:    if IsCtrl then KC := $9300 else if IsShift then KC := $C400 else if IsAlt then KC := $A300 else KC := $5300; { Del }
     4, 8: if IsCtrl then KC := $7500 else if IsAlt then KC := $9F00 else KC := $4F00; { End }
     5:    if IsCtrl then KC := $8400 else if IsAlt then KC := $9900 else KC := $4900; { PgUp }
     6:    if IsCtrl then KC := $7600 else if IsAlt then KC := $A100 else KC := $5100; { PgDn }
@@ -2905,10 +2905,34 @@ begin
   PlatClipboardAvailable := True;
 end;
 
+{ Other programs get it from the terminal, which most of them pass on (OSC 52).
+  The bare console and very long texts are left out: there it would be shown. }
 function PlatClipboardSet(const Data: AnsiString): Boolean;
+const
+  Abc: array[0..63] of Char = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+var
+  S, T: AnsiString;
+  I, N: SizeInt;
+  V: LongWord;
 begin
   FallbackClip := Data;
   PlatClipboardSet := True;
+  T := UTF8Encode(MixedToWide(Data));
+  N := Length(T);
+  if not VideoActive or (N = 0) or (N > 70000) or (GetEnvironmentVariable('TERM') = 'linux') then Exit;
+  S := '';
+  I := 1;
+  while I <= N do
+  begin
+    V := Ord(T[I]) shl 16;
+    if I + 1 <= N then V := V or LongWord(Ord(T[I + 1])) shl 8;
+    if I + 2 <= N then V := V or Ord(T[I + 2]);
+    S := S + Abc[V shr 18] + Abc[V shr 12 and 63];
+    if I + 1 <= N then S := S + Abc[V shr 6 and 63] else S := S + '=';
+    if I + 2 <= N then S := S + Abc[V and 63] else S := S + '=';
+    Inc(I, 3);
+  end;
+  UnixWriteAll(#27']52;c;' + S + #7);
 end;
 
 function PlatClipboardGet: AnsiString;
