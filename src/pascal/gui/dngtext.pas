@@ -86,6 +86,9 @@ function  InputKey(var I: TInput; K: Word; M: Byte; Get: TClipFn; Put: TClipPr):
 
 function  PrevCh(const S: AnsiString; P: Integer): Integer;   { byte offsets, 0-based }
 function  NextCh(const S: AnsiString; P: Integer): Integer;
+{ The same for what looks like one letter: with the marks that stand on it, or an emoji of several }
+function  PrevLetter(const S: AnsiString; P: Integer): Integer;
+function  NextLetter(const S: AnsiString; P: Integer): Integer;
 function  ColOf(const S: AnsiString; P: Integer): Integer;    { byte offset -> screen column }
 function  AtCol(const S: AnsiString; Col: Integer): Integer;  { screen column -> byte offset }
 { Expands tabs and hides control characters. }
@@ -119,15 +122,41 @@ begin
   while (Result < Length(S)) and (Ord(S[Result + 1]) and $C0 = $80) do Inc(Result);
 end;
 
+{ The character at byte offset P belongs to the one before it }
+function Attached(const S: AnsiString; P: Integer): Boolean;
+var
+  I: Integer;
+  Cp: LongWord;
+begin
+  if (P <= 0) or (P >= Length(S)) or (S[P + 1] < #$CC) then Exit(False);
+  I := P + 1;
+  Cp := NextCp(S, I);
+  Result := (CpWidth(Cp) = 0) or (Cp >= $1F3FB) and (Cp <= $1F3FF);
+  if Result or (Cp < $2190) or (P < 3) then Exit;
+  Result := Copy(S, P - 2, 3) = #$E2#$80#$8D;
+end;
+
+function PrevLetter(const S: AnsiString; P: Integer): Integer;
+begin
+  Result := PrevCh(S, P);
+  while Attached(S, Result) do Result := PrevCh(S, Result);
+end;
+
+function NextLetter(const S: AnsiString; P: Integer): Integer;
+begin
+  Result := NextCh(S, P);
+  while Attached(S, Result) do Result := NextCh(S, Result);
+end;
+
 { Screen cells taken by the character at byte offset P. }
 function Cells(const S: AnsiString; P: Integer): Integer;
 var
   I: Integer;
 begin
   Result := 1;
-  if S[P + 1] < #$E1 then Exit;
+  if S[P + 1] < #$CC then Exit;
   I := P + 1;
-  if IsWide(NextCp(S, I)) then Result := 2;
+  Result := CpWidth(NextCp(S, I));
 end;
 
 function ColOf(const S: AnsiString; P: Integer): Integer;
@@ -144,14 +173,19 @@ end;
 
 function AtCol(const S: AnsiString; Col: Integer): Integer;
 var
-  C: Integer;
+  C, I, N: Integer;
 begin
   Result := 0; C := 0;
   while (Result < Length(S)) and (C < Col) do
   begin
-    if S[Result + 1] = #9 then C := (C div TabW + 1) * TabW else Inc(C, Cells(S, Result));
+    N := NextLetter(S, Result);
+    if S[Result + 1] = #9 then C := (C div TabW + 1) * TabW
+    else begin
+      I := Result;
+      while I < N do begin Inc(C, Cells(S, I)); I := NextCh(S, I) end;
+    end;
     if C > Col then Exit;
-    Result := NextCh(S, Result);
+    Result := N;
   end;
 end;
 
@@ -258,17 +292,17 @@ begin
   A := I.Anchor; B := I.Caret;
   if A > B then begin A := I.Caret; B := I.Anchor end;
   case K of
-    kkLeft: if (A <> B) and (M = 0) then P := A else if C then P := WordStep(I.Text, P, -1) else P := PrevCh(I.Text, P);
-    kkRight: if (A <> B) and (M = 0) then P := B else if C then P := WordStep(I.Text, P, 1) else P := NextCh(I.Text, P);
+    kkLeft: if (A <> B) and (M = 0) then P := A else if C then P := WordStep(I.Text, P, -1) else P := PrevLetter(I.Text, P);
+    kkRight: if (A <> B) and (M = 0) then P := B else if C then P := WordStep(I.Text, P, 1) else P := NextLetter(I.Text, P);
     kkHome: P := 0;
     kkEnd: P := Length(I.Text);
     kkBack, kkDel:
       begin
         if A = B then
           if K = kkDel then
-            if C then I.Anchor := WordStep(I.Text, P, 1) else I.Anchor := NextCh(I.Text, P)
+            if C then I.Anchor := WordStep(I.Text, P, 1) else I.Anchor := NextLetter(I.Text, P)
           else
-            if C then I.Anchor := WordStep(I.Text, P, -1) else I.Anchor := PrevCh(I.Text, P);
+            if C then I.Anchor := WordStep(I.Text, P, -1) else I.Anchor := PrevLetter(I.Text, P);
         InputDelSel(I);
         Exit;
       end;
@@ -682,12 +716,12 @@ begin
       if HasSel and not Sh and not C then begin SelRange(X0, Y0, X1, Y1); Move_(X0, Y0, False) end
       else if (CX = 0) and (CY > 0) then Move_(Length(Lines[CY - 1]), CY - 1, Sh)
       else if C then Move_(WordStep(Lines[CY], CX, -1), CY, Sh)
-      else Move_(PrevCh(Lines[CY], CX), CY, Sh);
+      else Move_(PrevLetter(Lines[CY], CX), CY, Sh);
     kkRight:
       if HasSel and not Sh and not C then begin SelRange(X0, Y0, X1, Y1); Move_(X1, Y1, False) end
       else if (CX = Length(Lines[CY])) and (CY < Count - 1) then Move_(0, CY + 1, Sh)
       else if C then Move_(WordStep(Lines[CY], CX, 1), CY, Sh)
-      else Move_(NextCh(Lines[CY], CX), CY, Sh);
+      else Move_(NextLetter(Lines[CY], CX), CY, Sh);
     kkUp: if CY > 0 then Move_(AtCol(Lines[CY - 1], Col), CY - 1, Sh) else Move_(0, 0, Sh);
     kkDown: if CY < Count - 1 then Move_(AtCol(Lines[CY + 1], Col), CY + 1, Sh)
             else Move_(MaxInt, CY, Sh);
@@ -715,7 +749,7 @@ begin
       begin
         if not HasSel then
           if C then begin AX := WordStep(Lines[CY], CX, -1); if CX = 0 then Exit(True) end
-          else if CX > 0 then AX := PrevCh(Lines[CY], CX)
+          else if CX > 0 then AX := PrevLetter(Lines[CY], CX)
           else if CY > 0 then begin AY := CY - 1; AX := Length(Lines[AY]) end;
         DelSel;
       end;
@@ -724,7 +758,7 @@ begin
       else begin
         if not HasSel then
           if CX < Length(Lines[CY]) then
-            if C then AX := WordStep(Lines[CY], CX, 1) else AX := NextCh(Lines[CY], CX)
+            if C then AX := WordStep(Lines[CY], CX, 1) else AX := NextLetter(Lines[CY], CX)
           else if CY < Count - 1 then begin AY := CY + 1; AX := 0 end;
         DelSel;
       end;

@@ -1116,7 +1116,7 @@ begin
   end;
   F := RectOf(R.X, Y, R.W, R.Y + R.H - Y - D(4));
   VRows := (F.H - D(12)) div D(20);
-  Cl := ColOf(Doc.Lines[Doc.CY], Doc.CX);
+  Cl := LineX(Doc.Lines[Doc.CY], Doc.CX) div MonoCell(fs * S);
   if (LCX <> Doc.CX) or (LCY <> Doc.CY) then
   begin
     if Doc.CY < VTop then VTop := Doc.CY;

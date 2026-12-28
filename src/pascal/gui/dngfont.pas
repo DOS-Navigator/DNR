@@ -42,6 +42,7 @@ type
     procedure Emit(R: TRaster; G: Integer; A, B, C, E, DX, DY: Single; Depth: Integer);
   public
     Upm, Ascent, Descent, XHeight, CapHeight, NumGlyphs: Integer;
+    Path: AnsiString;                    { '': it is in dn }
     function Load(P: PByte; Len: LongInt): Boolean;
     function LoadFile(const Name: AnsiString): Boolean;
     function Glyph(Cp: LongWord): Integer;
@@ -67,14 +68,19 @@ function NextCp(const S: AnsiString; var I: Integer): LongWord;
 
 { East Asian characters occupy two cells in monospaced text. }
 function IsWide(Cp: LongWord): Boolean;
+{ Cells that a character takes there: 0 for marks that stand over the one before them }
+function CpWidth(Cp: LongWord): Integer;
+function MonoCell(Size: Single): Integer;
 
 procedure InitFonts;
-{ Resolves a character to a concrete font (own face, wide fallback, then a
-  system CJK font loaded on first need). }
+{ Resolves a character to a concrete font: own face, wide fallback, then one of
+  the system for its script, which is loaded when it is needed first. }
 procedure ResolveGlyph(Face: TFace; Cp: LongWord; out FontIdx, G: Integer);
 function  FontAt(Idx: Integer): TFont;
+function  FontCount: Integer;
 function  FaceFont(Face: TFace): TFont;
-function  GetGlyph(FontIdx, G: Integer; SizePx: Single; Sub: Integer): PGlyphBmp;
+{ Stretch: how wide, in 1/32 }
+function  GetGlyph(FontIdx, G: Integer; SizePx: Single; Sub: Integer; Stretch: Integer = 32): PGlyphBmp;
 
 { Where a font is in this program: 0 sans, 1 semibold, 2 mono, 3 for more languages }
 procedure FontBytes(I: Integer; out P: Pointer; out Size: LongInt);
@@ -140,6 +146,24 @@ begin
     ((Cp >= $AC00) and (Cp <= $D7A3)) or ((Cp >= $F900) and (Cp <= $FAFF)) or
     ((Cp >= $FE30) and (Cp <= $FE6F)) or ((Cp >= $FF00) and (Cp <= $FF60)) or
     ((Cp >= $1F300) and (Cp <= $1FAFF)) or ((Cp >= $20000) and (Cp <= $3FFFD)));
+end;
+
+{$I dngwidth.inc}
+
+function CpWidth(Cp: LongWord): Integer;
+var
+  A, B, M: Integer;
+begin
+  if Cp < $300 then Exit(1);
+  A := 0; B := High(NoWidth);
+  while A <= B do
+  begin
+    M := (A + B) div 2;
+    if Cp < NoWidth[M][0] then B := M - 1
+    else if Cp > NoWidth[M][1] then A := M + 1
+    else Exit(0);
+  end;
+  if IsWide(Cp) then Result := 2 else Result := 1;
 end;
 
 { ---- TRaster ---------------------------------------------------------- }
@@ -287,6 +311,7 @@ var
   OldMode: Byte;
 begin
   Result := False;
+  Path := Name;
   OldMode := FileMode;
   FileMode := 0;
   Assign(F, Name);
@@ -597,9 +622,8 @@ const
   fiSystem = 4;           { first of the lazily loaded system fonts }
 
 var
-  Fonts: array[0..7] of TFont;
+  Fonts: array[0..63] of TFont;
   NFonts: Integer = 0;
-  SystemTried: Boolean = False;
   Cache: array[0..CacheSize - 1] of TGlyphBmp;
   CacheCount: Integer = 0;
   Rast: TRaster = nil;
@@ -627,39 +651,166 @@ begin
   for I := 0 to High(MemoKey) do MemoKey[I] := $FFFFFFFF;
 end;
 
-procedure LoadSystemFonts;
+{ Which fonts have the letters of a script, best first, as the names of their files without the
+  ending. Outlines of the PostScript kind (.otf) are not read here. }
 const
-  Names: array[0..{$IFDEF MSWINDOWS}3{$ELSE}{$IFDEF DARWIN}1{$ELSE}4{$ENDIF}{$ENDIF}] of AnsiString = (
+  Scripts: array[0..31] of record A, B: LongWord; Name, Files: AnsiString end = (
+    (A: $0530; B: $058F; Name: 'armenian'; Files: 'segoeui|sylfaen'),
+    (A: $0590; B: $05FF; Name: 'hebrew'; Files: 'segoeui|arial|liberationsans-regular'),
+    (A: $0600; B: $08FF; Name: 'arabic'; Files: 'segoeui|arial|notonaskharabic-regular|notonaskharabic[wght]|geezapro'),
+    (A: $0900; B: $097F; Name: 'devanagari'; Files: 'nirmala|nirmalaui|devanagari sangam mn|kohinoor'),
+    (A: $0980; B: $09FF; Name: 'bengali'; Files: 'nirmala|bangla sangam mn'),
+    (A: $0A00; B: $0A7F; Name: 'gurmukhi'; Files: 'nirmala|gurmukhi sangam mn'),
+    (A: $0A80; B: $0AFF; Name: 'gujarati'; Files: 'nirmala|gujarati sangam mn'),
+    (A: $0B00; B: $0B7F; Name: 'oriya'; Files: 'nirmala|oriya sangam mn'),
+    (A: $0B80; B: $0BFF; Name: 'tamil'; Files: 'nirmala|tamil sangam mn'),
+    (A: $0C00; B: $0C7F; Name: 'telugu'; Files: 'nirmala|telugu sangam mn'),
+    (A: $0C80; B: $0CFF; Name: 'kannada'; Files: 'nirmala|kannada sangam mn'),
+    (A: $0D00; B: $0D7F; Name: 'malayalam'; Files: 'nirmala|malayalam sangam mn'),
+    (A: $0D80; B: $0DFF; Name: 'sinhala'; Files: 'nirmala|sinhala sangam mn'),
+    (A: $0E00; B: $0E7F; Name: 'thai'; Files: 'leelawui|tahoma|thonburi|garuda|loma'),
+    (A: $0E80; B: $0EFF; Name: 'lao'; Files: 'leelawui|lao sangam mn'),
+    (A: $0F00; B: $0FFF; Name: 'tibetan'; Files: 'himalaya|kailasa'),
+    (A: $1000; B: $109F; Name: 'myanmar'; Files: 'mmrtext|myanmar sangam mn'),
+    (A: $10A0; B: $10FF; Name: 'georgian'; Files: 'segoeui|sylfaen'),
+    (A: $1100; B: $11FF; Name: 'hangul'; Files: 'malgun|applegothic|nanumgothic|unbatang'),
+    (A: $1200; B: $139F; Name: 'ethiopic'; Files: 'ebrima|kefa'),
+    (A: $13A0; B: $13FF; Name: 'cherokee'; Files: 'gadugi|plantagenet cherokee'),
+    (A: $1400; B: $167F; Name: 'canadianaboriginal'; Files: 'gadugi|euphemiacas'),
+    (A: $1780; B: $17FF; Name: 'khmer'; Files: 'leelawui|khmer sangam mn'),
+    (A: $1800; B: $18AF; Name: 'mongolian'; Files: 'monbaiti'),
+    (A: $1F00; B: $1FFF; Name: ''; Files: 'segoeui|arial'),
+    (A: $2000; B: $2BFF; Name: 'symbols2'; Files: 'seguisym|segoeui|apple symbols|notosanssymbols-regular'),
+    (A: $2E80; B: $AABF; Name: 'cjk'; Files: 'msyh|yugothr|applegothic|hiraginosansgb|stheiti medium|wqy-microhei|wqy-zenhei|droidsansfallbackfull|droidsansfallback|uming'),
+    (A: $AC00; B: $D7FF; Name: 'hangul'; Files: 'malgun|applegothic|nanumgothic|wqy-microhei|droidsansfallbackfull|unbatang'),
+    (A: $FB1D; B: $FB4F; Name: 'hebrew'; Files: 'segoeui|arial'),
+    (A: $FB50; B: $FEFF; Name: 'arabic'; Files: 'segoeui|arial|notonaskharabic-regular|geezapro'),
+    (A: $F900; B: $FFEF; Name: 'cjk'; Files: 'msyh|yugothr|malgun|wqy-microhei|droidsansfallbackfull'),
+    (A: $1F000; B: $1FBFF; Name: 'symbols2'; Files: 'seguiemj|seguisym|notoemoji-regular|notoemoji[wght]|symbola|apple symbols'));
+  { letters of one width, where they are wanted, and then what has many letters }
+  Even = 'cour|courier new|dejavusansmono|liberationmono-regular|notosansmono-regular';
+  Many = 'segoeui|arial unicode|dejavusans|freesans|seguisym|seguihis|notosans-regular|notosans[wdth,wght]|unifont|unifont-jp|msyh|malgun';
+
+var
+  Found: array of record Name, Path: AnsiString; Idx: Integer end;    { Idx -1: not loaded, -2: of no use }
+  Looked: Boolean = False;
+
+{ The names of all fonts of this computer. Reading only the folders is quick }
+procedure LookAround;
+var
+  N: Integer;
+
+  procedure Folder(const D: AnsiString; Depth: Integer);
+  var
+    R: TSearchRec;
+    X: AnsiString;
+  begin
+    if FindFirst(D + DirectorySeparator + '*', faAnyFile, R) <> 0 then Exit;
+    repeat
+      if (R.Name = '.') or (R.Name = '..') then Continue;
+      if R.Attr and faDirectory <> 0 then begin if Depth > 0 then Folder(D + DirectorySeparator + R.Name, Depth - 1); Continue end;
+      X := LowerCase(ExtractFileExt(R.Name));
+      if (X <> '.ttf') and (X <> '.ttc') then Continue;
+      if N > High(Found) then SetLength(Found, N * 2 + 256);
+      Found[N].Name := LowerCase(Copy(R.Name, 1, Length(R.Name) - 4));
+      Found[N].Path := D + DirectorySeparator + R.Name;
+      Found[N].Idx := -1;
+      Inc(N);
+    until (FindNext(R) <> 0) or (N > 20000);
+    FindClose(R);
+  end;
+
+begin
+  Looked := True;
+  N := 0;
 {$IFDEF MSWINDOWS}
-    'msyh.ttc', 'malgun.ttf', 'YuGothR.ttc', 'segoeui.ttf'
-{$ELSE}{$IFDEF DARWIN}
-    '/System/Library/Fonts/Supplemental/Arial Unicode.ttf',
-    '/Library/Fonts/Arial Unicode.ttf'
+  Folder(GetEnvironmentVariable('SystemRoot') + '\Fonts', 0);
+  Folder(GetEnvironmentVariable('LOCALAPPDATA') + '\Microsoft\Windows\Fonts', 0);
 {$ELSE}
-    '/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf',
-    '/usr/share/fonts/truetype/wqy/wqy-microhei.ttc',
-    '/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc',
-    '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
-    '/usr/local/share/fonts/dejavu/DejaVuSans.ttf'
-{$ENDIF}{$ENDIF}
-  );
+{$IFDEF DARWIN}
+  Folder('/System/Library/Fonts', 1);
+  Folder('/Library/Fonts', 1);
+  Folder(GetEnvironmentVariable('HOME') + '/Library/Fonts', 1);
+{$ELSE}
+  Folder('/usr/share/fonts', 5);
+  Folder('/usr/local/share/fonts', 5);
+  if GetEnvironmentVariable('HOME') <> '' then
+  begin
+    Folder(GetEnvironmentVariable('HOME') + '/.local/share/fonts', 5);
+    Folder(GetEnvironmentVariable('HOME') + '/.fonts', 3);
+  end;
+{$ENDIF}
+{$ENDIF}
+  SetLength(Found, N);
+end;
+
+procedure FromSystem(Face: TFace; Cp: LongWord; out FontIdx, G: Integer);
+
+  function Try_(const Name: AnsiString): Boolean;
+  var
+    I: Integer;
+    F: TFont;
+  begin
+    Result := False;
+    for I := 0 to High(Found) do
+    begin
+      if Found[I].Name <> Name then Continue;
+      if (Found[I].Idx = -1) and (NFonts <= High(Fonts)) then
+      begin
+        Found[I].Idx := -2;
+        F := TFont.Create;
+        if F.LoadFile(Found[I].Path) then begin Fonts[NFonts] := F; Found[I].Idx := NFonts; Inc(NFonts) end else F.Free;
+      end;
+      if Found[I].Idx < 0 then Continue;
+      FontIdx := Found[I].Idx;
+      G := Fonts[FontIdx].Glyph(Cp);
+      if G <> 0 then Exit(True);
+    end;
+  end;
+
+  function Any(L: AnsiString): Boolean;
+  var
+    P: Integer;
+  begin
+    while L <> '' do
+    begin
+      P := Pos('|', L);
+      if P = 0 then P := Length(L) + 1;
+      if Try_(Copy(L, 1, P - 1)) then Exit(True);
+      System.Delete(L, 1, P);
+    end;
+    Result := False;
+  end;
+
 var
   I: Integer;
-  F: TFont;
-  Dir: AnsiString;
 begin
-  SystemTried := True;
-  Dir := '';
-{$IFDEF MSWINDOWS}
-  Dir := GetEnvironmentVariable('SystemRoot') + '\Fonts\';
-{$ENDIF}
-  for I := 0 to High(Names) do
-    if NFonts <= High(Fonts) then
-    begin
-      F := TFont.Create;
-      if F.LoadFile(Dir + Names[I]) then begin Fonts[NFonts] := F; Inc(NFonts) end
-      else F.Free;
-    end;
+  FontIdx := 0; G := 0;
+  if not Looked then LookAround;
+  if (Face = faMono) and (Cp < $900) then if Any(Even) then Exit;
+  for I := 0 to High(Scripts) do
+    with Scripts[I] do
+      if (Cp >= A) and (Cp <= B) then
+      begin
+        if Any(Files) then Exit;
+        if Name <> '' then
+          if Any('notosans' + Name + '-regular|notosans' + Name + '|notosans' + Name + '[wdth,wght]|notosans' + Name + '[wght]|notoserif' + Name + '-regular|lohit-' + Name) then Exit;
+      end;
+  if not Any(Many) then G := 0;
+end;
+
+function FontCount: Integer;
+begin
+  Result := NFonts;
+end;
+
+function MonoCell(Size: Single): Integer;
+var
+  F: TFont;
+begin
+  F := Fonts[Ord(faMono)];
+  Result := Round(F.Advance(F.Glyph(Ord('0'))) * Size / F.Upm);
+  if Result < 1 then Result := 1;
 end;
 
 function FontAt(Idx: Integer): TFont;
@@ -675,7 +826,7 @@ end;
 procedure ResolveGlyph(Face: TFace; Cp: LongWord; out FontIdx, G: Integer);
 var
   K: LongWord;
-  H, I: Integer;
+  H: Integer;
 begin
   K := (Cp shl 2) or LongWord(Ord(Face));
   H := (K xor (K shr 9)) and High(MemoKey);
@@ -691,15 +842,7 @@ begin
     FontIdx := fiFallback;
     G := Fonts[fiFallback].Glyph(Cp);
   end;
-  if (G = 0) and (Cp >= $300) then
-  begin
-    if not SystemTried then LoadSystemFonts;
-    for I := fiSystem to NFonts - 1 do
-    begin
-      G := Fonts[I].Glyph(Cp);
-      if G <> 0 then begin FontIdx := I; Break end;
-    end;
-  end;
+  if (G = 0) and (Cp >= $300) then FromSystem(Face, Cp, FontIdx, G);
   if G = 0 then
   begin
     FontIdx := fiFallback;
@@ -709,7 +852,7 @@ begin
   MemoVal[H] := (LongWord(FontIdx) shl 16) or LongWord(G and $FFFF);
 end;
 
-function GetGlyph(FontIdx, G: Integer; SizePx: Single; Sub: Integer): PGlyphBmp;
+function GetGlyph(FontIdx, G: Integer; SizePx: Single; Sub, Stretch: Integer): PGlyphBmp;
 var
   Key: QWord;
   H, X0, Y0, X1, Y1, L, T, R, B: Integer;
@@ -717,7 +860,7 @@ var
   F: TFont;
 begin
   { bit 0 set keeps a valid key distinct from an empty slot }
-  Key := (QWord(FontIdx) shl 40) or (QWord(G) shl 24) or
+  Key := (QWord(Stretch) shl 48) or (QWord(FontIdx) shl 40) or (QWord(G) shl 24) or
          (QWord(Round(SizePx * 8) and $FFFF) shl 4) or QWord(Sub shl 1) or 1;
   H := Integer((Key * QWord($9E3779B1)) shr 20) and (CacheSize - 1);
   while Cache[H].Key <> 0 do
@@ -738,12 +881,12 @@ begin
   Result^.Mask := nil;
   F := Fonts[FontIdx];
   if not F.Box(G, X0, Y0, X1, Y1) then Exit;
-  SX := SizePx / F.Upm;
-  SY := SX;
+  SY := SizePx / F.Upm;
+  SX := SY * Stretch / 32;
   { Land the x-height exactly on the pixel grid. This is the one piece of
     hinting that matters for UI text: lower-case tops become crisp while the
     horizontal rhythm stays untouched. }
-  XH := F.XHeight * SX;
+  XH := F.XHeight * SY;
   if (XH >= 3) and (XH < 24) then SY := Round(XH) / F.XHeight;
   OX := Sub / 4;
   L := Floor0(X0 * SX + OX) - 1;

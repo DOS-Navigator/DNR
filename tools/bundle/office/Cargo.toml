@@ -56,6 +56,11 @@ tree-sitter-xml = { path = "../../grammars/tree-sitter-xml" }
 tree-sitter-yaml = { path = "../../grammars/tree-sitter-yaml" }
 tree-sitter-zig = { path = "../../grammars/tree-sitter-zig" }
 
+# what resvg uses for its text
+harfrust = "0.16"
+unicode-bidi = "0.3"
+unicode-script = "0.5"
+
 # the tools, see src/tools.rs. office.py puts fd and Himalaya there.
 fd-find = { path = "../fd", default-features = false }
 himalaya = { path = "../himalaya", default-features = false, features = ["rustls-ring", "imap", "smtp", "jmap", "maildir"] }

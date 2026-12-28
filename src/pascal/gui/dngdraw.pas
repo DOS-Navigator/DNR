@@ -41,6 +41,7 @@ type
     procedure Full;
     procedure Clip(const R: TRect);
     procedure NoClip;
+    function  Clipped: TRect;
     procedure Fill(X, Y, AW, AH: Integer; C: TColor);
     procedure FillV(X, Y, AW, AH: Integer; C0, C1: TColor);
     procedure Round(X, Y, AW, AH: Integer; R: Single; C: TColor);
@@ -49,6 +50,8 @@ type
     procedure Seg(X0, Y0, X1, Y1, Thick: Single; C: TColor);
     function  Text(Face: TFace; Size: Single; X, Y: Single; const S: AnsiString; C: TColor;
                    Tab: Boolean = False): Single;
+    { The same with a colour for each byte }
+    procedure Inks(Face: TFace; Size: Single; X, Y: Single; const S: AnsiString; const C: array of TColor);
     procedure Icon(I: TIcon; X, Y, Size: Integer; C: TColor);
     { A picture of SW x SH pixels without transparent ones, stretched to AW x AH }
     procedure Picture(const Src: array of LongWord; SW, SH, X, Y, AW, AH: Integer);
@@ -65,14 +68,15 @@ function WithAlpha(C: TColor; A: Integer): TColor;
 function Contrast(A, B: TColor): Double;
 
 function TextW(Face: TFace; Size: Single; const S: AnsiString; Tab: Boolean = False): Single;
+{ Where the caret is before byte P, from 0 }
+function CaretX(Face: TFace; Size: Single; const S: AnsiString; P: Integer): Single;
 { Shortens S with an ellipsis so it fits MaxW. fitMiddle keeps the tail, so a
   long file name never hides its extension. }
 function FitText(Face: TFace; Size: Single; const S: AnsiString; MaxW: Single; How: TFit): AnsiString;
-function MonoCell(Size: Single): Integer;
 
 implementation
 
-uses SysUtils;
+uses SysUtils, dngline;
 
 const
   Ellipsis = #$E2#$80#$A6;
@@ -190,6 +194,11 @@ end;
 procedure TCanvas.NoClip;
 begin
   CX0 := 0; CY0 := 0; CX1 := W; CY1 := H;
+end;
+
+function TCanvas.Clipped: TRect;
+begin
+  Result := RectOf(CX0, CY0, CX1 - CX0, CY1 - CY0);
 end;
 
 procedure TCanvas.Span(X0, X1, Y: Integer; C: TColor);
@@ -461,19 +470,28 @@ end;
 
 { ---- Text --------------------------------------------------------------- }
 
-function MonoCell(Size: Single): Integer;
+{ A line that the engine has laid out. Ink: one colour, or one for each byte }
+procedure DrawLine(Canvas: TCanvas; const L: TLine; Left, Y: Single; const Ink: array of TColor);
 var
-  F: TFont;
+  I, Q, IX: Integer;
+  B: PGlyphBmp;
+  C: TColor;
 begin
-  F := FaceFont(faMono);
-  Result := System.Round(F.Advance(F.Glyph(Ord('0'))) * Size / F.Upm);
-  if Result < 1 then Result := 1;
-end;
-
-{ Zero-width marks (macOS stores names decomposed) must not advance the pen. }
-function IsMark(Cp: LongWord): Boolean; inline;
-begin
-  Result := ((Cp >= $300) and (Cp <= $36F)) or ((Cp >= $200B) and (Cp <= $200F)) or (Cp = $FEFF);
+  C := Ink[0];
+  for I := 0 to High(L.G) do
+    with L.G[I] do
+    begin
+      { X alone would be that of the glyph here }
+      Q := System.Round((Left + L.G[I].X) * 4);
+      if L.Face = faMono then Q := System.Round(Left + L.G[I].X) * 4;
+      IX := Q div 4;
+      Q := Q - IX * 4;
+      if Q < 0 then begin Inc(Q, 4); Dec(IX) end;
+      if (IX >= Canvas.CX1 + L.Size) or (IX <= Canvas.CX0 - L.Size * 3) then Continue;
+      if (High(Ink) > 0) and (At_ <= High(Ink)) then C := Ink[At_];
+      B := GetGlyph(Font, G, L.Size, Q, Stretch);
+      if B^.W > 0 then Canvas.MaskAt(B^.Mask, B^.W, B^.H, IX + B^.Left, System.Round(Y - Up) + B^.Top, C);
+    end;
 end;
 
 function Walk(Canvas: TCanvas; Face: TFace; Size: Single; X, Y: Single; const S: AnsiString;
@@ -484,7 +502,14 @@ var
   F: TFont;
   Adv, Pen, DigitW: Single;
   B: PGlyphBmp;
+  L: PLine;
 begin
+  L := LineOf(Face, Size, S);
+  if L <> nil then
+  begin
+    if Canvas <> nil then DrawLine(Canvas, L^, X, Y, [C]);
+    Exit(L^.W);
+  end;
   Pen := X;
   PrevG := 0; PrevF := -1;
   if Face = faMono then Cell := MonoCell(Size) else Cell := 0;
@@ -501,7 +526,7 @@ begin
     if Cp < 32 then Cp := 32;
     ResolveGlyph(Face, Cp, FI, G);
     F := FontAt(FI);
-    if IsMark(Cp) then Adv := 0
+    if CpWidth(Cp) = 0 then Adv := 0
     else if Cell > 0 then
     begin
       Adv := Cell;
@@ -543,6 +568,31 @@ end;
 function TextW(Face: TFace; Size: Single; const S: AnsiString; Tab: Boolean): Single;
 begin
   Result := Walk(nil, Face, Size, 0, 0, S, 0, Tab);
+end;
+
+function CaretX(Face: TFace; Size: Single; const S: AnsiString; P: Integer): Single;
+var
+  L: PLine;
+begin
+  L := LineOf(Face, Size, S);
+  if L <> nil then Result := LineCaret(L^, P) else Result := TextW(Face, Size, Copy(S, 1, P));
+end;
+
+procedure TCanvas.Inks(Face: TFace; Size: Single; X, Y: Single; const S: AnsiString; const C: array of TColor);
+var
+  L: PLine;
+  I, J: Integer;
+begin
+  L := LineOf(Face, Size, S);
+  if L <> nil then begin DrawLine(Self, L^, X, Y, C); Exit end;
+  I := 0;
+  while I < Length(S) do
+  begin
+    J := I + 1;
+    while (J < Length(S)) and ((C[J] = C[I]) or (Ord(S[J + 1]) and $C0 = $80)) do Inc(J);
+    X := X + Text(Face, Size, X, Y, Copy(S, I + 1, J - I), C[I]);
+    I := J;
+  end;
 end;
 
 function FitText(Face: TFace; Size: Single; const S: AnsiString; MaxW: Single; How: TFit): AnsiString;

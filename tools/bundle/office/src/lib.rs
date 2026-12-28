@@ -35,6 +35,7 @@
 //!
 //!   music and what begins with music-   see music.rs. dnr_office_tick keeps the music going.
 //!   what begins with code-               see code.rs
+//!   what begins with text-               see text.rs
 
 mod blocks;
 mod code;
@@ -54,6 +55,7 @@ mod sheets;
 mod song;
 mod tables;
 mod tags;
+mod text;
 mod tools;
 mod wasi;
 
@@ -74,6 +76,7 @@ unsafe impl<T> Sync for Only<T> {}
 
 static OPEN: Only<Open> = Only(UnsafeCell::new(Open::None));
 static PLAYER: Only<music::Player> = Only(UnsafeCell::new(music::Player::new()));
+static TEXT: Only<Option<text::Text>> = Only(UnsafeCell::new(None));
 static CODE: Only<Option<code::Code>> = Only(UnsafeCell::new(None));
 static ANSWER: Only<Vec<u8>> = Only(UnsafeCell::new(Vec::new()));
 
@@ -111,6 +114,9 @@ fn answer(now: &mut Open, line: &str) -> Result<Vec<u8>, String> {
     }
     if a[0].starts_with("code-") {
         return code::ask(unsafe { &mut *CODE.0.get() }, a).map(String::into_bytes);
+    }
+    if a[0].starts_with("text-") {
+        return unsafe { &mut *TEXT.0.get() }.get_or_insert_default().ask(&a).map(String::into_bytes);
     }
     if a[0].starts_with("music") && a[0] != "music-cover" {
         return unsafe { &mut *PLAYER.0.get() }.ask(&a).map(String::into_bytes);

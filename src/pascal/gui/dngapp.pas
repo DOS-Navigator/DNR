@@ -40,7 +40,7 @@ function RunGui(const A: TStrings_): Integer;
 
 implementation
 
-uses Math, SysUtils, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob, dngtool, dngpdf, dngsheet, dngpic, dngmus, dngmail, dngcode, dngterm;
+uses Math, SysUtils, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob, dngtool, dngpdf, dngsheet, dngpic, dngmus, dngmail, dngcode, dngterm, dngline;
 
 type
   TSort = (soName, soExt, soSize, soTime);
@@ -375,6 +375,9 @@ type
     procedure DrawPanels;
     procedure DrawDocHead(Ic: TIcon; const Name, Info: AnsiString; Col: TColor);
     procedure DrawCode(X, Y, FirstCol, NCols: Integer; const Line: AnsiString; const Sp: TSpans; Base: TColor);
+    function  LineX(const Line: AnsiString; Upto: Integer): Integer;
+    function  LineP(const Line: AnsiString; X: Integer): Integer;
+    function  Covers(Face: TFace; Size: Single; const Str: AnsiString; A, B: Integer): TParts;
     procedure DrawView;
     procedure DrawEdit;
     procedure DrawOutput;
@@ -1289,6 +1292,7 @@ end;
 
 procedure TApp.DrawRow(I, Idx: Integer; const R: TRect; ShowBar: Boolean; WSize, WTime, WBar: Integer);
 var
+  Pc: TParts;
   E: PEntry;
   Fg, Sub, Ico: TColor;
   Face: TFace;
@@ -1331,10 +1335,13 @@ begin
     Q := Pos(LowerU(P[I].Quick), Low);
     if (Q > 0) and (E^.Kind <> kUp) then
     begin
-      A := Round(TW(Face, fs, Copy(Nm, 1, Q - 1)));
-      B := Round(TW(Face, fs, Copy(Nm, 1, Q - 1 + Length(P[I].Quick))));
-      if IsCur then C.Fill(X + A, Base + D(2.5), B - A, D(1.6), T.OnAccent)
-      else C.Round(X + A - D(1), R.Y + D(4), B - A + D(2), R.H - D(8), R_(3), WithAlpha(T.Text, 40));
+      Pc := Covers(Face, fs, Nm, Q - 1, Q - 1 + Length(P[I].Quick));
+      for Q := 0 to High(Pc) do
+      begin
+        A := Round(Pc[Q].X0); B := Round(Pc[Q].X1);
+        if IsCur then C.Fill(X + A, Base + D(2.5), B - A, D(1.6), T.OnAccent)
+        else C.Round(X + A - D(1), R.Y + D(4), B - A + D(2), R.H - D(8), R_(3), WithAlpha(T.Text, 40));
+      end;
     end;
   end;
   A := Round(Txt(Face, fs, X, Base, Nm, Fg));

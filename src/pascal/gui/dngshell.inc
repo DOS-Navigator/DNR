@@ -185,6 +185,7 @@ var
   Fg, Bg, Bg0: TColor;
   Info, Run_: AnsiString;
   Nth: Int64;
+  CurX, CurW: Integer;
 
   procedure Look(const Z: TTermCell; Col: Integer; out Fg_, Bg_: TColor);
   var
@@ -209,7 +210,65 @@ var
     Result := (P1.Fg = P2.Fg) and (P1.Bg = P2.Bg) and ((P1.At xor P2.At) and not taTail = 0);
   end;
 
+  { Letters that depend on each other, from cell I to E - 1: Arabic runs from right to left, and in Hindi
+    several letters are one sign. False: this cell is not the beginning of such a piece }
+  function Piece(out E: Integer): Boolean;
+  var
+    N, P, Q: Integer;
+    Cp: LongWord;
+    At_: array of Integer;             { the byte where a cell begins }
+    Ink: array of TColor;
+    Pl: PLine;
+    Z: TParts;
+    F1, B1: TColor;
+    G: Single;
+    All: AnsiString;
+  begin
+    Result := False;
+    E := I;
+    N := I;
+    while (N < W_) and (N <= High(L^.C)) do
+    begin
+      Cp := L^.C[N].Ch;
+      if SpecialCp(Cp) or (L^.C[N].Mark <> 0) and SpecialCp(L^.C[N].Mark and $1FFFFF) then E := N + 1
+      else if (E = I) or (Cp >= $C0) and (Cp < $2000) or (Cp >= $2500) or (Cp < $80) and (Chr(Cp) in ['A'..'Z', 'a'..'z']) then Break;
+      Inc(N);
+    end;
+    if E = I then Exit;
+    All := '';
+    SetLength(At_, E - I + 1);
+    for N := I to E - 1 do
+    begin
+      At_[N - I] := Length(All);
+      if L^.C[N].At and taTail <> 0 then Continue;
+      if L^.C[N].Ch = 0 then All := All + ' ' else All := All + CpText(L^.C[N].Ch);
+      if L^.C[N].Mark <> 0 then All := All + MarkText(L^.C[N]);
+    end;
+    At_[E - I] := Length(All);
+    Pl := LineOf(faMono, fs * S, All);
+    if Pl = nil then Exit;
+    SetLength(Ink, Length(All) + 1);
+    X := TmArea.X + I * Cell;
+    for N := I to E - 1 do
+    begin
+      Look(L^.C[N], N, F1, B1);
+      for P := At_[N - I] to At_[N - I + 1] - 1 do Ink[P] := F1;
+      Z := LineParts(Pl^, At_[N - I], At_[N - I + 1]);
+      for Q := 0 to High(Z) do
+      begin
+        G := Z[Q].X1 - Z[Q].X0;
+        if B1 <> Bg0 then C.Fill(X + Round(Z[Q].X0), Y, Round(Z[Q].X1) - Round(Z[Q].X0), LH, B1);
+        if L^.C[N].At and taUnder <> 0 then C.Fill(X + Round(Z[Q].X0), Y + D(16), Round(G), Max(1, D(1)), F1);
+        if L^.C[N].At and taStrike <> 0 then C.Fill(X + Round(Z[Q].X0), Y + D(9.5), Round(G), Max(1, D(1)), F1);
+        if (N = Tm.CX) and (J - TmTop = Tm.CY) then begin CurX := X + Round(Z[Q].X0); CurW := Max(D(2), Round(G)) end;
+      end;
+    end;
+    C.Inks(faMono, fs * S, X, Y + D(14), All, Ink);
+    Result := True;
+  end;
+
 begin
+  CurX := -1; CurW := 0;
   TermRoom(W_, H_);
   if (W_ <> Tm.Cols) or (H_ <> Tm.Rows) then
   begin
@@ -239,6 +298,7 @@ begin
     while (I < W_) and (I <= High(L^.C)) do
     begin
       A := L^.C[I];
+      if (A.Ch >= $590) and Piece(K) then begin I := K; Continue end;
       Look(A, I, Fg, Bg);
       { one run: the same look, and letters that are one cell wide }
       Run_ := ''; K := I;
@@ -260,7 +320,7 @@ begin
         if not TermShape(A.Ch, X, Y, Cell, LH, Fg) then
         begin
           Run_ := CpText(A.Ch);
-          if A.Mark <> 0 then Run_ := Run_ + CpText(A.Mark);
+          if A.Mark <> 0 then Run_ := Run_ + MarkText(A);
         end;
       end;
       if Trim(Run_) <> '' then
@@ -277,6 +337,8 @@ begin
   if Tm.CursorOn and (Tm.CY + TmTop < H_) and not TmOver then
   begin
     X := TmArea.X + Tm.CX * Cell; Y := TmArea.Y + (Tm.CY + TmTop) * LH;
+    { among letters that run the other way the cursor is a frame, so that they stay joined }
+    if CurX >= 0 then C.Frame(CurX, Y, CurW, LH, 0, Max(1, D(1.5)), T.Accent) else
     if not InFront or (Ov <> ovNone) then C.Frame(X, Y, Cell, LH, 0, S, T.Accent)
     else
       case Tm.CursorShape of

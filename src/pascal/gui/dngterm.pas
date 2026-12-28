@@ -27,7 +27,8 @@ const
 
 type
   { Colours: 0 = that of the theme, 1..256 = a number of the palette + 1, $1000000 + RRGGBB }
-  TTermCell = record Ch, Mark, Fg, Bg, At: LongWord end;     { Ch 0 = nothing; Mark: an accent over it }
+  { Ch 0 = nothing. Mark: up to three accents over it, 21 bits each }
+  TTermCell = record Mark: QWord; Ch, Fg, Bg, At: LongWord end;
   TTermRow = record C: array of TTermCell; Wrapped: Boolean end;  { Wrapped: it goes on in the next one }
   PTermRow = ^TTermRow;
   TTermRows = array of TTermRow;
@@ -136,8 +137,8 @@ function ShellName(const A: TStrings_): AnsiString;
 { The 256 colours after the first 16, which belong to the theme: $RRGGBB }
 function TermColour(N: Integer): LongWord;
 { Screen columns of a character: 0, 1 or 2 }
-function CpWidth(Cp: LongWord): Integer;
 function CpText(Cp: LongWord): AnsiString;
+function MarkText(const C: TTermCell): AnsiString;
 
 implementation
 
@@ -154,24 +155,6 @@ begin
   else if Cp < $800 then Result := Chr($C0 or Cp shr 6) + Chr($80 or Cp and 63)
   else if Cp < $10000 then Result := Chr($E0 or Cp shr 12) + Chr($80 or Cp shr 6 and 63) + Chr($80 or Cp and 63)
   else Result := Chr($F0 or Cp shr 18 and 7) + Chr($80 or Cp shr 12 and 63) + Chr($80 or Cp shr 6 and 63) + Chr($80 or Cp and 63);
-end;
-
-function CpWidth(Cp: LongWord): Integer;
-const
-  { marks that stand over the character before them }
-  Zero: array[0..37] of array[0..1] of LongWord = (
-    ($0300, $036F), ($0483, $0489), ($0591, $05BD), ($05BF, $05BF), ($05C1, $05C2), ($05C4, $05C5), ($0610, $061A),
-    ($064B, $065F), ($0670, $0670), ($06D6, $06DC), ($06DF, $06E4), ($06E7, $06E8), ($06EA, $06ED), ($0711, $0711),
-    ($0730, $074A), ($0900, $0902), ($093C, $093C), ($0941, $0948), ($094D, $094D), ($0E31, $0E31), ($0E34, $0E3A),
-    ($0E47, $0E4E), ($1AB0, $1AFF), ($1DC0, $1DFF), ($200B, $200F), ($202A, $202E), ($2060, $2064), ($20D0, $20FF),
-    ($302A, $302D), ($3099, $309A), ($FE00, $FE0F), ($FE20, $FE2F), ($FEFF, $FEFF), ($1F3FB, $1F3FF), ($E0001, $E007F),
-    ($E0100, $E01EF), ($00AD, $00AD), ($1160, $11FF));
-var
-  I: Integer;
-begin
-  if Cp < $AD then Exit(1);
-  for I := 0 to High(Zero) do if (Cp >= Zero[I][0]) and (Cp <= Zero[I][1]) then Exit(0);
-  if IsWide(Cp) then Result := 2 else Result := 1;
 end;
 
 function TermColour(N: Integer): LongWord;
@@ -348,7 +331,8 @@ begin
     I := Pen.X - Ord(not Late);
     if I < 0 then Exit;
     if (Scr[Pen.Y].C[I].At and taTail <> 0) and (I > 0) then Dec(I);
-    if (Cp < $200B) or (Cp > $200F) then if Scr[Pen.Y].C[I].Mark = 0 then Scr[Pen.Y].C[I].Mark := Cp;
+    if (Scr[Pen.Y].C[I].Mark < QWord(1) shl 42) and (Scr[Pen.Y].C[I].Ch > 0) then
+      Scr[Pen.Y].C[I].Mark := Scr[Pen.Y].C[I].Mark shl 21 or Cp;
     Exit;
   end;
   if Late and AutoWrap or (W = 2) and (Pen.X = Cols - 1) and AutoWrap then
@@ -903,6 +887,14 @@ begin
   Inc(Rev);
 end;
 
+function MarkText(const C: TTermCell): AnsiString;
+begin
+  Result := '';
+  if C.Mark shr 42 <> 0 then Result := CpText(C.Mark shr 42);
+  if C.Mark shr 21 <> 0 then Result := Result + CpText(C.Mark shr 21 and $1FFFFF);
+  Result := Result + CpText(C.Mark and $1FFFFF);
+end;
+
 function TTerm.Text(X0, Y0, X1, Y1: Integer): AnsiString;
 var
   I, J, A, B, E: Integer;
@@ -924,7 +916,7 @@ begin
     begin
       if R^.C[I].At and taTail <> 0 then Continue;
       if R^.C[I].Ch = 0 then Result := Result + ' ' else Result := Result + CpText(R^.C[I].Ch);
-      if R^.C[I].Mark <> 0 then Result := Result + CpText(R^.C[I].Mark);
+      if R^.C[I].Mark <> 0 then Result := Result + MarkText(R^.C[I]);
     end;
     if (J < Y1) and not R^.Wrapped then Result := Result + LineEnding;
   end;
