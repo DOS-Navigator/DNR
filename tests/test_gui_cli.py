@@ -29,6 +29,7 @@ import time
 import unittest
 import zlib
 from pathlib import Path
+from unittest import mock
 
 try:
     import sqlite3
@@ -61,6 +62,46 @@ atexit.register(shutil.rmtree, CACHE, ignore_errors=True)
 def settings(base):
     """Where dn keeps its settings when CONFIG is this folder"""
     return Path(base) / ("DNR" if WIN else "Library/Application Support/DNR" if MAC else "dnr")
+
+
+def alive(pid):
+    """Whether a program still runs. One that is ending gets a moment"""
+    for _ in range(30):
+        if WIN:
+            out = subprocess.run(["tasklist", "/fi", "pid eq %d" % pid, "/fo", "csv", "/nh"], capture_output=True).stdout
+            there = b'"%d"' % pid in out
+        else:
+            try:
+                os.kill(pid, 0)
+                there = True
+            except ProcessLookupError:
+                there = False
+        if not there:
+            return False
+        time.sleep(0.1)
+    return True
+
+
+def read_png(name):
+    """Width and lines of RGB bytes of a picture that dn made"""
+    b, at, data = Path(name).read_bytes(), 8, b""
+    while at < len(b):
+        n, kind = struct.unpack(">I4s", b[at:at + 8])
+        if kind == b"IHDR":
+            w, h, bits, colour = struct.unpack(">IIBB", b[at + 8:at + 18])
+        if kind == b"IDAT":
+            data += b[at + 8:at + 8 + n]
+        at += n + 12
+    assert (bits, colour) == (8, 2), (bits, colour)
+    data, rows = zlib.decompress(data), []
+    for y in range(h):
+        row = bytearray(data[y * (w * 3 + 1) + 1:(y + 1) * (w * 3 + 1)])
+        how = data[y * (w * 3 + 1)]
+        assert how in (0, 1, 2), how
+        for i in range(len(row)):
+            row[i] = (row[i] + (0 if how == 0 else rows[-1][i] if how == 2 and rows else row[i - 3] if how == 1 and i >= 3 else 0)) & 255
+        rows.append(bytes(row))
+    return w, rows
 
 
 def find_binary():
@@ -901,6 +942,133 @@ class Workspace(Case):
         for size in ("700x500", "600x1000", "2560x1440"):
             d = self.gui("text:one", "f4", "alt+z", "ctrl+f9", "ctrl+tab", "ctrl+f9", "alt+0", "esc", "f10", "esc", size=size)
             self.assertEqual((d["panes"], len(d["opened"])), (["2"], 2))
+
+class GuiTerminal(Case):
+    """A shell in the window. tests/terminal.py plays it, so that every system says the same"""
+
+    def setUp(self):
+        super().setUp()
+        os.environ.pop("NO_COLOR", None)
+
+    def term(self, what, *steps, **kw):
+        with mock.patch.dict(os.environ, {"DNR_SHELL": '"%s" "%s" %s' % (sys.executable, ROOT / "tests" / "terminal.py", what)}):
+            return self.gui(*steps, **kw)
+
+    def lines(self, d):
+        return [x.rstrip() for x in d["line"]]
+
+    def test_the_shell_of_the_system(self):
+        self.addCleanup(os.environ.__setitem__, "PATH", os.environ["PATH"])
+        with mock.patch.dict(os.environ, {"DNR_SHELL": "cmd.exe" if WIN else "/bin/sh"}):
+            (self.l / "here.txt").write_bytes(b"1")
+            d = self.gui("alt+j", "text:echo one$((1+1))two" if not WIN else "text:echo one2two", "enter", "await:line=one2two",
+                         "text:" + ("dir /b" if WIN else "ls"), "enter", "await:line=here.txt")
+            self.assertEqual((d["screen"], d["folder"]), (["terminal"], [str(self.l)]))
+            # leaving the shell leads back to the panels, which show what it did
+            d = self.gui("alt+j", "text:echo 1 > made.txt", "enter", "text:exit", "enter", "await:screen=panels", "text:made")
+            self.assertEqual((d["opened"], d["cursor0"]), (["Files [here]"], ["made.txt"]))
+        with mock.patch.dict(os.environ, {"DNR_SHELL": str(self.tmp / "no" / "such")}):
+            d = self.gui("alt+j")
+            self.assertEqual(d["screen"], ["panels"])
+            self.assertTrue(d["message"][0].startswith("No terminal: "), d["message"])
+
+    def test_what_programs_write(self):
+        d = self.term("show", "alt+j", "await:line=ready", "shot:" + str(self.tmp / "a.png"))
+        n = self.lines(d)
+        self.assertEqual(d["title"], ["A title"])
+        self.assertEqual(n[:3], ["plain", "red       |", "\u6f22\u5b57 \u20ac e\u0301 \u2502"])
+        self.assertEqual((n[7], n[9]), ("    at 5,8", "abgone"))
+        # a line that is too long goes on in the next one
+        w = int(d["size"][0].split("x")[0])
+        self.assertEqual((n[11], n[12]), ("x" * w, "xxx"))
+        # any colour, exactly
+        cols, rows = read_png(self.tmp / "a.png")
+        self.assertGreater(sum(r.count(bytes((1, 200, 3))) for r in rows), 300)
+        # programs like editors have a screen of their own, and what was there comes back
+        d = self.term("show", "alt+j", "await:line=ready", "enter", "await:line=second")
+        self.assertEqual((d["alt"], self.lines(d)[0]), (["1"], "other screen"))
+        self.assertNotIn("plain", self.lines(d))
+        d = self.term("show", "alt+j", "await:line=ready", "enter", "await:line=second", "enter", "await:line=ready")
+        self.assertEqual((d["alt"], self.lines(d)[0]), (["0"], "plain"))
+
+    def test_looking_back(self):
+        go = ("alt+j", "await:line=ask>", "text:count 100", "enter", "await:line=row 100")
+        d = self.term("ask", *go)
+        rows = int(d["size"][0].split("x")[1])
+        self.assertGreaterEqual(int(d["history"][0]), 100 - rows)
+        self.assertEqual(d["back"], ["0"])
+        d = self.term("ask", *go, "shift+pgup")
+        self.assertEqual(d["back"], [str(rows - 1)])
+        d = self.term("ask", *go, "shift+home")
+        self.assertIn("row 1", self.lines(d))
+        # the wheel does it as well, and typing leads to the end again
+        d = self.term("ask", *go, "wheel:3:600:400")
+        self.assertEqual(d["back"], ["3"])
+        d = self.term("ask", *go, "shift+home", "text:now", "enter", "await:line=got [now]")
+        self.assertEqual(d["back"], ["0"])
+
+    def test_the_size_follows_the_window(self):
+        go = ("alt+j", "await:line=ask>", "text:size", "enter", "await:line=size")
+        for more in ((), ("alt+z",)):
+            d = self.term("ask", "alt+j", "await:line=ask>", *more, "wait", "text:size", "enter", "await:line=size")
+            self.assertIn("size " + d["size"][0].replace("x", " x "), self.lines(d))
+        d = self.term("ask", *go, size="600x400")
+        self.assertIn("size " + d["size"][0].replace("x", " x "), self.lines(d))
+
+    def test_copy_and_paste(self):
+        go = ("alt+j", "await:line=ask>", "text:first second", "enter", "await:line=got [first second]")
+        # two clicks take a word: the third letter of line two
+        d = self.term("ask", *go, "dblclick:%d:%d" % (80, 113))
+        self.assertEqual(d["picked"], ["first"])
+        d = self.term("ask", *go, "dblclick:%d:%d" % (80, 113), "ctrl+shift+c", "ctrl+shift+v", "enter", "await:line=got [first]")
+        self.assertEqual(d["picked"], [""])
+
+    def test_stopping_a_program(self):
+        d = self.term("ask", "alt+j", "await:line=ask>", "text:abc", "ctrl+c", "await:line=stopped", "pause:300", "text:x", "enter", "await:line=got [x]")
+        self.assertEqual(d["screen"], ["terminal"])
+
+    @unittest.skipIf(WIN, "Windows gives programs keys and not bytes")
+    def test_keys(self):
+        """What xterm sends. The keys that dn keeps do not arrive"""
+        want = {"up": "1b5b41", "home": "1b5b48", "del": "1b5b337e", "f1": "1b4f50", "f5": "1b5b31357e", "ctrl+w": "17", "ctrl+left": "1b5b313b3544",
+                "alt+x": "1b78", "tab": "09", "shift+tab": "1b5b5a", "esc": "1b", "backspace": "7f", "enter": "0d", "ctrl+c": "03", "text:\u00e9": "c3a9"}
+        steps = []
+        for i, (k, v) in enumerate(want.items(), 1):
+            steps += [k, "await:line=%d %s" % (i, v)]
+        d = self.term("keys", "alt+j", "await:line=keys", *steps, "alt+0", "esc", "alt+z", "alt+z", "alt+j", "alt+j")
+        self.assertEqual(self.lines(d)[len(want)], "%d %s" % (len(want), "c3a9"))
+        self.assertEqual(self.lines(d)[len(want) + 1], "")
+
+    def test_it_goes_on_behind_other_things(self):
+        d = self.term("ask", "alt+j", "await:line=ask>", "text:later job", "enter", "alt+j", "await:screen=panels", "pause:900", "alt+j")
+        self.assertEqual(d["opened"][0], "Files")
+        self.assertIn("done job", self.lines(d))
+        # Alt+J leads to the one there is, with Shift there is another one
+        d = self.term("ask", "alt+j", "alt+j", "alt+j", "alt+shift+j", "await:line=ask>")
+        self.assertEqual(len(d["opened"]), 3)
+
+    def test_ending_it(self):
+        pid = self.tmp / "pid"
+        go = ("alt+j", "await:line=ask>", "pause:1200", "alt+0", "f8")
+        # nothing runs in it: it just goes
+        self.assertEqual(self.term("ask", *go)["opened"], ["Files [here]"])
+        d = self.term('child "%s"' % pid, *go)
+        self.assertIn("End what runs in this terminal?", d["asks"][0])
+        if WIN:
+            self.assertIn("python is still running.", d["detail"][0])
+        self.assertTrue(pid.exists())
+        # dn has ended, and with it everything that was started there
+        self.assertFalse(alive(int(pid.read_text())))
+        pid.unlink()
+        self.assertEqual(self.term('child "%s"' % pid, *go, "tab", "enter", "pause:300")["opened"], ["Files [here]"])
+        self.assertFalse(alive(int(pid.read_text())))
+
+    def test_one_that_does_not_start(self):
+        d = self.term("fail", "alt+j", "await:over=1")
+        self.assertIn("no luck", self.lines(d))
+        self.assertEqual(self.term("fail", "alt+j", "await:over=1", "esc")["screen"], ["panels"])
+        self.assertEqual(self.term("fail", "alt+j", "await:over=1", "enter", "await:over=1")["screen"], ["terminal"])
+
 
 class Rendering(Case):
     def shot(self, *steps, **kw):

@@ -582,6 +582,7 @@ begin
     cfDraft: if B = 0 then SendDraft(True) else if B = 1 then CloseWrite;
     cfPdfClose..cfPdfOver: PdConfirm(CfKind, B);
     cfPicLeave..cfPicThere: PxConfirm(CfKind, B);
+    cfTermEnd: if B = 0 then CloseTerm;
     cfQuitMail: if B = 0 then Quit := True;
     cfQuitJob: if B = 0 then begin if Job <> nil then Job.Cancel; Quit := True end;
   end;

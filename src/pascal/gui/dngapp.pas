@@ -17,6 +17,7 @@
 //  dngmusic.inc  the music player
 //  dngcodes.inc  program text: its colours, definitions, pieces, comments
 //  dngmbox.inc   mail
+//  dngshell.inc  terminals
 //  dngwork.inc   several of them open at the same time
 //
 /////////////////////////////////////////////////////////////////////////}
@@ -39,7 +40,7 @@ function RunGui(const A: TStrings_): Integer;
 
 implementation
 
-uses Math, SysUtils, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob, dngtool, dngpdf, dngsheet, dngpic, dngmus, dngmail, dngcode;
+uses Math, SysUtils, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob, dngtool, dngpdf, dngsheet, dngpic, dngmus, dngmail, dngcode, dngterm;
 
 type
   TSort = (soName, soExt, soSize, soTime);
@@ -62,7 +63,7 @@ type
     procedure Focus(const Name: AnsiString);
   end;
 
-  TScreen = (scPanels, scView, scEdit, scOutput, scWeb, scMail, scWrite, scPdf, scSheet, scPics, scMusic);
+  TScreen = (scPanels, scView, scEdit, scOutput, scWeb, scMail, scWrite, scPdf, scSheet, scPics, scMusic, scTerm);
   TOverlay = (ovNone, ovMenu, ovPalette, ovPrompt, ovConfirm, ovPlaces, ovHelp, ovJob, ovAsk,
               ovFind, ovErrors, ovTags, ovByTag, ovMeta, ovBoxes, ovAccount, ovHeads, ovPages);
 
@@ -73,7 +74,7 @@ type
              prPicSize, prPicSave, prLine);
   TConfirm = (cfTrash, cfDelete, cfCloseEdit, cfQuitJob, cfOverwrite, cfTagDb, cfStrip,
               cfMailErase, cfMailOff, cfDraft, cfQuitMail, cfPdfClose, cfPdfSigned, cfPdfStale, cfPdfOver,
-              cfPicLeave, cfPicOver, cfPicThere);
+              cfPicLeave, cfPicOver, cfPicThere, cfTermEnd);
 
   THitKind = (hkCmd, hkKey, hkRow, hkPanel, hkCrumb, hkSort, hkMenu, hkItem, hkList, hkButton,
               hkPlace, hkOutside, hkText, hkLink, hkSide, hkMail, hkFile, hkField);
@@ -181,10 +182,25 @@ type
     CdPickRev: Integer;
     CdRev, CdAX, CdAY, CdCX, CdCY: Integer;    { the text and the choice when it was asked for }
     HdAll: TPdfHeads;                  { PdHeads has those of them that fit what was typed }
+
+    { a terminal }
+    Tm: TTerm;
+    Pt: TPty;
+    TmArgs: TStrings_;                 { what runs in it, and where it began }
+    TmDir: AnsiString;
+    TmBorn: QWord;
+    TmOver: Boolean;                   { the program has ended }
+    TmTop: Integer;                    { so many lines above the end are looked at }
+    TmArea: TRect;
+    TmPick, TmDrag: Boolean;           { text is chosen; the mouse is choosing it }
+    TmX0, TmX1, TmMX, TmMY, TmButton: Integer;
+    TmY0, TmY1: Int64;
     PgEnd: PtrInt;
     constructor Create;
+    procedure TermEnd;
     destructor Destroy; override;
     function  Name_: AnsiString;
+    function  StillRuns: AnsiString;
     function  Where_: AnsiString;
     function  Icon_: TIcon;
     function  Unsaved: Boolean;
@@ -208,7 +224,7 @@ type
     Tabs: array of record R: TRect; Page: Integer end;
     AbsX, AbsY: Integer;               { the mouse in the window; MX and MY are in the page }
     QuitSoon: Boolean;                 { once everything is saved or given up }
-    CfgWant: AnsiString;
+    CfgWant, ShellWant: AnsiString;    { another file for the settings; the shell for a terminal }
     Later: TStrings_;                  { what was open the last time }
     LaterFront: Integer;
     PdDark, GdPaper: Boolean;          { light text on dark paper; a sheet with the colours of paper }
@@ -650,6 +666,29 @@ type
     procedure MakeIcon;
     function  Busy: Boolean;
     procedure Tick;
+
+    { terminals }
+    procedure OpenTerm(const Folder: AnsiString);
+    procedure TermStart;
+    procedure ToggleTerm;
+    procedure CloseTerm;
+    procedure TermRoom(out Cols, Rows: Integer);
+    procedure TermTick;
+    function  TermInk(V: LongWord; Else_: TColor): TColor;
+    function  TermShape(Cp: LongWord; X, Y, W_, H_: Integer; Col: TColor): Boolean;
+    procedure DrawTerm;
+    function  TermPicked(X: Integer; Y: Int64): Boolean;
+    function  TermPickText: AnsiString;
+    procedure TermCopy;
+    procedure TermPaste;
+    procedure TermCell(X, Y: Integer; out CX_, CY_: Integer; out Right: Boolean);
+    procedure TermPress(const E: TEvent);
+    procedure TermMove(const E: TEvent);
+    procedure TermUp(const E: TEvent);
+    procedure TermWheel(const E: TEvent);
+    procedure TermBack(N: Integer);
+    function  TermKey(K: Word; M: Byte): Boolean;
+    procedure TermTyped(const Str: AnsiString);
 
     { the workspace }
     procedure SwapWith(X: TPage);
@@ -1190,6 +1229,7 @@ end;
 {$I dngmusic.inc}
 {$I dngmbox.inc}
 {$I dngover.inc}
+{$I dngshell.inc}
 {$I dngwork.inc}
 
 { ---- drawing: main screen -------------------------------------------------- }
@@ -1869,6 +1909,8 @@ begin
     cmNextPage: StepPage(1);
     cmPrevPage: StepPage(-1);
     cmBeside: ToggleBeside;
+    cmTerm: ToggleTerm;
+    cmNewTerm: OpenTerm('');
   end;
   if Cm in [cmMark, cmMarkAll, cmMarkNone, cmMarkInvert, cmSwitch] then Msg := '';
 end;
@@ -1970,7 +2012,14 @@ begin
   if MsgBad and (Screen = scPanels) and (K <> kkEsc) then begin Msg := ''; MsgBad := False end;
   { going to what else is open, and the letters and songs of F11, work on every page }
   Cm := FindCmd(K, M);
-  if (Cm in [cmPages, cmNextPage, cmPrevPage, cmBeside]) or
+  { a program in a terminal gets everything but these, and what makes the letters larger }
+  if Screen = scTerm then
+  begin
+    if (Cm in [cmPages, cmNextPage, cmPrevPage, cmBeside, cmTerm, cmNewTerm]) and (K <> kkPgUp) and (K <> kkPgDn) or
+       (Cm in [cmBigger, cmSmaller, cmNormalSize]) then begin Exec(Cm); Exit(True) end;
+    Exit(TermKey(K, M));
+  end;
+  if (Cm in [cmPages, cmNextPage, cmPrevPage, cmBeside, cmTerm, cmNewTerm]) or
      (Screen <> scPanels) and (Cm in [cmMail, cmMusic, cmMusPlay, cmMusNext]) then begin Exec(Cm); Exit(True) end;
   if (Screen <> scPanels) and (K = Ord('W')) and (M = kmCtrl) then begin ClosePage; Exit(True) end;
   { closing one page after the other must not end the program by one key too many }
@@ -2037,7 +2086,8 @@ begin
     end;
     Exit;
   end;
-  if Screen = scEdit then Doc.Insert_(Str, True)
+  if Screen = scTerm then TermTyped(Str)
+  else if Screen = scEdit then Doc.Insert_(Str, True)
   else if Screen = scWrite then
   begin
     if DrBusy then Exit;
@@ -2121,7 +2171,8 @@ begin
           if Screen = scWrite then begin DrAt := DrFiles; DrFile := H.A end
           else Ml.SaveFiles(Ml.Msg.Id, Ml.Msg.Files[H.A].Id, P[Act].Path);
         hkField: if Ov = ovAccount then begin AfAt := H.A; Btn := 0 end else DrAt := H.A;
-        hkText: if Screen = scPics then begin if Ov = ovNone then PxPress(E.X, E.Y, E.Clicks) end
+        hkText: if Screen = scTerm then begin if Ov = ovNone then TermPress(E) end
+          else if Screen = scPics then begin if Ov = ovNone then PxPress(E.X, E.Y, E.Clicks) end
           else if (Screen = scPdf) and (Ov = ovNone) then PdPress(E.X, E.Y, E.Clicks)
           else if Screen = scSheet then begin if Ov = ovNone then begin GdPress(E.X, E.Y, E.Mods and kmShift <> 0); if (E.Clicks = 2) and (Bk.Info.Link <> '') then GdFollow end end
           else begin if (Screen = scWrite) and (Ov = ovNone) then DrAt := DrText; ClickText(E.X, E.Y, E.Mods and kmShift <> 0) end;
@@ -2136,6 +2187,7 @@ var
 begin
   Dirty := True;
   N := -E.Delta;
+  if (Screen = scTerm) and (Ov = ovNone) and (E.Mods and kmCtrl = 0) then begin TermWheel(E); Exit end;
   if (Screen = scPics) and (Ov = ovNone) then begin PxWheel(N, E.Mods and kmCtrl <> 0); Exit end;
   if (Screen = scMusic) and (Ov = ovNone) and (E.Mods and kmCtrl = 0) then begin MsWheel(N); Exit end;
   if E.Mods and kmCtrl <> 0 then
@@ -2215,12 +2267,14 @@ begin
     evMove:
       begin
         MouseUsed := True; MX := E.X; MY := E.Y; Dirty := True;
+        if (Screen = scTerm) and (Ov = ovNone) then TermMove(E);
         if (E.Button = 1) and (Screen in [scEdit, scWrite]) and (Ov = ovNone) then ClickText(E.X, E.Y, True);
         if (Screen = scSheet) and (Ov = ovNone) and (E.Button = 1) and GdDrag then GdPress(E.X, E.Y, True);
         if (Screen = scMusic) and (Ov = ovNone) and (E.Button = 1) and (MsDrag in [0, 1]) then MsSlide(MsDrag, E.X);
         if (Screen = scPics) and (Ov = ovNone) and (E.Button = 1) and Pict.Ready then PxDragTo(E.X, E.Y);
         if (Screen = scPdf) and (Ov = ovNone) and PdReady and not PdOver then if E.Button = 1 then PdDragTo(E.X, E.Y) else PdDrag := False;
       end;
+    evUp: if (Screen = scTerm) and (Ov = ovNone) then TermUp(E);
     evWheel: Wheel(E);
     evSize, evPaint: Dirty := True;
     evFocus:
@@ -2276,6 +2330,7 @@ begin
     else if K = 'musicorder' then MsOrder := TMusOrder(EnsureRange(StrToIntDef(V, 0), 0, Ord(High(TMusOrder))))
     else if K = 'command' then Push(ShHist, V)
     else if K = 'open' then Push(Later, V)
+    else if K = 'shell' then ShellWant := V
     else if K = 'front' then LaterFront := StrToIntDef(V, 0)
     else if (Length(K) = 5) and (Copy(K, 1, 4) = 'view') and (K[5] in ['0', '1']) and (Length(V) = 3) and
             (V[1] in ['0'..'3']) then
@@ -2310,6 +2365,7 @@ begin
   if PxGround = 1 then Put('pictureground', 'white') else if PxGround = 2 then Put('pictureground', 'black');
   if Mu <> nil then begin MsLoud := Mu.Volume; MsOrder := Mu.Order end;
   if MsLoud <> 100 then Put('volume', IntToStr(MsLoud));
+  if ShellWant <> '' then Put('shell', ShellWant);
   if MsOrder <> moOnce then Put('musicorder', IntToStr(Ord(MsOrder)));
   for I := 0 to High(Marks) do Put('bookmark', Marks[I]);
   for I := 0 to High(ShHist) do if I > High(ShHist) - 50 then Put('command', ShHist[I]);
@@ -2387,7 +2443,7 @@ end;
 
 function TApp.Dump: AnsiString;
 const
-  SN: array[TScreen] of AnsiString = ('panels', 'view', 'edit', 'output', 'web', 'mail', 'write', 'pdf', 'sheet', 'picture', 'music');
+  SN: array[TScreen] of AnsiString = ('panels', 'view', 'edit', 'output', 'web', 'mail', 'write', 'pdf', 'sheet', 'picture', 'music', 'terminal');
   ON_: array[TOverlay] of AnsiString = ('none', 'menu', 'palette', 'prompt', 'confirm', 'places', 'help',
                                         'job', 'ask', 'find', 'errors', 'tags', 'bytag', 'meta', 'boxes', 'account', 'heads', 'pages');
 var
@@ -2451,6 +2507,14 @@ begin
   begin
     Result := Result + #10'running=' + IntToStr(Ord(Sh <> nil));
     for I := 0 to ShCount - 1 do Result := Result + #10'out=' + ShLines[I];
+  end;
+  if Screen = scTerm then
+  begin
+    Result := Result + #10'title=' + Name_ + #10'folder=' + TmDir + #10'history=' + IntToStr(Tm.BackCount) + #10'back=' + IntToStr(TmTop) +
+      #10'size=' + IntToStr(Tm.Cols) + 'x' + IntToStr(Tm.Rows) + #10'cursor=' + IntToStr(Tm.CX) + ',' + IntToStr(Tm.CY) + #10'alt=' + IntToStr(Ord(Tm.Alt)) +
+      #10'over=' + IntToStr(Ord(TmOver)) + #10'picked=' + StringReplace(TermPickText, LineEnding, '|', [rfReplaceAll]);
+    for I := 0 to Tm.Rows - 1 do
+      if I - TmTop >= -Tm.BackCount then Result := Result + #10'line=' + Tm.Text(0, I - TmTop, Tm.Cols, I - TmTop);
   end;
   if Screen = scWeb then
   begin
@@ -2543,7 +2607,7 @@ begin
   Result := Result + #10;
 end;
 
-{ Steps: a key ("ctrl+f5"), text:..., click:X:Y, drag:X:Y, size:WxH, wait, shot:FILE, dump,
+{ Steps: a key ("ctrl+f5"), text:..., click:X:Y, drag:X:Y, wheel:LINES:X:Y, size:WxH, wait, shot:FILE, dump,
   expect:LINE (a line of the dump) and absent:TEXT. }
 function TApp.Script(const L: TStrings_; From: Integer): Integer;
 var
@@ -2573,6 +2637,14 @@ begin
           Val(Copy(A, 1, J - 1), E.X, Cd); Val(Copy(A, J + 1, 9), E.Y, Cd);
           Event(E);
         end;
+      'wheel':
+        begin
+          { lines up, and where the mouse is }
+          E.Kind := evWheel;
+          J := Pos(':', A); Val(Copy(A, 1, J - 1), E.Delta, Cd); System.Delete(A, 1, J);
+          J := Pos(':', A); Val(Copy(A, 1, J - 1), E.X, Cd); Val(Copy(A, J + 1, 9), E.Y, Cd);
+          Event(E);
+        end;
       'mods':
         begin E.Kind := evMods; ParseKey(A + '+a', M); if A = '' then M := 0; E.Mods := M; Event(E) end;
       'size':
@@ -2594,6 +2666,18 @@ begin
           Repaint;
           C.Full;
           if not C.SavePng(A) then begin WriteLn('cannot write ', A); Exit(1) end;
+        end;
+      'await':
+        begin
+          { until a line of the state begins like this }
+          T0 := NowMs;
+          repeat
+            Tick;
+            if Dirty then Repaint;
+            if Pos(#10 + A, #10 + Dump) > 0 then Break;
+            Sleep(5);
+          until NowMs - T0 >= 30000;
+          if Pos(#10 + A, #10 + Dump) = 0 then begin WriteLn('FAILED at step ', I - From + 1, ': waited for ', A); Write(Dump); Exit(1) end;
         end;
       'pause':
         begin

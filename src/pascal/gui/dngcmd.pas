@@ -22,7 +22,7 @@ type
     cmPalette, cmFind, cmByTag, cmTags, cmMeta, cmWeb, cmMail, cmMailTo, cmMusic, cmMusPlay, cmMusNext, cmShell, cmOutput, cmRefresh,
     cmBrief, cmHidden, cmFilter, cmSortName, cmSortExt, cmSortSize, cmSortTime,
     cmTheme, cmBigger, cmSmaller, cmNormalSize,
-    cmPages, cmNextPage, cmPrevPage, cmBeside);
+    cmPages, cmNextPage, cmPrevPage, cmBeside, cmTerm, cmNewTerm);
 
   TCmdInfo = record
     Title: AnsiString;           { imperative, sentence case }
@@ -34,7 +34,7 @@ type
 
   TMenu = record
     Title: AnsiString;           { first letter is the mnemonic }
-    Items: array[0..16] of TCmd; { cmNone after the first gap = separator / end }
+    Items: array[0..17] of TCmd; { cmNone after the first gap = separator / end }
     Count: Integer;
   end;
 
@@ -114,20 +114,22 @@ const
     (Title: 'Show what is open'; Bar: 'Open now'; Key: Ord('0'); Mods: kmAlt; Key2: 0; Mods2: 0; Words: 'windows pages tabs list switch workspace'),
     (Title: 'Next open page'; Bar: 'Next'; Key: kkTab; Mods: kmCtrl; Key2: kkPgDn; Mods2: kmCtrl; Words: 'window tab switch workspace'),
     (Title: 'Previous open page'; Bar: 'Previous'; Key: kkTab; Mods: kmCtrl + kmShift; Key2: kkPgUp; Mods2: kmCtrl; Words: 'window tab switch workspace'),
-    (Title: 'Two pages side by side'; Bar: 'Beside'; Key: Ord('Z'); Mods: kmAlt; Key2: 0; Mods2: 0; Words: 'split tile window beside zoom workspace')
+    (Title: 'Two pages side by side'; Bar: 'Beside'; Key: Ord('Z'); Mods: kmAlt; Key2: 0; Mods2: 0; Words: 'split tile window beside zoom workspace'),
+    (Title: 'Terminal'; Bar: 'Terminal'; Key: Ord('J'); Mods: kmAlt; Key2: 0; Mods2: 0; Words: 'shell console prompt command line bash powershell cmd ssh'),
+    (Title: 'New terminal here'; Bar: 'New term.'; Key: Ord('J'); Mods: kmAlt + kmShift; Key2: 0; Mods2: 0; Words: 'shell console prompt command line bash powershell cmd ssh another')
   );
 
   Menus: array[0..4] of TMenu = (
     (Title: 'File'; Items: (cmOpen, cmView, cmEdit, cmNone, cmCopy, cmMove, cmRename, cmDuplicate, cmPdfJoin,
-                            cmDelete, cmTrashNow, cmNone, cmMkDir, cmNewFile, cmQuit, cmNone, cmNone); Count: 15),
+                            cmDelete, cmTrashNow, cmNone, cmMkDir, cmNewFile, cmQuit, cmNone, cmNone, cmNone); Count: 15),
     (Title: 'Mark'; Items: (cmMark, cmMarkAll, cmMarkNone, cmMarkInvert, cmNone, cmMarkMask, cmUnmarkMask,
-                            cmCompare, cmNone, cmClipCopy, cmClipCut, cmClipPaste, cmCopyPath, cmNone, cmNone, cmNone, cmNone); Count: 13),
+                            cmCompare, cmNone, cmClipCopy, cmClipCut, cmClipPaste, cmCopyPath, cmNone, cmNone, cmNone, cmNone, cmNone); Count: 13),
     (Title: 'Go'; Items: (cmPlacesL, cmPlacesR, cmGoto, cmBookmark, cmNone, cmUp, cmBack, cmForward,
-                          cmRoot, cmHome, cmNone, cmSwitch, cmSwap, cmMirror, cmNone, cmNone, cmNone); Count: 14),
+                          cmRoot, cmHome, cmNone, cmSwitch, cmSwap, cmMirror, cmNone, cmNone, cmNone, cmNone); Count: 14),
     (Title: 'View'; Items: (cmPreview, cmBrief, cmHidden, cmFilter, cmNone, cmSortName, cmSortExt, cmSortSize,
-                            cmSortTime, cmNone, cmTheme, cmBigger, cmSmaller, cmNormalSize, cmNone, cmPages, cmBeside); Count: 17),
-    (Title: 'Tools'; Items: (cmPalette, cmFind, cmNone, cmMail, cmMailTo, cmWeb, cmMusic, cmTags, cmByTag, cmMeta, cmNone, cmDirSize,
-                             cmShell, cmOutput, cmRefresh, cmNone, cmHelp); Count: 17)
+                            cmSortTime, cmNone, cmTheme, cmBigger, cmSmaller, cmNormalSize, cmNone, cmPages, cmBeside, cmNone); Count: 17),
+    (Title: 'Tools'; Items: (cmPalette, cmFind, cmNone, cmMail, cmMailTo, cmWeb, cmMusic, cmTags, cmByTag, cmMeta, cmNone, cmTerm, cmDirSize,
+                             cmShell, cmOutput, cmRefresh, cmNone, cmHelp); Count: 18)
   );
 
 function FindCmd(Key: Word; Mods: Byte): TCmd;

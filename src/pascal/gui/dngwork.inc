@@ -20,6 +20,7 @@ end;
 
 destructor TPage.Destroy;
 begin
+  TermEnd;
   FreeAndNil(WbProc);
   FreeAndNil(Bk); FreeAndNil(Pd); FreeAndNil(Pict);
   FreeAndNil(CdDoc); FreeAndNil(Doc);
@@ -28,6 +29,8 @@ end;
 
 { What the page is called in the list and in the strip above }
 function TPage.Name_: AnsiString;
+var
+  K: Integer;
 begin
   Result := '';
   case Screen of
@@ -40,6 +43,16 @@ begin
     scPdf, scSheet: if (Pd <> nil) and (Pd.Path <> '') then Result := NameOf(Pd.Path) else Result := 'New document';
     scPics: if Pict <> nil then Result := Pict.Name;
     scMusic: Result := 'Music';
+    scTerm:
+      begin
+        if Tm <> nil then Result := Trim(Tm.Title);
+        { Windows names it after the file of the shell, and adds what runs in it }
+        K := Pos(' - ', Result);
+        if K = 0 then K := Length(Result) + 1;
+        if (Pos('\', Copy(Result, 1, K - 1)) > 0) and SameText(NameOf(Copy(Result, 1, K - 1)), ShellName(TmArgs) + '.exe') then
+          System.Delete(Result, 1, K + 2);
+        if Result = '' then Result := ShellName(TmArgs);
+      end;
   end;
 end;
 
@@ -52,6 +65,7 @@ begin
     scWeb: Result := WbUrl;
     scPdf, scSheet: if Pd <> nil then Result := Pd.Path;
     scPics: if Pict <> nil then Result := Pict.Doc.Path;
+    scTerm: begin if Tm <> nil then Result := Tm.Folder; if Result = '' then Result := TmDir end;
   end;
 end;
 
@@ -59,7 +73,7 @@ function TPage.Icon_: TIcon;
 begin
   case Screen of
     scView, scEdit: if Doc <> nil then Result := KindIcon(Doc.Kind) else Result := icDoc;
-    scOutput: Result := icTerminal;
+    scOutput, scTerm: Result := icTerminal;
     scWeb: Result := icCompass;
     scMail: Result := icMail;
     scWrite: Result := icPencil;
@@ -77,6 +91,7 @@ begin
     scEdit: Result := (Doc <> nil) and Doc.Modified;
     scPdf: Result := (Pd <> nil) and Pd.Modified;
     scPics: Result := (Pict <> nil) and Pict.Dirty;
+    scTerm: Result := (Pt <> nil) and Pt.Working;
     scWrite: Result := (DrTouched or (Doc <> nil) and Doc.Modified) and not DrBusy;
   else Result := False;
   end;
@@ -191,7 +206,7 @@ begin
   for I := 1 to High(Pages) do
   begin
     X := PageAt(I);
-    if (X.Screen = scWeb) or not SameName(X.Where_, F) then Continue;
+    if (X.Screen in [scWeb, scTerm]) or not SameName(X.Where_, F) then Continue;
     { one that is only looked at is read again, it may have changed }
     if (X.Screen = scView) or (X.Screen = scPdf) and Edit and not X.PdOver then
     begin
@@ -287,7 +302,15 @@ begin
     scPdf, scSheet: PdLeaveNow;
     scPics: PxLeave(0);
     scMusic: CloseMusic;
+    scTerm:
+      if Pt.Working then Confirm(cfTermEnd, 'End what runs in this terminal?', [StillRuns], ['End it', 'Keep it'], True)
+      else CloseTerm;
   end;
+end;
+
+function TPage.StillRuns: AnsiString;
+begin
+  if Pt.Other <> '' then Result := Pt.Other + ' is still running.' else Result := Name_ + ' has not finished.';
 end;
 
 procedure TApp.AskQuit;
@@ -510,6 +533,7 @@ begin
     scSheet: DrawSheet;
     scPics: DrawPicture;
     scMusic: DrawMusic;
+    scTerm: DrawTerm;
   end;
   InFront := True;
   Msg := Told;
@@ -660,6 +684,7 @@ begin
   if WbProc <> nil then WebTick;
   if Pd <> nil then PdTick;
   if Pict <> nil then PxTick;
+  if (Pt <> nil) and (Screen = scTerm) then TermTick;
   CodeTick;
 end;
 
@@ -708,7 +733,7 @@ begin
   if Ov = ovNone then
     for I := High(Pages) downto 1 do
       if (I <= High(Pages)) and (I <> PgNow) and
-         (Pages[I].Loading or Beside and (Pages[I] = Panes[1 - PaneNow]) and (Pages[I].Screen in [scView, scEdit, scPics])) then
+         (Pages[I].Loading or (Pages[I].Pt <> nil) or Beside and (Pages[I] = Panes[1 - PaneNow]) and (Pages[I].Screen in [scView, scEdit, scPics])) then
         if not Visit_(I, 0) then Exit;
   Settle;
 end;
@@ -717,12 +742,20 @@ end;
 function TApp.Sleepy(Wait: Integer): Integer;
 var
   I: Integer;
+  N: Int64;
   A: TPage;
 begin
   Result := Wait;
   for I := 0 to High(Pages) do
   begin
     A := PageAt(I);
+    if (A.Pt <> nil) and A.Pt.Running then
+    begin
+      { quick while something happens, and hardly any work while nothing does }
+      N := NowMs - A.Pt.LastAt;
+      if N < 500 then N := 4 else if N < 10000 then N := 25 else N := 100;
+      if (Result < 0) or (Result > N) then Result := N;
+    end;
     if not ((I = PgNow) or Beside and (Pages[I] = Panes[1 - PaneNow])) or (A.Pict = nil) then Continue;
     if (A.Pict.Wait >= 0) and ((Result < 0) or (Result > A.Pict.Wait)) then Result := A.Pict.Wait;
   end;
@@ -748,6 +781,7 @@ begin
     scPics: K := 'picture';
     scWeb: K := 'web';
     scMail: K := 'mail';
+    scTerm: K := 'terminal';
   else Exit;
   end;
   if (A.Where_ = '') and (A.Screen <> scMail) then Exit;
@@ -783,6 +817,7 @@ begin
       'picture': if PdfHere then OpenPicture(F, False);
       'web': if ToolPath(tlWeb) <> '' then WebGo(F, -1);
       'mail': OpenMail;
+      'terminal': OpenTerm(F);
     end;
     Ov := ovNone;
     Settle;
