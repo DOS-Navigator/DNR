@@ -196,6 +196,10 @@ type
     procedure LoadFile(Name : String);
     procedure OpenFile;
     procedure LockFile;
+{$IFNDEF CPUI8086}
+    { The text in it, which was read from another file, belongs to this one and is not saved }
+    procedure Adopt(const Name: PathStr);
+{$ENDIF}
     procedure UnLockFile;
     procedure SaveFile;
     procedure SaveFileAs;
@@ -242,6 +246,9 @@ type
   end;
 
 function CapCaseStr(S: String): String;
+{$IFNDEF CPUI8086}
+function LineEndOf(E: PFileEditor): Str2;
+{$ENDIF}
 procedure OpenEditor;
 procedure OpenSmartpad;
 procedure FileChanged(const Name: PathStr);
@@ -300,7 +307,7 @@ const
 implementation
 
 uses {$IFNDEF CPUI8086} DnPlat, {$ENDIF} Gauge, FViewer, Histlist, Macro, Editor, WinClp, DNUtil, Histries,
-     xTime, FileCopy{$IFNDEF CPUI8086}, CodeView, KeepText{$ENDIF};
+     xTime, FileCopy{$IFNDEF CPUI8086}, CodeView, KeepText, SafeText{$ENDIF};
 
 const
     On          = True;
@@ -554,6 +561,9 @@ begin
  isValid := True;
  Macros := New(PCollection, Init(10,10));
  LastDir := -1;
+{$IFNDEF CPUI8086}
+ SafeAdd(@Self);
+{$ENDIF}
 end;
 
 procedure TFileEditor.Store(var S: TStream);
@@ -1000,11 +1010,15 @@ begin
     end else Line := FileName;
   FileLines := GetCollector(10000, 100);
   Macros := New(PCollection, Init(10,10));
+{$IFNDEF CPUI8086}
+  SafeAdd(@Self);
+{$ENDIF}
 end;
 
 destructor TFileEditor.Done;
 begin
 {$IFNDEF CPUI8086}
+  SafeGone(@Self);
   CodeStop(Code);
   KeepStop(Keep);
 {$ENDIF}
@@ -1565,6 +1579,9 @@ begin
           V := not ((I = cmCancel) or (I = cmYes) and Modified);
          end;
       Valid := V;
+{$IFNDEF CPUI8086}
+      if V then SafeDrop(@Self);
+{$ENDIF}
       if V and not SmartPad and (Owner <> nil) then StoreEditInfo(Owner);
     end;
 end;
@@ -3749,6 +3766,40 @@ end;
 type  ByteArray = Array[1..{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}65535{$ELSE}2{$ENDIF}] of Byte;
       PByteArray = ^ByteArray;
 const FBufSize = 4096;
+
+{$IFNDEF CPUI8086}
+{ What ends the lines when the file does not say it }
+function LineEndOf(E: PFileEditor): Str2;
+begin
+  case E^.ForcedCRLF of
+    cfCR: LineEndOf := #13;
+    cfLF: LineEndOf := #10;
+    cfCRLF: LineEndOf := #13#10;
+  else
+    if EditorDefaults.NewLine = 1 then LineEndOf := #13
+    else if EditorDefaults.NewLine = 2 then LineEndOf := #10
+    else LineEndOf := #13#10;
+  end;
+end;
+
+procedure TFileEditor.Adopt(const Name: PathStr);
+var
+  Dr: PathStr;
+  Nm: NameStr;
+  Xt: ExtStr;
+begin
+  UnLockFile;
+  EditName := Name;
+  KeepRights(Keep, Name);
+  DisposeStr(PWindow(Owner)^.Title);
+  PWindow(Owner)^.Title := NewStr(GetString(dlEditTitle) + EditName);
+  FSplit(EditName, Dr, Nm, Xt);
+  InitHighLight(Nm+Xt);
+  if Name <> 'Untitled.TXT' then LockFile;
+  Modified := On;
+  Owner^.Redraw;
+end;
+{$ENDIF}
 
 procedure TFileEditor.LockFile;
 begin

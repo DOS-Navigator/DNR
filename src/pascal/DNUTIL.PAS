@@ -180,6 +180,10 @@ type
         procedure ViewFile(Intern: Boolean; const FileName: String);
         procedure AddFormat;
         procedure EditFile(Intern: Boolean; const FileName: String);
+{$IFNDEF CPUI8086}
+        { In the editor of dn, whichever one is set for files }
+        procedure EditText(const FileName: String);
+{$ENDIF}
         procedure OutOfMemory; virtual;
         procedure RetrieveDesktop(const FileName: PathStr; LS: PStream; LoadColors: Boolean);
         procedure SaveDesktop(FileName: PathStr);
@@ -1532,6 +1536,11 @@ begin
    InsertWindow(W);
 end;
 
+{$IFNDEF CPUI8086}
+const
+  JustText: Boolean = False;             { see EditText }
+{$ENDIF}
+
 procedure TDNApplication.EditFile;
 var
   W: PWindow;
@@ -1547,7 +1556,7 @@ var
   end;
 
 begin
-   if (Intern and (SystemData.Options and ossEditor <> 0)) or
+   if {$IFNDEF CPUI8086} JustText or {$ENDIF} (Intern and (SystemData.Options and ossEditor <> 0)) or
       (not Intern and (SystemData.Options and ossEditor = 0)) or
      not Edit then
       begin
@@ -1591,12 +1600,21 @@ begin
                     InSide       := fInSide;
                     InsertMode   := fInsMode;
                   end;
-              end else StoreEditInfo(W);
+              end else {$IFNDEF CPUI8086} if not JustText then {$ENDIF} StoreEditInfo(W);
 
             InsertWindow(W);
           end;
       end;
 end;
+
+{$IFNDEF CPUI8086}
+procedure TDNApplication.EditText(const FileName: String);
+begin
+  JustText := True;
+  EditFile(On, FileName);
+  JustText := False;
+end;
+{$ENDIF}
 
 procedure TDNApplication.AddFormat;
 begin

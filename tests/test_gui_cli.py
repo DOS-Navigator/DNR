@@ -944,6 +944,68 @@ class Workspace(Case):
             d = self.gui("text:one", "f4", "alt+z", "ctrl+f9", "ctrl+tab", "ctrl+f9", "alt+0", "esc", "f10", "esc", size=size)
             self.assertEqual((d["panes"], len(d["opened"])), (["2"], 2))
 
+class Unsaved(Case):
+    """dn ends while there is something that was not saved. The script just stops, as if somebody had ended dn."""
+
+    def setUp(self):
+        super().setUp()
+        os.environ["DNR_SAFE"] = "0"
+        self.addCleanup(os.environ.pop, "DNR_SAFE", None)
+        self.ini, self.kept = self.tmp / "set" / "gui.ini", self.tmp / "set" / "dn-unsaved"
+        for n in ("one", "two"):
+            (self.l / (n + ".txt")).write_bytes(b"%s\r\nline\r\n" % n.encode())
+
+    def run_(self, *steps):
+        return self.gui(*steps, opts=("--settings", str(self.ini)))
+
+    def test_it_is_there_again(self):
+        self.run_("text:one", "f4", "text:Changed ", "pause:50", "ctrl+tab", "text:two", "f4", "text:B\u00e9", "pause:50")
+        self.assertEqual(len(self.names(self.kept)), 4)
+        d = self.run_()
+        self.assertEqual(d["asks"], ["dn ended before this was saved"])
+        d = self.run_("enter", "pause:50")
+        self.assertEqual(sorted(x.split(" [here]")[0] for x in d["opened"][1:]), ["one.txt [changed]", "two.txt [changed]"])
+        self.assertEqual(len(self.names(self.kept)), 4)
+        # and once more, as nothing was saved this time either
+        self.run_("enter", "pause:50", "ctrl+s", "ctrl+tab", "ctrl+s", "ctrl+tab", "ctrl+s")
+        self.assertEqual((self.l / "one.txt").read_bytes(), b"Changed one\r\nline\r\n")
+        self.assertEqual((self.l / "two.txt").read_bytes(), "B\u00e9two\r\nline\r\n".encode())
+        self.assertFalse(self.kept.exists())
+        self.assertEqual(self.run_()["overlay"], ["none"])
+
+    def test_later_or_not_at_all(self):
+        self.run_("text:one", "f4", "text:Changed ", "pause:50")
+        (self.l / "one.txt").unlink()
+        for key in ("esc", "a"):
+            self.assertEqual(self.run_(key)["overlay"], ["none"])
+        self.assertEqual(len(self.names(self.kept)), 2)
+        # the file is gone, its text is not
+        d = self.run_("enter", "ctrl+s")
+        self.assertEqual((self.l / "one.txt").read_bytes(), b"Changed one\r\nline\r\n", d)
+        self.run_("text:one", "f4", "text:X", "pause:50")
+        self.run_("m")
+        self.assertFalse(self.kept.exists())
+
+    def test_nothing_stays_when_all_is_saved(self):
+        for end in (("ctrl+s",), ("ctrl+z", "pause:50"), ("esc", "d"), ("ctrl+s", "esc")):
+            with self.subTest(end):
+                self.run_("text:one", "f4", "text:Changed ", "pause:50", *end)
+                self.assertFalse(self.kept.exists())
+
+    def test_a_running_dn_keeps_its_own(self):
+        p = subprocess.Popen([str(DN), "--gui", "--headless", "800x600", "--settings", str(self.ini), str(self.l), str(self.r), "--script",
+                              "text:one", "f4", "text:Changed ", "pause:60000"], stdout=subprocess.DEVNULL)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        end = time.time() + 20
+        while time.time() < end and not (self.kept.exists() and len(self.names(self.kept)) == 2):
+            time.sleep(0.05)
+        self.assertEqual(self.run_()["overlay"], ["none"])
+        p.kill()
+        p.wait()
+        self.assertEqual(self.run_()["asks"], ["dn ended before this was saved"])
+
+
 class GuiTerminal(Case):
     """A shell in the window. tests/terminal.py plays it, so that every system says the same"""
 
@@ -1407,6 +1469,22 @@ class GuiMail(Mail):
         self.assertIn("\n>> We arrive late.", text)
         self.assertEqual(self.mail("alt+f1", "text:s", "enter", "wait")["mailbox"], ["Sent"])
         self.nothing_left()
+
+    def test_a_letter_that_was_not_sent(self):
+        """dn ends while one is being written"""
+        self.set("DNR_SAFE", "0")
+        opts = ("--settings", str(self.tmp / "set" / "gui.ini"))
+        self.mail("f4", "wait", "expect:screen=write", "text:Not yet sent.", "f5", "text:" + str(self.l / "log.csv"), "enter", "pause:60", opts=opts)
+        s = self.gui("expect:overlay=confirm", "enter", "wait", "expect:overlay=prompt", "text:" + self.PW, "enter", "wait",
+                     "expect:screen=write", opts=opts)
+        self.assertIn("subject:Re: Berth for the weekend", s)
+        self.assertEqual(s["attach"], ["log.csv"])
+        s = self.gui("expect:overlay=confirm", "enter", "wait", "text:" + self.PW, "enter", "wait", "expect:screen=write", "f9", "wait",
+                     "expect:screen=mail", opts=opts)
+        m = self.sent()[2]
+        self.assertEqual((m["In-Reply-To"], [p.get_filename() for p in m.iter_attachments()]), ("<m0@example.org>", ["log.csv"]))
+        self.assertTrue(m.get_body().get_content().startswith("Not yet sent."))
+        self.assertFalse((self.tmp / "set" / "dn-unsaved").exists())
 
     def test_forward_with_its_files(self):
         self.mail("down", "f2", "wait", "expect:attach=tides december.csv", "text:bob@example.org", "f9", "wait", "expect:screen=mail")
@@ -2113,6 +2191,23 @@ class Terminal:
             os.close(self.fd)
         return False
 
+    def kill(self, window=False):
+        """Ends the program at once, or closes the window it runs in"""
+        self.closed = True
+        if WIN:
+            try:
+                self.p.terminate(True)
+            except OSError:      # it is gone already
+                pass
+        else:
+            if window:
+                os.close(self.fd)
+            else:
+                os.kill(self.pid, 9)
+            os.waitpid(self.pid, 0)
+            if not window:
+                os.close(self.fd)
+
 
 F12, SHIFT_F12, ALT_F12, ALT_F6 = "\x1b[24~", "\x1b[24;2~", "\x1b[24;3~", "\x1b[17;3~"
 CTRL_F12 = "\x1b[24;5~"
@@ -2301,6 +2396,84 @@ class TuiFiles(Tui):
         s = self.open_()
         s.send(DOWN)
         s.until("5,242,880K")
+
+
+class TuiUnsaved(Tui):
+    """dn ends while there is something that was not saved"""
+
+    def setUp(self):
+        super().setUp()
+        os.environ["DNR_SAFE"] = "100"
+        self.addCleanup(os.environ.pop, "DNR_SAFE", None)
+        (self.t / "plain.png").unlink()
+        self.f = self.t / "make it.mk"
+        self.f.write_bytes(b"all: a\n\techo \xc3\xa4\n")
+        self.kept = self.exe.parent / "dn-unsaved"
+
+    def open_(self, *words):
+        s = Terminal(self.exe, self.tmp, str(self.t), str(self.r))
+        self.addCleanup(s.close)
+        s.until(lambda: s.shows(*(words or ("F10", "make it.mk"))))
+        s.drain(0.5)
+        return s
+
+    def change(self, s):
+        s.send(HOME + DOWN + F4)
+        s.until("Edit - ")
+        s.send(DOWN + END + "\u0444 new")
+        s.until("new")
+        end = time.time() + 10
+        while time.time() < end and not any(b"new" in x.read_bytes() for x in self.kept.glob("*.text")):
+            s.drain(0.1)
+        self.assertEqual(len(self.names(self.kept)), 2)
+
+    def test_it_is_there_again(self):
+        for window in (False, True):
+            with self.subTest(window):
+                self.f.write_bytes(b"all: a\n\techo \xc3\xa4\n")
+                s = self.open_()
+                self.change(s)
+                s.kill(window)
+                s = self.open_("Not saved", "make it.mk, ")
+                s.send("\r")
+                s.until(lambda: s.shows("Edit - ", "\u0444 new"))
+                self.assertEqual(self.f.read_bytes(), b"all: a\n\techo \xc3\xa4\n")
+                s.send(F2)
+                s.drain(0.6)
+                self.assertEqual(self.f.read_bytes(), "all: a\n\techo \u00e4\u0444 new\n".encode())
+                self.assertFalse(self.kept.exists())
+                self.assertTrue(s.close())
+
+    def test_later_and_trash(self):
+        s = self.open_()
+        self.change(s)
+        # another dn beside it says nothing
+        other = self.open_()
+        self.assertFalse(other.shows("Not saved"))
+        self.assertTrue(other.close())
+        s.kill()
+        s = self.open_("Not saved")
+        s.send("\x1b")
+        s.until(lambda: not s.shows("Not saved"))
+        self.assertTrue(s.close())
+        self.assertEqual(len(self.names(self.kept)), 2)
+        s = self.open_("Not saved")
+        s.send("m")
+        s.until(lambda: not s.shows("Not saved"))
+        self.assertFalse(self.kept.exists())
+        self.assertTrue(s.close())
+
+    def test_nothing_stays_when_one_says_no(self):
+        s = self.open_()
+        self.change(s)
+        s.send("\x1bx")
+        s.until("wish to quit")
+        s.send("\r")
+        s.until("odified")
+        s.send("n")
+        s.drain(1)
+        self.assertFalse(self.kept.exists())
+        self.assertIn(b"echo", self.f.read_bytes())
 
 
 class TuiTags(Tui):
@@ -2970,6 +3143,37 @@ class TuiWeb(Tui):
 
 
 class TuiMail(Mail):
+    def test_a_letter_that_was_not_sent(self):
+        s = self.s
+        self.set("DNR_SAFE", "100")
+        s.close()
+        self.s = s = Terminal(self.exe, self.l)
+        self.addCleanup(s.close)
+        s.until(lambda: s.shows("F10", "chart"))
+        s.drain(0.5)
+        self.enter()
+        s.send("\r")
+        s.until(lambda: s.shows("Berth 14", "Esc Back"))
+        s.send(F4)
+        s.until(lambda: s.shows("Re: Berth", "F9 Send"))
+        s.send("Not yet sent.")
+        s.drain(1)
+        s.kill()
+        self.s = s = Terminal(self.exe, self.l)
+        self.addCleanup(s.close)
+        s.until(lambda: s.shows("Not saved", "A letter"))
+        s.send("\r")
+        s.until("Password for")
+        s.send(self.PW + "\r")
+        s.until(lambda: s.shows("Re: Berth", "F9 Send", "Not yet sent."))
+        s.send(F9)
+        s.until("Sent to Harbour Office")
+        m = self.sent()[2]
+        self.assertEqual(m["In-Reply-To"], "<m0@example.org>")
+        self.assertTrue(m.get_body().get_content().startswith("Not yet sent."))
+        s.drain(0.5)
+        self.assertFalse((self.exe.parent / "dn-unsaved").exists())
+
     def setUp(self):
         if WIN:
             try:

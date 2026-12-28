@@ -111,7 +111,7 @@ uses
      DNFormat,
      Format,
 {$IFNDEF CPUI8086}
-      MusView, CodeView, ToolWin, TermView, DnPlat,
+       MusView, CodeView, SafeText, ToolWin, TermView, DnPlat,
 {$ENDIF}
 
 {$ifdef CdPlayer}
@@ -734,6 +734,7 @@ begin
   MusicIdle;
   ToolsIdle;
   CodeIdle;
+  SafeIdle;
 {$ENDIF}
 
   if StartupData.Slice and osuSleep <> 0 then
@@ -754,7 +755,7 @@ begin
                Break;
              end;
 {$IFNDEF CPUI8086}
-             if MusicDue or ToolsDue then Break;
+             if MusicDue or ToolsDue or SafeDue then Break;
 {$ENDIF}
            until TimerExpired(L_Tmr);
            L_On;
@@ -1171,6 +1172,9 @@ GrabPalette;
  if DDTimer > 0 then ShowTimeInfo;
 
 
+{$IFNDEF CPUI8086}
+ SafeReady := True;
+{$ENDIF}
  MyApplication.Run;
  GlobalMessage(evCommand, cmKillUsed, nil);
  TottalExit := On;

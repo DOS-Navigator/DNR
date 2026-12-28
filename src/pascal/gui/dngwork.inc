@@ -730,6 +730,7 @@ begin
     else if (Ov = ovNone) and not Visit_(I, 1) then Exit;
   end;
   LaneTick;
+  GuardTexts;
   if Ov = ovNone then
     for I := High(Pages) downto 1 do
       if (I <= High(Pages)) and (I <> PgNow) and
@@ -741,7 +742,7 @@ end;
 { How long the loop may sleep, at most Wait }
 function TApp.Sleepy(Wait: Integer): Integer;
 var
-  I: Integer;
+  I, J: Integer;
   N: Int64;
   A: TPage;
 begin
@@ -749,6 +750,11 @@ begin
   for I := 0 to High(Pages) do
   begin
     A := PageAt(I);
+    if (A.Doc <> nil) and (A.Screen in [scEdit, scWrite]) then
+    begin
+      J := A.Doc.GuardIn;
+      if (J >= 0) and ((Result < 0) or (Result > J)) then Result := J;
+    end;
     if (A.Pt <> nil) and A.Pt.Running then
     begin
       { quick while something happens, and hardly any work while nothing does }
@@ -759,6 +765,105 @@ begin
     if not ((I = PgNow) or Beside and (Pages[I] = Panes[1 - PaneNow])) or (A.Pict = nil) then Continue;
     if (A.Pict.Wait >= 0) and ((Result < 0) or (Result > A.Pict.Wait)) then Result := A.Pict.Wait;
   end;
+end;
+
+{ ---- what is not saved ---- }
+
+procedure TApp.GuardTexts;
+var
+  I: Integer;
+  A: TPage;
+begin
+  for I := 0 to High(Pages) do
+  begin
+    A := PageAt(I);
+    if A.Doc = nil then Continue;
+    if A.Screen = scEdit then A.Doc.Guard
+    else if (A.Screen = scWrite) and (A.Doc.GuardIn = 0) then
+    begin
+      TakeDraft(A.Doc);
+      A.Doc.GuardAs('letter', DraftText(Dr, Ml.Accounts[Ml.Acc].Id));
+    end;
+  end;
+end;
+
+procedure TApp.AskLost;
+var
+  L: TLosts;
+  Rows: TStrings_;
+  I: Integer;
+begin
+  L := LostTexts;
+  if L = nil then Exit;
+  Rows := nil;
+  for I := 0 to High(L) do Push(Rows, LostSays(L[I]));
+  Confirm(cfLost, 'dn ended before this was saved', Rows, ['Open', 'Move to trash', 'Ask me later'], False);
+end;
+
+procedure TApp.FindLost(B: Integer);
+var
+  L: TLosts;
+  I, J: Integer;
+  F: AnsiString;
+  Raw: RawByteString;
+  Letters: Boolean;
+begin
+  if B = 2 then Exit;
+  L := LostTexts;
+  if B = 1 then
+  begin
+    for I := 0 to High(L) do ForgetLost(L[I], True);
+    Say('Moved to the trash');
+    Exit;
+  end;
+  Letters := False;
+  for I := 0 to High(L) do
+  begin
+    if L[I].What = 'letter' then
+    begin
+      { one letter is written at a time; the others are asked about the next time }
+      if not Letters then DrLost := L[I];
+      Letters := True;
+      Continue;
+    end;
+    if not LostText(L[I], Raw) then Continue;
+    F := L[I].Path;
+    J := High(Pages);
+    while (J > 0) and not ((PageAt(J).Screen = scEdit) and SameName(PageAt(J).Doc.Path, F) and not PageAt(J).Doc.Modified) do Dec(J);
+    if (J > 0) and (F <> '') then TakePage(J)
+    else begin
+      TakePage(0);
+      if F = '' then
+      begin
+        J := 1;
+        repeat
+          F := JoinPath(P[Act].Path, 'Untitled ' + IntToStr(J) + '.txt');
+          Inc(J);
+        until not Exists(F);
+      end
+      else if Exists(F) then ShowDoc(F, True);
+      if Screen <> scEdit then
+      begin
+        FreeAndNil(Doc);
+        Doc := TDoc.Create;
+        Doc.Path := F;
+        Doc.Kind := KindOf(NameOf(F));
+        Doc.Eol := LineEnding;
+        VTop := 0; VSub := 0; VLeft := 0; LCX := -1; LCY := -1;
+        Hex := False;
+        CodeNew;
+        Screen := scEdit;
+      end;
+    end;
+    Doc.Restore(Raw);
+    Doc.GuardAs('text', Doc.Bytes);
+    if Doc.Guarded then ForgetLost(L[I], False);
+    Ov := ovNone;
+    Settle;
+  end;
+  GoPage(PgNow);
+  Msg := ''; MsgBad := False;
+  if Letters then OpenMail;
 end;
 
 { ---- the next time dn starts ---- }

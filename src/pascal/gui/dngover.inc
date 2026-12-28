@@ -485,7 +485,7 @@ begin
         Dst := FullPath(X, P[Act].Path);
         if DirExists_(Dst) then Bad('This is a folder. Type the name of a file.')
         else if not Exists(Dst) then Bad('There is no such file.')
-        else begin Push(Dr.Files, Dst); DrTouched := True end;
+        else begin Push(Dr.Files, Dst); DrTouched := True; Doc.Touch end;
       end;
     prPdfPw..prPdfUnmark: begin PdPrompt(X, Nm); if Nm <> '' then Bad(Nm) end;
     prPicSize, prPicSave: begin PxPrompt(X, Nm); if Nm <> '' then Bad(Nm) end;
@@ -569,6 +569,7 @@ begin
     cfPdfClose..cfPdfOver: PdConfirm(CfKind, B);
     cfPicLeave..cfPicThere: PxConfirm(CfKind, B);
     cfTermEnd: if B = 0 then CloseTerm;
+    cfLost: FindLost(B);
     cfQuitMail: if B = 0 then Quit := True;
     cfQuitJob: if B = 0 then begin if Job <> nil then Job.Cancel; Quit := True end;
   end;

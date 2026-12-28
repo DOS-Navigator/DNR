@@ -10,7 +10,7 @@ unit dngtext;
 
 interface
 
-uses dngfs, dngwin;
+uses dngfs, dngwin, dngsafe;
 
 type
   TInput = record
@@ -39,6 +39,9 @@ type
   private
     U: array of TUndo;
     UPos, SavedAt: Integer;
+    Safe: TSafe;
+    SafeRev: Integer;
+    Touched: Boolean;
     procedure Replace(L, NOld: Integer; const N: TStrings_; X, Y: Integer; Typing: Boolean);
     procedure Apply(L, NOld: Integer; const N: TStrings_);
   public
@@ -60,6 +63,8 @@ type
     { Why this file must not be edited as text; '' when it may. }
     function  EditBlock: AnsiString;
     function  Save: Boolean;
+    { What Save writes }
+    function  Bytes: RawByteString;
     function  Modified: Boolean;
     { Another program wrote the file since we read it. }
     function  Stale: Boolean;
@@ -78,6 +83,19 @@ type
     { Editing keys; True when the key was used. Page is the visible height. }
     function  Key(K: Word; M: Byte; Page: Integer; Get: TClipFn; Put: TClipPr): Boolean;
     function  Find(const S: AnsiString; Back, FromCaret: Boolean): Boolean;
+
+    { Keeps a copy of what is not saved, see dngsafe.pas, when it is time for that. A letter is more than its text }
+    procedure Guard;
+    procedure GuardAs(const What: AnsiString; const Text: RawByteString);
+    { Milliseconds until Guard has something to do; -1: nothing }
+    function  GuardIn: Integer;
+    function  Guarded: Boolean;
+    procedure Unguard;
+    { Something that goes with the text was changed: the subject of a letter }
+    procedure Touch;
+    { The text of such a copy, as a change that is not saved }
+    procedure Restore(const S: RawByteString);
+    destructor Destroy; override;
   end;
 
 procedure InputSet(var I: TInput; const S: AnsiString; SelectName: Boolean = False);
@@ -484,9 +502,76 @@ begin
   Result := Stat(Path, E, True) and ((E.Time <> Time) or (E.Size <> Size));
 end;
 
-function TDoc.Save: Boolean;
+destructor TDoc.Destroy;
+begin
+  if (Safe <> nil) and not Modified and not Touched then Safe.Drop;
+  Safe.Free;
+  inherited;
+end;
+
+function TDoc.GuardIn: Integer;
+begin
+  Result := -1;
+  if SafeDir = '' then Exit;
+  if not Modified and not Touched then begin if (Safe <> nil) and Safe.Kept then Result := 0; Exit end;
+  if SafeRev = Rev then Exit;
+  if Safe = nil then Safe := TSafe.Create;
+  Result := Safe.Rest;
+end;
+
+procedure TDoc.Guard;
+begin
+  if GuardIn = 0 then
+    if Modified then GuardAs('text', Bytes) else Unguard;
+end;
+
+procedure TDoc.GuardAs(const What: AnsiString; const Text: RawByteString);
+begin
+  if Safe = nil then Safe := TSafe.Create;
+  SafeRev := Rev;
+  Safe.Keep(What, Path, Text);
+end;
+
+function TDoc.Guarded: Boolean;
+begin
+  Result := (Safe <> nil) and Safe.Kept;
+end;
+
+procedure TDoc.Touch;
+begin
+  Touched := True;
+  SafeRev := -1;
+end;
+
+procedure TDoc.Unguard;
+begin
+  Touched := False;
+  if Safe <> nil then Safe.Drop;
+  SafeRev := -1;
+end;
+
+procedure TDoc.Restore(const S: RawByteString);
 var
-  E: TEntry;
+  D: TDoc;
+  N: TStrings_;
+begin
+  D := TDoc.Create;
+  try
+    D.Raw := S;
+    if ValidUtf8(S) then D.Decode(enUtf8) else D.Decode(enDos);
+    N := Copy(D.Lines, 0, D.Count);
+    Eol := D.Eol;
+    Bom := D.Bom;
+  finally
+    D.Free;
+  end;
+  if Count = 0 then begin SetLength(Lines, 1); Lines[0] := ''; Count := 1 end;
+  Replace(0, Count, N, 0, 0, False);
+  SafeRev := -1;
+end;
+
+function TDoc.Bytes: RawByteString;
+var
   I, N, P: Integer;
   S: RawByteString;
 begin
@@ -501,11 +586,19 @@ begin
     Inc(P, Length(Lines[I]));
     if I < Count - 1 then begin Move(Eol[1], S[P], Length(Eol)); Inc(P, Length(Eol)) end;
   end;
-  Result := SaveBytes(Path, S);
+  Result := S;
+end;
+
+function TDoc.Save: Boolean;
+var
+  E: TEntry;
+begin
+  Result := SaveBytes(Path, Bytes);
   if not Result then Exit;
   SavedAt := UPos;
   if UPos > 0 then U[UPos - 1].Typing := False;
   if Stat(Path, E, True) then begin Time := E.Time; Size := E.Size end;
+  Unguard;
 end;
 
 function TDoc.Modified: Boolean;

@@ -31,6 +31,10 @@ function  KeepMay(H: Pointer; Lines: PCollector): Boolean;
 { Writes the lines. LineEnd is for a file without one, or for all lines when All_ is set; Fill puts tabs in the
   place of blanks, as the option of the editor says. False: there is no H, and nothing was written }
 function  KeepWrite(H: Pointer; Lines: PCollector; S: PStream; const LineEnd: ShortString; All_, Fill: Boolean): Boolean;
+{ The same as bytes, also without H. Line WorkAt is Work, which is not in Lines yet; -1: there is none }
+function  KeepBytes(H: Pointer; Lines: PCollector; WorkAt: LongInt; const Work: ShortString; All_: Boolean; const LineEnd: ShortString; Fill: Boolean): RawByteString;
+{ The rights of this file are those of the text }
+procedure KeepRights(H: Pointer; const Name: ShortString);
 { A script that may be run stays one, also when its old text became a .BAK }
 procedure KeepMode(H: Pointer; const Name: ShortString);
 
@@ -67,6 +71,15 @@ type
     function  Find(Lines: PCollector; At, Expect: LongInt; out Count: LongInt): LongInt;
     function  Make(Lines: PCollector; const LineEnd: ShortString; All_, Fill: Boolean; out Broken: Boolean): RawByteString;
   end;
+
+var
+  WorkP: PString = nil;                  { see KeepBytes }
+  WorkNo: LongInt = -1;
+
+function Row(Lines: PCollector; I: LongInt): PString;
+begin
+  if I = WorkNo then Row := WorkP else Row := Lines^.At(I);
+end;
 
 function Text_(P: PString): ShortString;
 begin
@@ -175,14 +188,14 @@ var
     Fits := False;
     if At + Length(Q) > Lines^.Count then Exit;
     if Q[0] <> S then Exit;
-    for J := 1 to High(Q) do if Q[J] <> Text_(Lines^.At(At + J)) then Exit;
+    for J := 1 to High(Q) do if Q[J] <> Text_(Row(Lines, At + J)) then Exit;
     Count := Length(Q);
     Fits := True;
   end;
 
 begin
   Count := 1;
-  S := Text_(Lines^.At(At));
+  S := Text_(Row(Lines, At));
   Trim_(S);
   if (Expect < Length(L)) and Fits(Expect) then Exit(Expect);
   { an empty line is one like all others }
@@ -270,7 +283,7 @@ begin
     end
     else begin
       Other[Others] := At; Inc(Others);
-      S := Text_(Lines^.At(At));
+      S := Text_(Row(Lines, At));
       K := Front(S);
       { the line that was there, when it begins at the same place, says how that is written }
       if (Expect < Length(L)) and (K > 0) then
@@ -309,7 +322,7 @@ begin
         Q := Parts(I);
         for J := 0 to Others - 1 do
           for K := 0 to High(Q) do
-            if (Q[K] <> '') and (Q[K] = Text_(Lines^.At(Other[J]))) then begin Broken := True; Exit end;
+            if (Q[K] <> '') and (Q[K] = Text_(Row(Lines, Other[J]))) then begin Broken := True; Exit end;
       end;
 end;
 
@@ -398,6 +411,32 @@ begin
     S^.Write(X[At + 1], N);
     Inc(At, N);
   end;
+end;
+
+function KeepBytes(H: Pointer; Lines: PCollector; WorkAt: LongInt; const Work: ShortString; All_: Boolean; const LineEnd: ShortString; Fill: Boolean): RawByteString;
+var
+  K: TKeep;
+  Broken: Boolean;
+begin
+  K := TKeep(H);
+  if H = nil then begin K := TKeep.Create; K.Split end;
+  WorkP := @Work;
+  WorkNo := WorkAt;
+  Result := K.Make(Lines, LineEnd, All_, Fill, Broken);
+  WorkNo := -1;
+  if H = nil then K.Free;
+end;
+
+procedure KeepRights(H: Pointer; const Name: ShortString);
+{$IFDEF UNIX}
+var
+  St: Stat;
+{$ENDIF}
+begin
+{$IFDEF UNIX}
+  if H = nil then Exit;
+  if FpStat(RawByteString(Name), St) = 0 then TKeep(H).Mode := St.st_mode and &7777 else TKeep(H).Mode := -1;
+{$ENDIF}
 end;
 
 procedure KeepMode(H: Pointer; const Name: ShortString);

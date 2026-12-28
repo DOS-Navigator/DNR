@@ -87,9 +87,10 @@ begin
   if (MlSend <> nil) and (Ml.Boxes <> nil) and (Screen = scMail) and (Ov = ovNone) then
   begin
     OpenWrite(dkNew);
-    if Screen = scWrite then begin Dr.Files := MlSend; DrTouched := True end;
+    if Screen = scWrite then begin Dr.Files := MlSend; DrTouched := True; Doc.Touch end;
     MlSend := nil;
   end;
+  if (DrLost.Name <> '') and (Ml.Boxes <> nil) and (Screen = scMail) and (Ov = ovNone) then OpenLost;
   if MlStart and Ml.Known and (Screen = scMail) and (Ov = ovNone) then
   begin
     MlStart := False;
@@ -988,8 +989,6 @@ end;
 { ---- writing ---- }
 
 procedure TApp.OpenWrite(Kind: TDraftKind);
-var
-  I: Integer;
 begin
   if not Ml.CanSend then
   begin
@@ -997,6 +996,13 @@ begin
     Exit;
   end;
   Dr := Ml.Draft(Kind);
+  ShowDraft;
+end;
+
+procedure TApp.ShowDraft;
+var
+  I: Integer;
+begin
   InputSet(DrIn[0], Dr.To_); InputSet(DrIn[1], Dr.Cc); InputSet(DrIn[2], Dr.Bcc); InputSet(DrIn[3], Dr.Subject);
   for I := 0 to 3 do DrIn[I].Anchor := DrIn[I].Caret;
   FreeAndNil(Doc);
@@ -1012,8 +1018,28 @@ begin
   Screen := scWrite;
 end;
 
+{ The letter that was being written when dn ended }
+procedure TApp.OpenLost;
+var
+  Raw: RawByteString;
+  X: AnsiString;
+begin
+  if not LostText(DrLost, Raw) then begin DrLost := Default(TLost); Exit end;
+  OpenWrite(dkNew);
+  if Screen <> scWrite then begin DrLost := Default(TLost); Exit end;
+  Dr := TextDraft(Raw, X);
+  if X <> Ml.Accounts[Ml.Acc].Id then begin Dr.Kind := dkNew; Dr.Old := nil end;
+  ShowDraft;
+  DrTouched := True;
+  Doc.Touch;
+  Doc.GuardAs('letter', Raw);
+  if Doc.Guarded then ForgetLost(DrLost, False);
+  DrLost := Default(TLost);
+end;
+
 procedure TApp.CloseWrite;
 begin
+  Doc.Unguard;
   FreeAndNil(Doc);
   Dr := Default(TDraft);
   Screen := scMail;
@@ -1021,12 +1047,20 @@ begin
   DrErr := '';
 end;
 
-procedure TApp.SendDraft(Keep: Boolean);
+{ What was typed goes into Dr }
+procedure TApp.TakeDraft(DC: TDoc);
 var
   I: Integer;
 begin
-  if DrBusy then Exit;
   Dr.To_ := Trim(DrIn[0].Text); Dr.Cc := Trim(DrIn[1].Text); Dr.Bcc := Trim(DrIn[2].Text); Dr.Subject := Trim(DrIn[3].Text);
+  Dr.Body := '';
+  for I := 0 to DC.Count - 1 do Dr.Body := Dr.Body + TrimRight(DC.Lines[I]) + #10;
+end;
+
+procedure TApp.SendDraft(Keep: Boolean);
+begin
+  if DrBusy then Exit;
+  TakeDraft(Doc);
   if not Keep then
   begin
     DrErr := Ml.DraftProblem(Dr);
@@ -1039,8 +1073,6 @@ begin
       end;
   end;
   DrErr2 := '';
-  Dr.Body := '';
-  for I := 0 to Doc.Count - 1 do Dr.Body := Dr.Body + TrimRight(Doc.Lines[I]) + #10;
   DrErr := '';
   DrBusy := True;
   Ml.Send(Dr, Keep);
@@ -1217,6 +1249,7 @@ begin
             if DrFile <= High(Dr.Old) then begin Delete(Dr.Old, DrFile, 1); Dr.OldAll := False end
             else Delete(Dr.Files, DrFile - Length(Dr.Old), 1);
             DrTouched := True;
+            Doc.Touch;
             if DrFile >= DrFileCount then DrFile := DrFileCount - 1;
             if DrFileCount = 0 then begin DrFile := 0; DrAt := DrText end;
           end;
@@ -1226,7 +1259,7 @@ begin
     end;
     X := DrIn[DrAt].Text;
     Result := InputKey(DrIn[DrAt], K, M, @ClipGet, @ClipPut);
-    if X <> DrIn[DrAt].Text then DrTouched := True;
+    if X <> DrIn[DrAt].Text then begin DrTouched := True; Doc.Touch end;
   end;
 end;
 

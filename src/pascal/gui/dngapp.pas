@@ -40,7 +40,7 @@ function RunGui(const A: TStrings_): Integer;
 
 implementation
 
-uses Math, SysUtils, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob, dngundo, dngnames, dngtool, dngpdf, dngsheet, dngpic, dngmus, dngmail, dngcode, dngterm, dngline;
+uses Math, SysUtils, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob, dngundo, dngnames, dngtool, dngpdf, dngsheet, dngpic, dngmus, dngmail, dngcode, dngterm, dngline, dngsafe;
 
 type
   TSort = (soName, soExt, soSize, soTime);
@@ -74,7 +74,7 @@ type
              prPicSize, prPicSave, prLine);
   TConfirm = (cfTrash, cfDelete, cfUndo, cfCloseEdit, cfQuitJob, cfOverwrite, cfTagDb, cfStrip,
               cfMailErase, cfMailOff, cfDraft, cfQuitMail, cfPdfClose, cfPdfSigned, cfPdfStale, cfPdfOver,
-              cfPicLeave, cfPicOver, cfPicThere, cfTermEnd);
+              cfPicLeave, cfPicOver, cfPicThere, cfTermEnd, cfLost);
 
   THitKind = (hkCmd, hkKey, hkRow, hkPanel, hkCrumb, hkSort, hkMenu, hkItem, hkList, hkButton,
               hkPlace, hkOutside, hkText, hkLink, hkSide, hkMail, hkFile, hkField);
@@ -309,6 +309,7 @@ type
     MlStart: Boolean;                  { an account is to be opened once they are known }
     MlAuto: QWord;
     MlSend: TStrings_;                 { files for a new message }
+    DrLost: TLost;                     { a letter that was found again, see AskLost }
     Bx: array of record Kind: TBoxLine; N: Integer end;
     BxMove: Boolean;
     NmFiles, NmNew, NmWrong: TStrings_;       { renaming many: the files, their new names, what is wrong with them }
@@ -734,6 +735,12 @@ type
     function  Sleepy(Wait: Integer): Integer;
     function  PageNote(I: Integer): AnsiString;
     procedure Reopen(const L: TStrings_; Front: Integer);
+    procedure GuardTexts;
+    procedure AskLost;
+    procedure FindLost(B: Integer);
+    procedure TakeDraft(DC: TDoc);
+    procedure ShowDraft;
+    procedure OpenLost;
     procedure Loop;
     function  Script(const L: TStrings_; From: Integer): Integer;
     function  Dump: AnsiString;
@@ -2121,7 +2128,7 @@ begin
     if DrAt = DrFiles then DrAt := DrText;
     DrErr := '';
     if DrAt = DrText then begin Doc.Insert_(Str, True); Doc.WrapTyped(WriteCols) end
-    else begin InputInsert(DrIn[DrAt], Str); DrTouched := True end;
+    else begin InputInsert(DrIn[DrAt], Str); DrTouched := True; Doc.Touch end;
   end
   else if (Screen = scPdf) and PdOver and PdReady then
     { a small keyboard has no other + and - }
@@ -2327,6 +2334,7 @@ begin
   CfgFile := JoinPath(ParentOf(ExePath), 'dn-gui.ini');
   if not Exists(CfgFile) then CfgFile := JoinPath(ConfigDir, 'gui.ini');
   if CfgWant <> '' then CfgFile := CfgWant;
+  if Persist then SafeDir := JoinPath(ParentOf(CfgFile), 'dn-unsaved');
   if not Persist or not LoadBytes(CfgFile, 1024 * 1024, Raw) then Exit;
   while Raw <> '' do
   begin
@@ -2809,6 +2817,7 @@ begin
   Msg := '';
   Dirty := True;
   if (Later <> nil) and (N = 0) then Reopen(Later, LaterFront);
+  AskLost;
   if Headless then
   begin
     if From < 0 then Exit(0);

@@ -320,7 +320,7 @@ var
   N: AnsiString;
 begin
   N := '';
-  if Doc <> nil then N := NameOf(Doc.Path);
+  if Doc <> nil then begin N := NameOf(Doc.Path); Doc.Unguard end;
   FreeAndNil(Doc); FreeAndNil(CdDoc);
   Screen := scPanels;
   Ov := ovNone;
