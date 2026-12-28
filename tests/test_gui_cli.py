@@ -960,13 +960,13 @@ class GuiTerminal(Case):
 
     def test_the_shell_of_the_system(self):
         self.addCleanup(os.environ.__setitem__, "PATH", os.environ["PATH"])
-        with mock.patch.dict(os.environ, {"DNR_SHELL": "cmd.exe" if WIN else "/bin/sh"}):
+        with mock.patch.dict(os.environ, {"DNR_SHELL": "cmd.exe" if WIN else "/bin/sh", "PS1": "ready:", "PROMPT": "ready:"}):
             (self.l / "here.txt").write_bytes(b"1")
-            d = self.gui("alt+j", "text:echo one$((1+1))two" if not WIN else "text:echo one2two", "enter", "await:line=one2two",
+            d = self.gui("alt+j", "await:line=ready:", "text:echo one$((1+1))two" if not WIN else "text:echo one2two", "enter", "await:line=one2two",
                          "text:" + ("dir /b" if WIN else "ls"), "enter", "await:line=here.txt")
             self.assertEqual((d["screen"], d["folder"]), (["terminal"], [str(self.l)]))
             # leaving the shell leads back to the panels, which show what it did
-            d = self.gui("alt+j", "text:echo 1 > made.txt", "enter", "text:exit", "enter", "await:screen=panels", "text:made")
+            d = self.gui("alt+j", "await:line=ready:", "text:echo 1 > made.txt", "enter", "text:exit", "enter", "await:screen=panels", "text:made")
             self.assertEqual((d["opened"], d["cursor0"]), (["Files [here]"], ["made.txt"]))
         with mock.patch.dict(os.environ, {"DNR_SHELL": str(self.tmp / "no" / "such")}):
             d = self.gui("alt+j")
