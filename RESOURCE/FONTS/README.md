@@ -9,7 +9,7 @@
 | `dnr-mono.ttf` | Source Code Pro | Viewer, editor, hexadecimal, Classic Blue list |
 | `dnr-fallback.ttf` | Noto Sans 2.015 | Greek, Cyrillic, Vietnamese, symbols |
 
-Other scripts, such as Chinese, Japanese and Korean, come from a system font when one is installed.
+Other scripts, such as Chinese, Arabic, Hebrew, Hindi or Thai, come from a system font when one is installed. The list of fonts that are tried is in `src/pascal/gui/dngfont.pas`.
 
 All four are under the SIL Open Font License 1.1, see [`OFL.txt`](OFL.txt). It does not let a modified font keep a Reserved Font Name, which is why the subsets are called "DNR". It also requires the licence to travel with every copy, so the binary prints it with `dn licenses`.
 

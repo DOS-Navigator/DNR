@@ -54,9 +54,6 @@ USES
   Objects,
   Dos,
   Commands,
-{$IFNDEF CPUI8086}
-  DnPlat,
-{$ENDIF}
   Advance,
   ObjType;
 
@@ -334,7 +331,7 @@ begin
   if SourceDir = '' then SourceDir := '.' + {$IFDEF FPC}DirectorySeparator{$ELSE}'\'{$ENDIF};
   StartupDir := SourceDir;
   SourceDir := Advance.GetEnv('DN');
-  if SourceDir = '' then SourceDir := {$IFDEF CPUI8086} StartupDir {$ELSE} PlatSettingsDir(StartupDir) {$ENDIF};
+  if SourceDir = '' then SourceDir := StartupDir;
   if (Length(SourceDir) > 0) and (SourceDir[Length(SourceDir)] <> '\') and (SourceDir[Length(SourceDir)] <> '/') then
     AddStr(SourceDir, {$IFDEF FPC}DirectorySeparator{$ELSE}'\'{$ENDIF});
 {$IFNDEF UNIX}

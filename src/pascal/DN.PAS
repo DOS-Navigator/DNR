@@ -1021,6 +1021,7 @@ end;
 begin
 {$IF DEFINED(MSWINDOWS) OR DEFINED(UNIX)}
   DispatchInterface; { returns only when the terminal interface is wanted }
+  if GetEnv('DN') = '' then SourceDir := PlatSettingsDir(SourceDir);
   GetDir(0, StartedIn);
   if Length(StartedIn) > 240 then StartedIn := '';
   if (StartedIn <> '') and not (StartedIn[Length(StartedIn)] in ['\', '/']) then StartedIn := StartedIn + DirectorySeparator;

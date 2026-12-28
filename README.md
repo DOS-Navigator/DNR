@@ -20,6 +20,9 @@ One file is two programs: `dn` is the classic terminal interface and `dn --gui` 
   - Two panels, viewer, editor, preview, file search, trash and command output, all usable from the keyboard alone. **F1** lists every key and **Ctrl+P** finds any command by name.
   - Four themes, sharp at any display scaling. Fonts are embedded and drawing is done in software, so it looks the same everywhere and needs no GPU, toolkit or installed font.
   - Windows, X11 (and Wayland through XWayland) and macOS.
+- **Several things at once** in both interfaces: files, documents, mail, music and terminals stay open, alone or side by side, and are there again when `dn` starts the next time, see [below](#several-things-at-once).
+- **A terminal** in both interfaces: your own shell, one key away from the panels, see [below](#a-terminal).
+- **Every alphabet** in both interfaces, in names, in texts and while typing, see [below](#alphabets).
 - **Search, tags and metadata** in both interfaces, with fd and ExifTool built in and tags in TMSU's format, see [below](#search-tags-and-metadata).
 - **Web pages** as text in both interfaces, with ELinks built in, see [below](#web-pages).
 - **Mail** in both interfaces: read, search, answer and send with files, with Himalaya built in, see [below](#mail).
@@ -136,6 +139,44 @@ dn --licenses               Licences of everything that is built in
 ```
 
 The command line only starts the program. Working with files is what the two interfaces are for.
+
+### Several things at once
+
+What you open stays open until you close it. In the window these are pages, in the terminal interface they are windows of the desktop.
+
+| | Window (`dn --gui`) | Terminal interface |
+| :--- | :--- | :--- |
+| List of all, to choose or close one | Alt+0 | Alt-0 |
+| The next, the one before | Ctrl+Tab, Ctrl+Shift+Tab | Alt-Tab, Ctrl-Tab |
+| Two beside each other | Alt+Z | Alt-Z makes a window smaller or larger, Ctrl-F5 moves it, Window > Tile arranges all |
+| Close | Ctrl+W | Ctrl-F4 |
+
+- `dn` opens the next time with what was open: files, documents, tables, pictures, web pages, mail and terminals. In the terminal interface **Autosave Desktop** in the start-up options switches this off.
+- Text that is not saved is asked about before `dn` ends.
+- The terminal interface keeps its settings beside the program. Where that folder cannot be written it takes the usual one for settings: `%APPDATA%\DNR`, `~/Library/Application Support/DNR` or `~/.config/dnr`.
+
+### A terminal
+
+**Alt+J** leads to a terminal in the folder of the panel, and from there back to the panels. What runs in it goes on meanwhile. **Alt+Shift+J** opens another one.
+
+It understands what xterm does: 24-bit colours, the mouse, pasting in one piece, and programs that use the whole screen. Almost every key belongs to the shell. `dn` keeps those of the table above, and:
+
+| | Key |
+| :--- | :--- |
+| Show what has scrolled away, up to 10,000 lines | Shift with Page Up, Page Down, Home and End, or the wheel |
+| Choose text | the mouse; two clicks take a word. With Shift also where a program has the mouse |
+| Copy, paste | Ctrl+Shift+C and Ctrl+Shift+V in the window; Ctrl-Ins and Shift-Ins in the terminal interface |
+
+The shell is PowerShell or the command prompt on Windows and your login shell elsewhere. The variable `DNR_SHELL`, or a line `shell=` in `gui.ini`, names another one. Windows needs version 10 from October 2018 or later for this.
+
+### Alphabets
+
+Names of files, texts, mail, documents and what you type can be in any alphabet: Latin with all its accents, Greek, Cyrillic, Hebrew, Arabic, Persian, Hindi, Tamil, Thai, Georgian, Chinese, Japanese, Korean and the others, also mixed.
+
+- The window joins the letters of Arabic and Persian, runs lines from right to left where they should, and composes the signs of Hindi, Tamil or Thai, with [harfrust](https://github.com/harfbuzz/harfrust). It has letters for Latin, Greek and Cyrillic inside; those of other alphabets come from the fonts of your system.
+- In the terminal interface each letter has its cell. Joining them and turning the order is the work of the terminal: Windows Terminal, Konsole, mlterm and others do some of it, many do not.
+- A text file in UTF-8 is read and written as UTF-8, and one in an old Russian code page stays in that. The search finds words without regard to capitals in Latin, Greek and Cyrillic.
+- The main direction of a line is always from left to right. Emoji have one colour. System fonts with PostScript outlines (most `.otf` files) are not used.
 
 ### Search, tags and metadata
 
@@ -302,7 +343,6 @@ Word and PowerPoint files become pages and have the keys of [PDF documents](#pdf
 - A text of more than 6 MB is shown without this. Typing never waits for the colours.
 - Perl, Scala and Haskell are not among the languages. The window still colours a few others, such as Perl, in a simple way.
 - The editor in the terminal holds lines of 254 letters and up to 25,000 of them. It asks before it breaks a longer line that you changed, and does not open a longer file.
-- The editor in the terminal shows a text in the letters of one code page, so words in UTF-8 that are not English look wrong there. The one in the window shows them right.
 
 ---
 

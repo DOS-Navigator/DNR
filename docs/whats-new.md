@@ -1,13 +1,10 @@
 ### What is new
 
-- **`dn` no longer writes programs to the disk.** Version 1.52 unpacked fd, TMSU, ExifTool, ELinks and Himalaya into a cache folder before it could use them. Now they run inside `dn`. You can delete what 1.52 left: `%LOCALAPPDATA%\DNR` on Windows, `~/Library/Caches/dnr` on macOS, `~/.cache/dnr` elsewhere.
-- Messages with a web page inside are no longer written to a temporary file to show them.
-- **Tags** are now handled by code of `dn` itself. It uses the same database as TMSU, so existing tags stay, and TMSU works beside it.
-- **ELinks** is the same program on every system now, and looks and works the same everywhere. Very long pages take longer to load than before.
-- ExifTool on Windows is the same as elsewhere now. It no longer has some extra modules, which read compressed metadata in a few rare formats.
-- **Macs with Apple silicon:** version 1.52 read the size and the date of every file wrongly there. Text files opened read-only, copies lost their date, and the built-in programs did not start. If you copied or moved files between disks with it, their dates may be wrong. The contents came out right when we tested that.
-- The terminal interface no longer hangs in a folder whose path has more than 80 characters.
-- Documents, web pages and mail open also when the home folder does not exist.
-- On Windows two copies of `dn` wait in the background while it is open, so that tools start at once. They end with it.
+- **Several things stay open.** Files, documents, tables, pictures, web pages, mail, music and terminals no longer replace each other. In the window they are pages, in the terminal interface windows. **Alt+0** lists them, **Alt+Z** puts two side by side in the window, and they are there again when `dn` starts the next time.
+- **A terminal.** **Alt+J** leads to your own shell in the folder of the panel, and back. What runs in it goes on meanwhile. Programs that use the whole screen, the mouse and 24-bit colours work in it.
+- **Every alphabet.** Names, texts and what you type can be Greek, Persian, Hebrew, Hindi, Thai, Chinese and so on, also mixed, in both interfaces. The window joins letters and runs lines from right to left where they should. In the terminal interface that part is up to your terminal.
+- The terminal interface shows names on Windows that it replaced with question marks before, and edits UTF-8 as UTF-8.
+- In the terminal interface **Alt-J** no longer justifies a paragraph in the editor; Ctrl-B J still does.
+- The menu entries for serial links and dialling are gone. They did nothing any more.
 
-Not tried on real hardware: sound on macOS and FreeBSD.
+Known limits: a line always begins at the left, emoji have one colour, and terminals need Windows 10 from October 2018 or later.
