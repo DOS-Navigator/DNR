@@ -275,6 +275,30 @@ One line says it all: `Dentist tomorrow 14:00-15:00 @Main street` is an appointm
 - **Passwords** are in the password store of the system, as with mail. Connections are encrypted and certificates are checked.
 - Enter on an .ics or .vcf file in the panels adds what is in it, for example an invitation from a letter.
 
+### Search everything
+
+![Files, documents and notes with the word, and where it stands in them](docs/images/gui-search.png)
+
+**Shift+F7** opens one box that finds files by their names and by the words in them, and your appointments, tasks, contacts, notes and mail. Results come while you type, and beside the list you see the places with the words. The keys are the same in the terminal and in the window:
+
+| | Key |
+| :--- | :--- |
+| All, documents, day, mail, pictures, music, programs, folders | Tab |
+| Open at the words | Enter |
+| View, edit | F3, F4 |
+| Show it in its folder | F9 |
+| The folders that are looked through | Alt+F1 |
+
+`"two words"` finds exactly these together and `-word` leaves out what has it. `type:pdf`, `in:letters`, `newer:7d`, `older:2026-01-31` and `size:+2M` narrow it down. Capitals and accents do not matter.
+
+- **Nothing is read before you choose a folder.** The first time `dn` asks where to look. It then reads the files there once, keeps an index of their words, and later reads only what has changed while the search is open.
+- **The index stays on this computer:** in `%LOCALAPPDATA%\DNR` on Windows, `~/.local/share/dnr` on Linux and FreeBSD, and the folder with the settings on macOS. `DNR_SEEK` chooses another place. It holds the words of your files, so treat it like them. A folder that you take off is removed from it.
+- **It reads** text and programs in old and new encodings, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, web pages, letters (.eml and Maildir), PDF, and the titles of songs. Of other files it finds the name.
+- **Left out** are hidden files and what git ignores. Files that are only in the cloud are not downloaded: their names are found. Scanned pages are pictures, so their words are not found.
+- **Mail** is looked for on its server, for accounts whose password `dn` knows. Those letters are not in the index.
+
+**Alt+F7** still finds files by name anywhere, without an index.
+
 ### PDF documents
 
 ![A PDF in the reader](docs/images/gui-pdf.png)

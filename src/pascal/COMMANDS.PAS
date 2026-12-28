@@ -595,6 +595,7 @@ CONST
   { Keys of MAILVIEW.PAS, PDFVIEW.PAS, SHEETVW.PAS, PICVIEW.PAS and MUSVIEW.PAS that can be clicked in the bottom line }
   cmMailKeys        = 11130;
   cmMailF2          = 11132;
+  cmMailF3          = 11133;
   cmMailF4          = 11134;
   cmMailF5          = 11135;
   cmMailF6          = 11136;
@@ -630,6 +631,7 @@ CONST
     cmRenameMany      = 11175;
     cmConnect         = 11176;
   cmDay             = 11177;
+  cmSeek            = 11179;
   cmDayFile         = 11178;            { InfoPtr: the name of a file. Is it one for the calendar? }
   cmPanelHere       = 11170;            { asks whether this panel is still there }
 

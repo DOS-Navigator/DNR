@@ -141,7 +141,7 @@ uses
 
   CmdLine, ArcView, Archiver, UUcode, DiskImg, DiskInfo,
   FileCopy, DnUtil
-  {$IFNDEF CPUI8086}, TagMeta, MailView, PdfView, PicView, MusView, FileJob, SpotDrv {$ENDIF}
+  {$IFNDEF CPUI8086}, TagMeta, MailView, PdfView, PicView, MusView, SeekView, FileJob, SpotDrv {$ENDIF}
   {DNApp, Startup, Memory, FileCopy, DnMessages, Menus, DiskInfo, Validate,
   Dialogs, Commands, HistList, Tree, FBB, RStrings, UUCode, Swe,
   ArcView, CmdLine, Histries, Archiver, Gauges, Gauge, FileFind, FlPanel,
@@ -1770,6 +1770,7 @@ begin
               cmMailFiles: begin CM_MailFiles(@Self); CE end;
               cmPdfJoin: begin CM_PdfJoin(@Self); CE end;
               cmMusic: begin CM_Music(@Self); CE end;
+              cmSeek: begin CM_Seek(@Self); CE end;
 {$ENDIF}
               cmPanelLongCopy: begin CM_LongCopy(@Self); CE end;
               cmEnableView: begin ViewEnabled := On; SendLocated; end;

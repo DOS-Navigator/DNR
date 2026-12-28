@@ -121,7 +121,10 @@ type
     Listing: TProc;
     Build: TProc;                        { Himalaya, writing out a message }
     Secret: TSecret;
+    No: Integer;                         { more than one can be at work, each with files of its own }
     TempNo: Integer;
+    GoBox, GoId: AnsiString;             { a message that is to be shown once the mailboxes are known }
+    procedure GoNow;
     procedure Push(Job: TMailJob; const Line, Arg, Note: AnsiString; const Temp: AnsiString = '');
     procedure Pop;
     procedure Answer(J: TJson);
@@ -134,6 +137,7 @@ type
     function  ListLine: AnsiString;
     procedure List;
     procedure Leave_;                    { what is under way for the list or a message no longer matters }
+    function  SessionFile: AnsiString;
     function  Temp(const Ext: AnsiString): AnsiString;
     function  Ids(const L: TStrings_): AnsiString;
     procedure DropRows(const L: TStrings_);
@@ -183,6 +187,8 @@ type
     function  HasMore: Boolean;
     procedure Find(const S: AnsiString);
     procedure Read(const Id: AnsiString);
+    { This message, wherever it is }
+    procedure Show_(const Account, ABox, AId: AnsiString);
     procedure Layout(Cols: Integer);     { Msg into Page }
     procedure SetFlag(const L: TStrings_; const Flag: AnsiString; On_: Boolean);
     procedure Move(const L: TStrings_; ToBox: Integer);
@@ -876,10 +882,14 @@ begin
   Result := Result + '"';
 end;
 
+var
+  Mails: Integer = 0;
+
 constructor TMail.Create;
 begin
   inherited Create;
   Secret := TSecret.Create;
+  Inc(Mails); No := Mails;
   Acc := -1; Box := -1;
 end;
 
@@ -1030,7 +1040,7 @@ end;
 function TMail.Temp(const Ext: AnsiString): AnsiString;
 begin
   Inc(TempNo);
-  Result := JoinPath(MailDir_, 'tmp-' + IntToStr(GetProcessID) + '-' + IntToStr(TempNo) + Ext);
+  Result := JoinPath(MailDir_, 'tmp-' + IntToStr(GetProcessID) + '-' + IntToStr(No) + '-' + IntToStr(TempNo) + Ext);
 end;
 
 { A temporary file, or a folder with files }
@@ -1072,9 +1082,9 @@ begin
   Push(mjBoxes, 'mailbox list --counts', '', '');
 end;
 
-function SessionFile: AnsiString;
+function TMail.SessionFile: AnsiString;
 begin
-  Result := JoinPath(MailDir_, 'tmp-' + IntToStr(GetProcessID) + '-session.toml');
+  Result := JoinPath(MailDir_, 'tmp-' + IntToStr(GetProcessID) + '-' + IntToStr(No) + '-session.toml');
 end;
 
 procedure TMail.Close;
@@ -1465,6 +1475,7 @@ begin
         if N >= 0 then Box := N
         else if Boxes <> nil then OpenBox(0)
         else Error := 'This account has no mailboxes';
+        if GoId <> '' then GoNow;
         Exit;
       end;
     mjList, mjMore: Pages(J, W.Job = mjList);
@@ -1722,6 +1733,33 @@ begin
   Query := Trim(S);
   Rows := nil; Total := 0; Next_ := '';
   List;
+end;
+
+procedure TMail.GoNow;
+var
+  I: Integer;
+  Id: AnsiString;
+begin
+  Id := GoId; GoId := '';
+  for I := 0 to High(Boxes) do
+    if Boxes[I].Id = GoBox then
+    begin
+      if I <> Box then OpenBox(I);
+      Read(Id);
+      Exit;
+    end;
+end;
+
+procedure TMail.Show_(const Account, ABox, AId: AnsiString);
+var
+  I: Integer;
+begin
+  GoBox := ABox; GoId := AId;
+  if (Acc >= 0) and (Accounts[Acc].Id = Account) then begin if Boxes <> nil then GoNow; Exit end;
+  { one that is not open yet is opened by whoever shows it, and then this is remembered }
+  if Acc < 0 then Exit;
+  for I := 0 to High(Accounts) do if Accounts[I].Id = Account then begin Open(I); Exit end;
+  GoId := '';
 end;
 
 procedure TMail.Read(const Id: AnsiString);

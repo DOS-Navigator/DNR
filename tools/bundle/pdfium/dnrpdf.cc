@@ -1467,18 +1467,8 @@ bool next_line(string* line) {
   }
 }
 
-int engine_main() {
-  // Free Pascal turns a crash into a message; here it just ends the process
-  signal(SIGFPE, SIG_DFL);
-  signal(SIGSEGV, SIG_DFL);
-  signal(SIGILL, SIG_DFL);
-#ifdef SIGBUS
-  signal(SIGBUS, SIG_DFL);
-#endif
-  dnr_tool_run();  // which only comes back when dn did not start itself for a tool
+void start_pdfium() {
 #ifdef _WIN32
-  _setmode(0, _O_BINARY);
-  _setmode(1, _O_BINARY);
   // PDFium asks the C library of Windows for small letters, which has only those of ASCII before this
   setlocale(LC_CTYPE, "");
 #endif
@@ -1491,6 +1481,22 @@ int engine_main() {
   config.m_pUserFontPaths = kFonts;
 #endif
   FPDF_InitLibraryWithConfig(&config);
+}
+
+int engine_main() {
+  // Free Pascal turns a crash into a message; here it just ends the process
+  signal(SIGFPE, SIG_DFL);
+  signal(SIGSEGV, SIG_DFL);
+  signal(SIGILL, SIG_DFL);
+#ifdef SIGBUS
+  signal(SIGBUS, SIG_DFL);
+#endif
+  dnr_tool_run();  // which only comes back when dn did not start itself for a tool
+#ifdef _WIN32
+  _setmode(0, _O_BINARY);
+  _setmode(1, _O_BINARY);
+#endif
+  start_pdfium();
   string line;
   while (next_line(&line)) {
     if (line.empty()) continue;
@@ -1552,6 +1558,32 @@ int deep_main() {
 
 // dn is a Pascal program and brings no C library, so the one linked in here is
 // started first. This never returns.
+// For the search, see office/src/seek.rs: the text of all pages, one after the other. 0: it cannot be read
+extern "C" int dnr_pdf_words(const uint8_t* data, size_t size, void (*give)(void*, const unsigned short*, int), void* to) {
+  static bool started = false;
+  if (!started) start_pdfium();
+  started = true;
+  FPDF_DOCUMENT d = FPDF_LoadMemDocument64(data, size, nullptr);
+  if (!d) return 0;
+  vector<unsigned short> text;
+  for (int i = 0, n = FPDF_GetPageCount(d); i < n && i < 5000; i++) {
+    FPDF_PAGE p = FPDF_LoadPage(d, i);
+    if (!p) continue;
+    if (FPDF_TEXTPAGE t = FPDFText_LoadPage(p)) {
+      int count = FPDFText_CountChars(t);
+      if (count > 0) {
+        text.assign(count + 1, 0);
+        int got = FPDFText_GetText(t, 0, count, text.data());
+        if (got > 1) give(to, text.data(), got - 1);
+      }
+      FPDFText_ClosePage(t);
+    }
+    FPDF_ClosePage(p);
+  }
+  FPDF_CloseDocument(d);
+  return 1;
+}
+
 extern "C" {
 #if defined(_WIN32)
 // usually in the start code of programs, which is not used here

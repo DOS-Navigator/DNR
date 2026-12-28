@@ -44,6 +44,7 @@ begin
     scPics: if Pict <> nil then Result := Pict.Name;
     scMusic: Result := 'Music';
     scDay: Result := 'Your day';
+    scSeek: Result := 'Search';
     scTerm:
       begin
         if Tm <> nil then Result := Trim(Tm.Title);
@@ -82,6 +83,7 @@ begin
     scMusic: Result := KindIcon(kAudio);
     scPanels: Result := icFolder;
     scDay: Result := icCalendar;
+    scSeek: Result := icSearch;
   else Result := icDoc;
   end;
 end;
@@ -307,6 +309,7 @@ begin
     scPics: PxLeave(0);
     scMusic: CloseMusic;
     scDay: CloseDay;
+    scSeek: CloseSeek;
     scTerm:
       if Pt.Working then Confirm(cfTermEnd, 'End what runs in this terminal?', [StillRuns], ['End it', 'Keep it'], True)
       else CloseTerm;
@@ -539,6 +542,7 @@ begin
     scPics: DrawPicture;
     scMusic: DrawMusic;
     scDay: DrawDay;
+    scSeek: DrawSeek;
     scTerm: DrawTerm;
   end;
   InFront := True;
@@ -682,7 +686,7 @@ begin
   Result := ((Job <> nil) and (Job.State <> jsAsk)) or FindOn or (Sh <> nil) or
             (Lanes[tlTmsu].Q <> nil) or (Lanes[tlExif].Q <> nil) or (PvAsk <> 0) or
             CodeBusy or (PvPdfAt <> 0) or ((PvPdf <> nil) and (PvBook = nil)) or ((Mu <> nil) and not Mu.Settled) or (MsNew <> nil) or
-            ((Agd <> nil) and Agd.Working) or
+            ((Agd <> nil) and Agd.Working) or ((Sk <> nil) and (KindOpen([scSeek]) >= 0) and Sk.Working) or
             ((Ml <> nil) and (Ml.Busy or (MlStart and (Ov = ovNone) and (KindOpen([scMail]) >= 0))));
   if not Result then for I := 0 to High(Pages) do if PageAt(I).Loading then Exit(True);
   if not Result and Beside then Result := Pages[IndexOf(Panes[1 - PaneNow])].CodeWaits;
@@ -713,6 +717,7 @@ var
       1: MailTick;
       2: MusicTick;
       3: DayTick;
+      4: SeekTick;
     end;
     Result := (Ov = ovNone) or (Pages[PgNow] = Here);
     if not Result then begin GoPage(PgNow); Exit end;
@@ -757,6 +762,11 @@ begin
     { reminders come also when nobody has opened the calendar }
     DyLook := 0;
     if DayHere and (ToolPath(tlDay) <> '') then Agd := TDay.Create;
+  end;
+  if Sk <> nil then
+  begin
+    I := KindOpen([scSeek]);
+    if (I < 0) or (I = PgNow) or (Ov <> ovNone) then SeekTick else if not Visit_(I, 4) then Exit;
   end;
   LaneTick;
   GuardTexts;
@@ -918,10 +928,11 @@ begin
     scWeb: K := 'web';
     scMail: K := 'mail';
     scDay: K := 'day';
+    scSeek: K := 'search';
     scTerm: K := 'terminal';
   else Exit;
   end;
-  if (A.Where_ = '') and not (A.Screen in [scMail, scDay]) or (AwayOf(A.Where_) <> '') then Exit;
+  if (A.Where_ = '') and not (A.Screen in [scMail, scDay, scSeek]) or (AwayOf(A.Where_) <> '') then Exit;
   Result := K + '|' + IntToStr(N) + '|' + A.Where_;
 end;
 
@@ -939,7 +950,7 @@ begin
     J := Pos('|', X); N := StrToIntDef(Copy(X, 1, J - 1), 0); F := Copy(X, J + 1, MaxInt);
     SetLength(At_, Length(At_) + 1);
     At_[High(At_)] := nil;
-    if (K <> 'web') and (K <> 'mail') and (K <> 'day') and not Exists(F) then Continue;
+    if (K <> 'web') and (K <> 'mail') and (K <> 'day') and (K <> 'search') and not Exists(F) then Continue;
     TakePage(0);
     Was := Length(Pages);
     case K of
@@ -955,6 +966,7 @@ begin
       'web': if ToolPath(tlWeb) <> '' then WebGo(F, -1);
       'mail': OpenMail;
       'day': OpenDay;
+      'search': OpenSeek;
       'terminal': OpenTerm(F);
     end;
     Ov := ovNone;

@@ -420,6 +420,11 @@ begin
   case PrKind of
     prDayNew: Agd.New(X);
     prDayFind: Agd.Look(X);
+    prSeekDir:
+      begin
+        Dst := FullPath(X, P[Act].Path);
+        if (Trim(X) = '') or not DirExists_(Dst) then Bad('There is no such folder.') else Sk.Add(Dst);
+      end;
     prCopy, prMove:
       begin
         Src := JobSrcs;
@@ -775,8 +780,15 @@ const
     ('Alt+Up', 'Choose the next larger piece'), ('Alt+Down', 'And back to the smaller one'),
     ('Ctrl+/', 'Lines into a comment, and back'), ('Tab  Shift+Tab', 'Move chosen lines right, left'),
     ('F2', 'Save'), ('Esc', 'Close'));
-  Days: array[0..12] of array[0..1] of AnsiString = (
-    ('Tab  Shift+Tab', 'Today, calendar, tasks, people, notes'), ('Ctrl+N', 'Something new, in one line'),
+  Seeks: array[0..11] of array[0..1] of AnsiString = (
+    ('Type', 'Words, or a part of a name'), ('"two words"', 'Exactly these together'),
+    ('-word', 'Without this one'), ('type:pdf  in:folder', 'Only these files, only there'),
+    ('newer:7d  older:', 'Days, or 2026-01-31'), ('size:+2M', 'Bigger than that; size:-10k smaller'),
+    ('Tab  Shift+Tab', 'All, documents, mail, pictures ...'), ('Enter', 'Open it, at the words'),
+    ('F3  F4', 'View, edit'), ('F9', 'Show it in its folder'),
+    ('Alt+F1', 'The folders that are looked through'), ('Esc', 'Empty the box; close'));
+  Days: array[0..14] of array[0..1] of AnsiString = (
+    ('Tab  Shift+Tab', 'Today, calendar, tasks, people, notes'), ('Alt+F1', 'Accounts on servers'), ('Ctrl+R', 'Synchronise now'), ('Ctrl+N', 'Something new, in one line'),
     ('Enter', 'Change it, or open the note'), ('Space', 'The task is done, or not'),
     ('Type any letters', 'Look for them in the list'), ('F8', 'Delete'),
     ('Ctrl+Z', 'Take it back'), ('F9', 'The note of the day'),
@@ -888,6 +900,16 @@ var
     Inc(Y, D(14));
   end;
 
+  procedure Seeks_;
+  var
+    N: Integer;
+  begin
+    Fit_(Length(Seeks));
+    Title('In the search');
+    for N := 0 to High(Seeks) do Row(KeyName(Seeks[N][0]), Seeks[N][1]);
+    Inc(Y, D(14));
+  end;
+
   procedure Songs_;
   var
     N: Integer;
@@ -921,6 +943,7 @@ begin
   if Screen = scPics then Pics_;
   if Screen = scMusic then Songs_;
   if Screen = scDay then Days_;
+  if Screen = scSeek then Seeks_;
   if Screen in [scView, scEdit] then Prog_;
   Title('Moving around');
   for I := 0 to High(Basic) do Row(Basic[I][0], Basic[I][1]);
@@ -942,6 +965,7 @@ begin
   if Screen <> scPics then Pics_;
   if Screen <> scMusic then Songs_;
   if Screen <> scDay then Days_;
+  if Screen <> scSeek then Seeks_;
   if not (Screen in [scView, scEdit]) then Prog_;
   if Y > MaxY then MaxY := Y;
   { never scroll past the end }

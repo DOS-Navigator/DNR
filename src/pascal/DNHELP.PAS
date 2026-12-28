@@ -54,6 +54,7 @@ const
   hcRenameMany           = 48092;
   hcPlaces               = 48093;
 hcDay                  = 48094;
+hcSeek                 = 48095;
   hcDBSearch             = 16574;
   hcDBView               = 48048;
   hcDeleteFiles          = 25;

@@ -32,7 +32,7 @@ Every action has a key, and the function keys are the ones DOS Navigator always 
 | Ctrl+L | Type a path | Ctrl+T | Run a command here |
 | Ctrl+E | Open a web page | F11 | Mail |
 | Ctrl+F11 | Music | Shift+F11, Ctrl+Shift+F11 | Play or pause, next song |
-| Alt+F11 | Your day | | |
+| Alt+F11 | Your day | Shift+F7, Ctrl+Shift+F | Search everything |
 | Shift+F1, Shift+F2 | Pack, unpack | Ctrl+Z | Take back copying, moving, renaming |
 | Ctrl+F2 | Rename many | Ctrl+P | Find a command |
 | F2, F3, F4 | Rename, view, edit | F1 | Every key |
@@ -123,6 +123,22 @@ While you write, **F9** or **Ctrl+Enter** sends, **F5** attaches a file and **F2
 | Arrows, Page Up, Page Down, Home | Days, months, today | Ctrl+R | Synchronise now |
 
 A reminder appears in the corner of the window, over whatever is open. **Alt+F11** goes to it and **Esc** puts it away. The [README](../README.md#your-day) tells what can be typed, where the files are and which servers work.
+
+## Search everything
+
+![The search with its results and the places with the words](images/gui-search.png)
+
+**Shift+F7** finds files by their names and by the words in them, documents, appointments, tasks, contacts, notes and mail. The first time, choose the folders with **Space**; nothing is read before that.
+
+| Key | Action | Key | Action |
+| :--- | :--- | :--- | :--- |
+| Letters | What to look for | Tab, Shift+Tab | Next, previous kind |
+| Up, Down, Page Up, Page Down | Choose a result | Enter | Open it at the words |
+| F3, F4 | View, edit | F9 | Show it in its folder |
+| Alt+F1 | The folders | Ctrl+N | Another folder |
+| Ctrl+R | Read what has changed now | Esc | Empty the box, then close |
+
+The [README](../README.md#search-everything) tells what can be typed, what is read and where the index is.
 
 ## PDF documents
 
@@ -259,6 +275,8 @@ The sources are in `src/pascal/gui`, in plain Free Pascal.
 | `dngfs.pas`, `dngjob.pas` | Files, trash, copy and move |
 | `dngtool.pas`, `dngmeta.inc`, `dngweb.inc` | Running fd, the tags, ExifTool and ELinks, and the dialogs for them. `../TAGMETA.PAS` has those of the terminal interface |
 | `dngmail.pas`, `dngmbox.inc` | Accounts, passwords and messages through Himalaya, and the screens for them. `../MAILVIEW.PAS` has those of the terminal interface |
+| `dngday.pas`, `dngsync.pas`, `dngdays.inc` | Your day and its accounts, and the screen for them. `../DAYVIEW.PAS` has that of the terminal interface |
+| `dngseek.pas`, `dngseeks.inc` | The search, and the screen for it. `../SEEKVIEW.PAS` has that of the terminal interface |
 | `dngpdf.pas`, `dngpages.inc` | PDF documents through PDFium, and the screens for them. `../PDFVIEW.PAS` has those of the terminal interface |
 | `dngsheet.pas`, `dngsheets.inc` | A workbook, and the screen for it. `../SHEETVW.PAS` has that of the terminal interface |
 | `dngcli.pas` | The command line |

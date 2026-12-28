@@ -26,6 +26,9 @@ procedure CM_MailFiles(AFP: Pointer);
 { A new message to this address, UTF-8. MailNews: how many are not read yet }
 procedure CM_MailTo(const Addr: AnsiString);
 function  MailNews: Integer;
+{ This letter, found by SEEKVIEW.PAS. MailOpen: the mail that is open, or nil }
+procedure CM_MailShow(const Account, Box, Id: AnsiString);
+function  MailOpen: TMail;
 { Goes on with a letter that was not sent when dn ended }
 procedure MailLost(const L: TLost);
 
@@ -2091,6 +2094,19 @@ function MailNews: Integer;
 begin
   Result := 0;
   if (Ml <> nil) and (Ml.Boxes <> nil) then Result := Ml.Boxes[Ml.Box].Unread;
+end;
+
+procedure CM_MailShow(const Account, Box, Id: AnsiString);
+begin
+  if not Here_ then Exit;
+  if (Ml = nil) or (Ml.Acc < 0) then LastAcc := Account;
+  Run_(nil, nil);
+  if Ml <> nil then begin U8On; Ml.Show_(Account, Box, Id); U8Off end;
+end;
+
+function MailOpen: TMail;
+begin
+  Result := Ml;
 end;
 
 procedure CM_MailFiles(AFP: Pointer);
