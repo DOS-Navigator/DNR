@@ -123,6 +123,19 @@ type
   PByteArray = ^TByteArray;
   TByteArray = array[0..{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}$FFFFFF{$ELSE}32767{$ENDIF}] of Byte;
 
+{ One cell of the screen: a character and its colours, as a PC had them. Above these 16 bits there
+  is place for what a PC did not have: Ext is a number that DNPLAT.PAS gives for any other
+  character, or for other colours. Then Lo is the nearest character. Ext 0: there is nothing else. }
+{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
+  TCell = LongWord;
+  CellRec = record Lo, Hi: Byte; Ext: Word end;
+{$ELSE}
+  TCell = Word;
+  CellRec = WordRec;
+{$ENDIF}
+  PCellArray = ^TCellArray;
+  TCellArray = array[0..{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}$FFFFFF{$ELSE}16383{$ENDIF}] of TCell;
+
   PWordArray = ^TWordArray;
   TWordArray = array[0..{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}$FFFFFF{$ELSE}16383{$ENDIF}] of Word;
 

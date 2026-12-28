@@ -1108,7 +1108,7 @@ end;
 
 procedure TDiskFixer.Draw;
 var
-  B: Array[0..255*9] of Word;
+  B: Array[0..255*9] of TCell;
   C, C2, C3, C4: Byte;
   I, J, K, M: Integer;
   L: LongInt;
@@ -1116,10 +1116,10 @@ var
 
 procedure MoveStr(var B; const S: String; C: Byte);
 var
-  PB: PWordArray;
+  PB: PCellArray;
   Idx, Bx: Integer;
 begin
-  PB := PWordArray(@B);
+  PB := PCellArray(@B);
   Bx := 0;
   for Idx := 1 to Length(S) do
     if S[Idx] = #9 then

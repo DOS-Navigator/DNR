@@ -986,7 +986,7 @@ begin
   if AFlags and psShowTime <> 0 then Inc(X, 6);
   if AFlags and psShowDir <> 0 then
    begin
-    MoveStr(TWordArray(B)[X], P^.Owner^, C);
+    MoveStr(TCellArray(B)[X], P^.Owner^, C);
     Inc(X, 80);
    end;
 end;
@@ -997,7 +997,7 @@ procedure TFindDrive.GetEmpty;
 begin
   C := C and $0FFF;
   inherited GetEmpty(B, C, AFlags);
-  TWordArray(B)[12] := (TWordArray(B)[12] and $F000) or C;
+  TCellArray(B)[12] := (TCellArray(B)[12] and $F000) or C;
 end;
 
 procedure TFindDrive.ChangeUp;

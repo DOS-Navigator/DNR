@@ -216,7 +216,7 @@ end;
 procedure TStarSkySaver.Draw;
  var B: TDrawBuffer;
      I,K: Integer;
-     W: Word;
+     W: TCell;
 begin
  MoveChar(B, ' ', $07, Size.X);
  WriteLine(0,0,Size.X,Size.Y,B);
@@ -230,7 +230,8 @@ begin
 end;
 
 procedure TStarSkySaver.Update;
- var W,I,J,K: Word;
+ var W: TCell;
+     I,J,K: Word;
      M: LongInt;
      Hour, Min, Sec, Sec100: Word;
      P: TPoint;
@@ -273,7 +274,7 @@ constructor TProjector.Init;
  var R: TRect;
      I, J: Integer;
 begin
-  I := ScreenHeight * ScreenWidth * 2;
+  I := ScreenHeight * ScreenWidth * SizeOf(TCell);
   if MaxAvail < I then Fail;
   Randomize;
   Application^.GetExtent(R);
@@ -295,7 +296,7 @@ procedure TProjector.Draw;
             ((L:-1;R:0),(L:-1;R:0),(L:1;R:1),(L:2;R:2),(L:3;R:3),(L:3;R:3),(L:2;R:2),(L:1;R:1)),
             ((L:-1;R:0),(L:-1;R:0),(L:1;R:0),(L:2;R:1),(L:3;R:2),(L:2;R:1),(L:1;R:0),(L:-1;R:0))
             );
- var B: Array[-20..200] of Word;
+ var B: Array[-20..200] of TCell;
      I,K,L: Integer;
      W: Word;
 begin
@@ -306,10 +307,10 @@ begin
    L := I - Center.Y;
    if (L >= -3) and (L <= 4) and (RR[Radius][L].L >= 0) then
     begin
-      Move(PWordArray(Screen)^[I*ScreenWidth + 1 + Center.X
+      Move(PCellArray(Screen)^[I*ScreenWidth + 1 + Center.X
                                - RR[Radius][L].L*K], B[1 + Center.X
                                - RR[Radius][L].L*K],
-                               (RR[Radius][L].L + RR[Radius][L].R)*2*K);
+                               (RR[Radius][L].L + RR[Radius][L].R)*SizeOf(TCell)*K);
     end;
    WriteLine(0,I,Size.X,1,B[0]);
   end;
@@ -384,9 +385,9 @@ begin
     If I <> Y
       then WriteLine( 0, I, Size.X, 1, BB )
       else begin
-        Move( BB, B, Size.X * 2 );
+        Move( BB, B, Size.X * SizeOf(TCell) );
         MoveStr( B[ X ], SStr( dH, 2, '0' ) + ':' + SStr( dM, 2, '0' ), 7 );
-        WordRec( B[ X + 2 ] ).Hi := $87;
+        CellRec( B[ X + 2 ] ).Hi := $87;
         WriteLine( 0, I, Size.X, 1, B );
       end
 end;
@@ -419,7 +420,7 @@ begin
         DDY := 3 + Random(10);
       end;
     MoveStr( B[ 0 ], SStr( dH, 2, '0' ) + ':' + SStr( dM, 2, '0' ), 7 );
-    WordRec( B[ 2 ] ).Hi := $87;
+    CellRec( B[ 2 ] ).Hi := $87;
     WriteLine( X, Y, 5, 1, B );
   end;
   if not StdMouse then HideMouse;

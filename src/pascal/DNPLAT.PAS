@@ -41,8 +41,8 @@ type
     X, Y: Integer;
   end;
 
-  PPlatWordArray = ^TPlatWordArray;
-  TPlatWordArray = array[0..65535] of Word;
+  PPlatCells = ^TPlatCells;
+  TPlatCells = array[0..$FFFFFF] of LongWord;      { as TCell in OBJECTS.PAS }
 
 var
   PlatUseCP866: Boolean = False;
@@ -53,12 +53,32 @@ var
 
 const
   PlatPicAttr = $07;
+  PlatNoColour = $FFFFFFFF;             { those of the cell }
+  platBold = 1; platDim = 2; platItalic = 4; platUnder = 8; platStrike = 16;
+
+var
+  PlatLooksLost: Boolean = False;       { there were too many: forget them all, and draw everything again }
+
+{ A number for Ext of a cell: this character, with marks, and these colours, $RRGGBB. Wide: it takes
+  two cells, and the second one has the next number. 0: there is no more room, see PlatLooksLost }
+function  PlatLook(const Text: ShortString; Fg, Bg: LongWord; Style: Byte; Wide: Boolean): Word;
+procedure PlatForgetLooks;
+{ Bytes from 128 on at the beginning of P are UTF-8, and not of the code page. Bytes: how many }
+function  PlatIsUtf8(P: PChar; Len: LongInt; out Bytes: LongInt): Boolean;
+function  PlatPutUtf8(D: PPlatCells; P: PChar; Len, Room: LongInt; Attr: Byte): LongInt;
+{ Cells of a character: 0, 1 or 2 }
+function  PlatWidth(Cp: LongWord): Integer;
+{ The character of the code page that is this one, or #0 }
+function  PlatToPage(Cp: LongWord): Char;
+function  PlatUtf8(Cp: LongWord): ShortString;
+{ The character at P: how many bytes, 0 when it is not UTF-8 }
+function  PlatChar(P: PChar; Left: LongInt; out Cp: LongWord): Integer;
 
 { Video / Screen }
 procedure PlatInitVideo(var W, H: Word);
 procedure PlatDoneVideo;
 procedure PlatGetScreenSize(var W, H: Word);
-procedure PlatFlushScreen(Buf: PPlatWordArray; W, H: Word;
+procedure PlatFlushScreen(Buf: PPlatCells; W, H: Word;
                           CurX, CurY: Integer; CurLines: Word;
                           ForceFull: Boolean);
 function  PlatCheckResize(var NewW, NewH: Word): Boolean;
@@ -226,7 +246,7 @@ var
   CurMouseX, CurMouseY: Integer;
   CurShiftState: Byte;
 
-  ShadowBuf: PPlatWordArray;
+  ShadowBuf: PPlatCells;
   ShadowCells: LongInt;
   ShadowW, ShadowH: Word;
   ShadowCurX, ShadowCurY: Integer;
@@ -279,12 +299,12 @@ begin
   Need := LongInt(W) * LongInt(H);
   if (ShadowBuf = nil) or (ShadowCells <> Need) or (ShadowW <> W) or (ShadowH <> H) then
   begin
-    if ShadowBuf <> nil then FreeMem(ShadowBuf, ShadowCells * SizeOf(Word));
+    if ShadowBuf <> nil then FreeMem(ShadowBuf, ShadowCells * SizeOf(LongWord));
     ShadowCells := Need;
     if Need > 0 then
     begin
-      GetMem(ShadowBuf, Need * SizeOf(Word));
-      FillChar(ShadowBuf^, Need * SizeOf(Word), $FF); { Force initial draw }
+      GetMem(ShadowBuf, Need * SizeOf(LongWord));
+      FillChar(ShadowBuf^, Need * SizeOf(LongWord), $FF); { Force initial draw }
     end
     else
       ShadowBuf := nil;
@@ -391,24 +411,33 @@ begin
 end;
 
 { What belongs in cell Idx of a screen W wide; False: its character }
-function PicHere(Idx, W: LongInt; Cell: Word; out Q: TPicCell): Boolean;
+function PicHere(Idx, W: LongInt; Cell: LongWord; out Q: TPicCell): Boolean;
 var
   X, Y, N: LongInt;
 begin
   Q.Up := NoPic; Q.Low := NoPic;
-  if (PicPix = nil) or (Lo(Cell) <> 0) then Exit(False);
+  if (PicPix = nil) or (Byte(Cell) <> 0) or (Cell shr 16 <> 0) then Exit(False);
   X := Idx mod W - PicX; Y := Idx div W - PicY;
   if (X < 0) or (Y < 0) or (X >= PicW) or (Y >= PicH) then Exit(False);
   N := Y * 2 * PicW + X;
-  Q.Up := PicTone(PicPix^[N], Hi(Cell) <> PlatPicAttr, X, Y * 2);
-  Q.Low := PicTone(PicPix^[N + PicW], Hi(Cell) <> PlatPicAttr, X, Y * 2 + 1);
+  Q.Up := PicTone(PicPix^[N], Byte(Cell shr 8) <> PlatPicAttr, X, Y * 2);
+  Q.Low := PicTone(PicPix^[N + PicW], Byte(Cell shr 8) <> PlatPicAttr, X, Y * 2 + 1);
   Result := True;
 end;
 
-{ Before a screen of Need cells is written. False: there is no picture, and never was one }
+{$I DNLOOK.INC}
+
+function PlatChar(P: PChar; Left: LongInt; out Cp: LongWord): Integer;
+var
+  Cut: Boolean;
+begin
+  PlatChar := OneChar(PByte(P), Left, Cp, Cut);
+end;
+
+{ Before a screen of Need cells is written. False: there is nothing but characters of a PC, and never was }
 function PicReady(Need: LongInt): Boolean;
 begin
-  if PicPix = nil then if PicSeen = nil then Exit(False);
+  if (PicPix = nil) and (LookCount = 1) then if PicSeen = nil then Exit(False);
   if (PicSeen = nil) or (PicCells <> Need) then
   begin
     if PicSeen <> nil then FreeMem(PicSeen);
@@ -650,7 +679,7 @@ begin
   end;
   if ShadowBuf <> nil then
   begin
-    FreeMem(ShadowBuf, ShadowCells * SizeOf(Word));
+    FreeMem(ShadowBuf, ShadowCells * SizeOf(LongWord));
     ShadowBuf := nil;
     ShadowCells := 0;
   end;
@@ -676,7 +705,7 @@ begin
   end;
 end;
 
-procedure PlatFlushScreen(Buf: PPlatWordArray; W, H: Word;
+procedure PlatFlushScreen(Buf: PPlatCells; W, H: Word;
                           CurX, CurY: Integer; CurLines: Word;
                           ForceFull: Boolean);
 var
@@ -685,7 +714,7 @@ var
   Need, Row, Col, Idx: LongInt;
   MinRow, MaxRow, DirtyRows: Integer;
   RowDirty: Boolean;
-  Cell: Word;
+  Cell: LongWord;
   POut: PWinCharInfoW;
   BufSize, BufCoord: COORD;
   WriteRect: SMALL_RECT;
@@ -710,17 +739,27 @@ var
   var
     From, N: Integer;
     Mode, Done_: DWORD;
-    Fresh: Boolean;
+    Fresh, Alone: Boolean;
     Seq: AnsiString;
     Wide: UnicodeString;
     Last: TPicCell;
 
     function Changed: Boolean;
     begin
-      Cell := Buf^[Idx + Col];
+      Cell := CellHere(Buf, Idx + Col, W);
       if not PicFresh and not ForceFull and (Cell = ShadowBuf^[Idx + Col]) then Exit(False);
+      if (Cell shr 16 <> 0) and (Looks[Cell shr 16].Part = 2) then
+      begin
+        { it came with its left half }
+        ShadowBuf^[Idx + Col] := Cell;
+        PicSeen^[Idx + Col].Up := NoPic; PicSeen^[Idx + Col].Low := NoPic;
+        Exit(False);
+      end;
       Fresh := PicHere(Idx + Col, W, Cell, Q);
       Changed := ForceFull or (Cell <> ShadowBuf^[Idx + Col]) or (Q.Up <> PicSeen^[Idx + Col].Up) or (Q.Low <> PicSeen^[Idx + Col].Low);
+      if Cell shr 16 <> 0 then
+        with Looks[Cell shr 16] do
+          Fresh := (Fg <> PlatNoColour) or (Bg <> PlatNoColour) or (Style <> 0) or LookOdd(Cell) or (Length(Text) > 3);
       if Fresh and (PlatColours = 16) then Fresh := False;
     end;
 
@@ -771,8 +810,13 @@ var
               POut^.Attributes := Q.Up or Q.Low shl 4;
             end
             else begin
-              POut^.UnicodeChar := DosByteToWideChar(Lo(Cell));
-              POut^.Attributes := Hi(Cell);
+              POut^.UnicodeChar := DosByteToWideChar(Byte(Cell));
+              if Cell shr 16 <> 0 then
+              begin
+                Wide := UTF8Decode(Looks[Cell shr 16].Text);
+                if (Length(Wide) = 1) and (Looks[Cell shr 16].Part = 0) then POut^.UnicodeChar := Wide[1];
+              end;
+              POut^.Attributes := Byte(Cell shr 8);
             end;
             Inc(POut); Inc(Col);
           until (Col >= W) or not Changed or Fresh;
@@ -781,8 +825,17 @@ var
         end;
         Wide := '';
         Last.Up := NoPic; Last.Low := NoPic;
+        Alone := False;
         repeat
           Took;
+          if Cell shr 16 <> 0 then
+          begin
+            Wide := Wide + UnicodeString(AnsiString(LookSeq(Cell))) + UTF8Decode(Looks[Cell shr 16].Text);
+            Last.Up := NoPic; Last.Low := NoPic;
+            Alone := LookOdd(Cell);
+            Inc(Col);
+            Continue;
+          end;
           if (Q.Up <> Last.Up) or (Q.Low <> Last.Low) then
           begin
             Seq := #27'[' + Rgb('38', Q.Up) + ';' + Rgb('48', Q.Low) + 'm';
@@ -791,7 +844,7 @@ var
           end;
           Wide := Wide + WideChar(#$2580);
           Inc(Col);
-        until (Col >= W) or not Changed or not Fresh;
+        until (Col >= W) or Alone or not Changed or not Fresh;
         Wide := Wide + UnicodeString(AnsiString(#27'[0m'));
         CurPos.X := SmallInt(WinLeft + From); CurPos.Y := SmallInt(WinTop + Row);
         SetConsoleCursorPosition(HOut, CurPos);
@@ -878,8 +931,8 @@ begin
       begin
         Cell := Buf^[Idx + Col];
         ShadowBuf^[Idx + Col] := Cell;
-        POut^.UnicodeChar := DosByteToWideChar(Lo(Cell));
-        POut^.Attributes := Hi(Cell);
+        POut^.UnicodeChar := DosByteToWideChar(Byte(Cell));
+        POut^.Attributes := Byte(Cell shr 8);
         Inc(POut);
       end;
     end;
@@ -1774,7 +1827,7 @@ begin
   UnixWriteAll(#27'[?1006l'#27'[?1002l'#27'[?1000l'#27'[0m'#27'[?25h'#27'[?1049l');
   if ShadowBuf <> nil then
   begin
-    FreeMem(ShadowBuf, ShadowCells * SizeOf(Word));
+    FreeMem(ShadowBuf, ShadowCells * SizeOf(LongWord));
     ShadowBuf := nil;
     ShadowCells := 0;
   end;
@@ -1785,14 +1838,14 @@ begin
   UnixWriteAll(#27'[0m'#27'[2J'#27'[H');
 end;
 
-procedure PlatFlushScreen(Buf: PPlatWordArray; W, H: Word;
+procedure PlatFlushScreen(Buf: PPlatCells; W, H: Word;
                           CurX, CurY: Integer; CurLines: Word;
                           ForceFull: Boolean);
 var
   OutStr: AnsiString;
   OutPos: Integer;
   Row, Col, Idx: LongInt;
-  Cell: Word;
+  Cell: LongWord;
   Attr, LastAttr: Byte;
   HaveAttr, CurVis: Boolean;
   InRun, Pics, Other: Boolean;
@@ -1822,7 +1875,7 @@ begin
     InRun := False;
     for Col := 0 to Integer(W) - 1 do
     begin
-      Cell := Buf^[Idx + Col];
+      Cell := CellHere(Buf, Idx + Col, W);
       Other := False;
       if Pics and not PicFresh and not ForceFull and (Cell = ShadowBuf^[Idx + Col]) then Q := PicSeen^[Idx + Col]
       else if Pics then
@@ -1834,6 +1887,7 @@ begin
       if ForceFull or Other or (Cell <> ShadowBuf^[Idx + Col]) then
       begin
         ShadowBuf^[Idx + Col] := Cell;
+        if (Cell shr 16 <> 0) and (Looks[Cell shr 16].Part = 2) then begin InRun := False; Continue end;
         if not InRun then
         begin
           if OutPos = 1 then
@@ -1858,7 +1912,17 @@ begin
           Continue;
         end;
         Last.Up := NoPic;
-        Attr := Hi(Cell);
+        if Cell shr 16 <> 0 then
+        begin
+          AppendStr(LookSeq(Cell), OutStr, OutPos);
+          AppendStr(Looks[Cell shr 16].Text, OutStr, OutPos);
+          { the next one begins without its style }
+          if Looks[Cell shr 16].Style <> 0 then AppendStr(#27'[0m', OutStr, OutPos);
+          HaveAttr := False;
+          if LookOdd(Cell) then InRun := False;
+          Continue;
+        end;
+        Attr := Byte(Cell shr 8);
         if Q.Up <> NoPic then Attr := Q.Up or Q.Low shl 4;
         if (not HaveAttr) or (Attr <> LastAttr) then
         begin
@@ -1869,7 +1933,7 @@ begin
         if OutPos + 16 > Length(OutStr) then
           SetLength(OutStr, Length(OutStr) * 2 + 256);
         if Q.Up <> NoPic then WideCharToUTF8Append(#$2580, OutStr, OutPos)
-        else WideCharToUTF8Append(DosByteToWideChar(Lo(Cell)), OutStr, OutPos);
+        else WideCharToUTF8Append(DosByteToWideChar(Byte(Cell)), OutStr, OutPos);
       end
       else
         InRun := False;

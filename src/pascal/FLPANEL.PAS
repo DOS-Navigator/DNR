@@ -253,8 +253,8 @@ begin
        end;
     end;
   MoveCStr(B, S, GetColor($0301));
-  WordRec(B[0]).Hi := GetColor(2);
-  WordRec(B[Size.X-1]).Hi := GetColor(2);
+  CellRec(B[0]).Hi := GetColor(2);
+  CellRec(B[Size.X-1]).Hi := GetColor(2);
   WriteLine(0,0,Size.X,1,B);
 end;
 
@@ -337,8 +337,8 @@ end;
 
 var Idx, CurPos, I, J: Integer;
     C, C1, C2, C3, C4, C5, C6, C7: Byte;
-    B: Array[0..300] of Word;
-    B1: Array[0..200] of record C: Char; A: Byte; end absolute B;
+    B: Array[0..300] of TCell;
+    B1: Array[0..200] of record C: Char; A: Byte{$IFNDEF CPUI8086}; Ext: Word{$ENDIF} end absolute B;
 
 procedure TFilePanel.GetFull;
 begin
@@ -355,7 +355,7 @@ begin
  J := CStrLen(S);
  While I < Size.X do
   begin
-   MoveCStr(TWordArray(B)[I], S, C);
+   MoveCStr(TCellArray(B)[I], S, C);
    Inc(I, J);
   end;
 end;
@@ -554,12 +554,12 @@ asm
       end;
       {
       if P^.Attr and Hidden <> 0 then
-         if P^.Attr and SysFile = 0 then WordRec(B[JJ+8]).Lo := Byte( '±' )
-                                    else WordRec(B[JJ+8]).Lo := Byte( '²' );
+         if P^.Attr and SysFile = 0 then CellRec(B[JJ+8]).Lo := Byte( '±' )
+                                    else CellRec(B[JJ+8]).Lo := Byte( '²' );
       }
       if (FMSetup.Show and fmsTagChar <> 0) and P^.Selected then begin
-        WordRec(B[JJ+8]).Lo := Byte( TagC );
-        PB := @WordRec(B[JJ+8]).Hi;
+        CellRec(B[JJ+8]).Lo := Byte( TagC );
+        PB := @CellRec(B[JJ+8]).Hi;
         If ( PB^ shr 4 ) <> ( CC and $0F )
           then PB^ := ( PB^ and $F0 ) + ( CC and $0F );
       end
@@ -655,7 +655,7 @@ begin
  if (FMSetup.Show and fmsColumnTitles <> 0) then
   begin
     DrawTop(B);
-    if WordRec(B[Size.X - 1]).Lo = 179 then WordRec(B[Size.X - 1]).Lo := 32;
+    if CellRec(B[Size.X - 1]).Lo = 179 then CellRec(B[Size.X - 1]).Lo := 32;
     WriteLine(0, 0, Size.X, 1, B[DeltaX]);
   end;
  for I := Byte(FMSetup.Show and fmsColumnTitles <> 0) to Size.Y - 1 do
@@ -795,8 +795,8 @@ end;
 
 procedure TInfoView.Draw;
  label 1;
- var B: Array [0..600] of Word;
-     B1: Array[0..127] of record C: Char; A: Byte; end absolute B;
+ var B: Array[0..600] of TCell;
+     B1: Array[0..127] of record C: Char; A: Byte{$IFNDEF CPUI8086}; Ext: Word{$ENDIF} end absolute B;
      I: Integer;
      C1, C2, C3: Word;
      PF, PPF: PFileRec;
@@ -1083,7 +1083,7 @@ begin
 end;
 
 procedure TSeparator.Draw;
- var B: Array[0..128] of record C: Char; B: Byte; end;
+ var B: Array[0..128] of record C: Char; B: Byte{$IFNDEF CPUI8086}; Ext: Word{$ENDIF} end;
      C: Word;
      Ch: Char;
 begin

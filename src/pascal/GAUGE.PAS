@@ -338,7 +338,7 @@ end;
 
 procedure TWhileView.Draw;
  var B: TDrawBuffer;
-     B1: Array [0..127] of record c: Char; a: Byte; end Absolute B;
+     B1: Array [0..127] of record c: Char; a: Byte{$IFNDEF CPUI8086}; Ext: Word{$ENDIF} end Absolute B;
      C1, C2: Byte;
      I: Integer;
      S: String;

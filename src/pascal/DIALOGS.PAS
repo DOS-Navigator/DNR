@@ -1220,8 +1220,8 @@ begin
   begin
     if State and sfSelected <> 0 then SCOff := 0 else
       if AmDefault then SCOff := 2 else SCOff := 4;
-    WordRec(B[0]).Lo := Byte(SpecialChars[SCOff]);
-    WordRec(B[S]).Lo := Byte(SpecialChars[SCOff + 1]);
+    CellRec(B[0]).Lo := Byte(SpecialChars[SCOff]);
+    CellRec(B[S]).Lo := Byte(SpecialChars[SCOff + 1]);
   end;
 end;
 
@@ -1239,20 +1239,20 @@ begin
   for Y := 0 to Size.Y - 2 do
   begin
     MoveChar(B, ' ', Byte(CButton), Size.X);
-    WordRec(B[0]).Hi := CShadow;
+    CellRec(B[0]).Hi := CShadow;
     if Down then
     begin
-      WordRec(B[1]).Hi := CShadow;
+      CellRec(B[1]).Hi := CShadow;
       Ch := ' ';
       I := 2;
     end else
     begin
-      WordRec(B[S]).Hi := Byte(CShadow);
+      CellRec(B[S]).Hi := Byte(CShadow);
       if ShowMarkers then Ch := ' ' else
       begin
         if Y = 0 then
-          WordRec(B[S]).Lo := Byte('Ü') else
-          WordRec(B[S]).Lo := Byte('Û');
+          CellRec(B[S]).Lo := Byte('Ü') else
+          CellRec(B[S]).Lo := Byte('Û');
         Ch := 'ß';
       end;
       I := 1;
@@ -1263,19 +1263,19 @@ begin
        if not Down
         then
          begin
-         WordRec(B[1]).Lo := Byte('[');
-         WordRec(B[S - 1]).Lo := Byte(']');
+         CellRec(B[1]).Lo := Byte('[');
+         CellRec(B[S - 1]).Lo := Byte(']');
          end
         else
      else if (State and sfSelected <> 0) or (AmDefault) then
         if not Down then
          begin
-          WordRec(B[1]).Lo := Byte('');
-          WordRec(B[S - 1]).Lo := Byte('');
+          CellRec(B[1]).Lo := Byte('');
+          CellRec(B[S - 1]).Lo := Byte('');
          end else
          begin
-          WordRec(B[2]).Lo := Byte('');
-          WordRec(B[S]).Lo := Byte('');
+          CellRec(B[2]).Lo := Byte('');
+          CellRec(B[S]).Lo := Byte('');
          end;
 
     WriteLine(0, Y, Size.X, 1, B);
@@ -1541,12 +1541,12 @@ begin
                  Color := CNorm;
           MoveChar(B[Col], ' ', Byte(Color), Size.X - Col);
           MoveStr(B[Col], Icon, Byte(Color));
-          WordRec(B[Col+2]).Lo := Byte(Marker[MultiMark(Cur) + 1]);
+          CellRec(B[Col+2]).Lo := Byte(Marker[MultiMark(Cur) + 1]);
           MoveCStr(B[Col+5], PString(Strings.At(Cur))^, Color);
           if ShowMarkers and (State and sfSelected <> 0) and (Cur = Sel) then
           begin
-            WordRec(B[Col]).Lo := Byte(SpecialChars[0]);
-            WordRec(B[Column(Cur+Size.Y)-1]).Lo := Byte(SpecialChars[1]);
+            CellRec(B[Col]).Lo := Byte(SpecialChars[0]);
+            CellRec(B[Column(Cur+Size.Y)-1]).Lo := Byte(SpecialChars[1]);
           end;
         end;
       end;
@@ -2172,7 +2172,7 @@ begin
   end;
   MoveChar(B[0], ' ', Byte(Color), Size.X);
   if Text <> nil then MoveCStr(B[1], Text^, Color);
-  if ShowMarkers then WordRec(B[0]).Lo := Byte(SpecialChars[SCOff]);
+  if ShowMarkers then CellRec(B[0]).Lo := Byte(SpecialChars[SCOff]);
   WriteLine(0, 0, Size.X, 1, B);
 end;
 

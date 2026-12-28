@@ -306,7 +306,7 @@ type
       CC1, CC2: Array[1..2] of Char;
      end;
 
-var B: Array[0..500] of Word;
+var B: Array[0..500] of TCell;
 
 const
       MaxCommands: Integer = 0;
@@ -1719,7 +1719,7 @@ procedure TFileEditor.DoHighlite;
            Dec(LP, Pos.X);
            if LP <= 0 then begin Inc(LPos, LP-1); LP := 1; end;
            if LPos > 0 then
-             MoveColor(TWordArray(B)[LP-1], Min(Size.X+1, LPos), Comments);
+             MoveColor(TCellArray(B)[LP-1], Min(Size.X+1, LPos), Comments);
          end;
      until LP = 0;
   end;
@@ -1763,7 +1763,7 @@ begin
      S[0] := Char(LPos-1);
      Dec(LPos, Pos.X + 1);
      if LPos < 0 then LPos := 0;
-     MoveColor(TWordArray(B)[LPos], Size.X, Comments);
+     MoveColor(TCellArray(B)[LPos], Size.X, Comments);
     end;
    LP := -Pos.X*2+1;
    if not CommentsOnly then
@@ -1781,14 +1781,14 @@ begin
          else if QuoteChar = #0 then QuoteChar := C;
          S[I] := #0;
          if (Col >= 0) and (Col < Size.X) then
-           PByteArray(@B)^[Col * 2 + 1] := Strings;
+           CellRec(PCellArray(@B)^[Col]).Hi := Strings;
          NumState := 0;
        end
        else if QuoteChar <> #0 then
        begin
          S[I] := #0;
          if (Col >= 0) and (Col < Size.X) then
-           PByteArray(@B)^[Col * 2 + 1] := Strings;
+           CellRec(PCellArray(@B)^[Col]).Hi := Strings;
        end
        else
        begin
@@ -1796,7 +1796,7 @@ begin
          begin
            NumState := 0;
            if (Col >= 0) and (Col < Size.X) then
-             PByteArray(@B)^[Col * 2 + 1] := Symbols;
+             CellRec(PCellArray(@B)^[Col]).Hi := Symbols;
          end
          else if (NumState and 1) <> 0 then
          begin
@@ -1806,12 +1806,12 @@ begin
          begin
            NumState := 2;
            if (Col >= 0) and (Col < Size.X) then
-             PByteArray(@B)^[Col * 2 + 1] := Numbers;
+             CellRec(PCellArray(@B)^[Col]).Hi := Numbers;
          end
          else if (NumState = 2) and (C in ['A'..'F', 'a'..'f', 'H', 'h', 'O', 'o', 'X', 'x']) then
          begin
            if (Col >= 0) and (Col < Size.X) then
-             PByteArray(@B)^[Col * 2 + 1] := Numbers;
+             CellRec(PCellArray(@B)^[Col]).Hi := Numbers;
          end
          else
          begin
@@ -2116,7 +2116,7 @@ begin
       MoveColor(B[X1], X2, BC);
       SearchOnDisplay := On;
      end;
-    if HiliteColumn then WordRec(B[Delta.X - Pos.X]).Hi := CC[7];
+    if HiliteColumn then CellRec(B[Delta.X - Pos.X]).Hi := CC[7];
     WriteLine(0, I, Size.X, 1, B);
   end;
  SetCursor(Delta.X - Pos.X, Delta.Y - Pos.Y);

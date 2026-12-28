@@ -232,7 +232,7 @@ type
 
 { TDrawBuffer, buffer used by draw methods }
 
-  TDrawBuffer = array[0..MaxViewWidth - 1] of Word;
+  TDrawBuffer = array[0..MaxViewWidth - 1] of TCell;
 
 { TView object Pointer }
 
@@ -404,7 +404,7 @@ type
 { Video buffer }
 
   PVideoBuf = ^TVideoBuf;
-  TVideoBuf = array[0..3999] of Word;
+  TVideoBuf = array[0..3999] of TCell;
 
 { Selection modes }
 
@@ -626,15 +626,13 @@ const
   ------------------------------------------------------------------ }
 
 type
-  TWordArray = array[0..{$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}$FFFFFF{$ELSE}16382{$ENDIF}] of Word;
-  PWordArray = ^TWordArray;
   TStatVar2 = record
     Target: PView;
     Offset, Y: Integer;
   end;
 
 var
-  StaticVar1: PWordArray;
+  StaticVar1: PCellArray;
   StaticVar2: TStatVar2;
 
 { Palette mapping, the Pascal form of the old MapColor/MapCPair. }
@@ -674,7 +672,7 @@ procedure DoWriteViewRec2(x1, x2: Integer; p: PView; ShadowCounter: Integer); fo
 procedure DoWriteViewRec1(x1, x2: Integer; p: PView; ShadowCounter: Integer);
 var
   G: PGroup;
-  C: Word;
+  C: TCell;
   BufPos, SrcPos, Cnt, dx: Integer;
 begin
   repeat
@@ -688,13 +686,13 @@ begin
         SrcPos := x1 - StaticVar2.Offset;
         Cnt := x2 - x1;
         if ShadowCounter = 0 then
-          Move(StaticVar1^[SrcPos], PWordArray(G^.Buffer)^[BufPos], Cnt shl 1)
+          Move(StaticVar1^[SrcPos], PCellArray(G^.Buffer)^[BufPos], Cnt * SizeOf(TCell))
         else
           while Cnt > 0 do
           begin
             C := StaticVar1^[SrcPos];
-            WordRec(C).Hi := ShadowAttr;
-            PWordArray(G^.Buffer)^[BufPos] := C;
+            CellRec(C).Hi := ShadowAttr;
+            PCellArray(G^.Buffer)^[BufPos] := C;
             Inc(BufPos);
             Inc(SrcPos);
             Dec(Cnt);
@@ -1720,7 +1718,7 @@ var
   I: Integer;
 begin
   for I := 0 to H - 1 do
-    DoWriteView(@Self, X, X + W, Y + I, TWordArray(Buf)[W * I]);
+    DoWriteView(@Self, X, X + W, Y + I, TCellArray(Buf)[W * I]);
 end;
 
 procedure TView.WriteChar(X, Y: Integer; C: Char; Color: Byte;
@@ -1748,13 +1746,12 @@ end;
 procedure TView.WriteStr(X, Y: Integer; Str: String; Color: Byte);
 var
   B: TDrawBuffer;
-  Attr: Word;
-  I: Integer;
+  N: Integer;
 begin
   if Length(Str) = 0 then Exit;
-  Attr := Word(DoMapColor(@Self, Color)) shl 8;
-  for I := 1 to Length(Str) do B[I - 1] := Attr or Ord(Str[I]);
-  DoWriteView(@Self, X, X + Length(Str), Y, B);
+  N := StrCells(Str);
+  MoveStr(B, Str, DoMapColor(@Self, Color));
+  DoWriteView(@Self, X, X + N, Y, B);
 end;
 
 { TFrame }
@@ -1826,7 +1823,7 @@ begin
     end;
   until False;
   for I := 0 to W - 1 do
-    TWordArray(FrameBuf)[I] :=
+    TCellArray(FrameBuf)[I] :=
       (Word(Color) shl 8) or Ord(FrameChars[FrameMask[I]]);
 end;
 
@@ -1866,7 +1863,7 @@ begin
     Dec(L,4);
     if PWindow(Owner)^.Flags and wfZoom <> 0 then I := 7
     else I := 3;
-    WordRec(B[Width - I]).Lo := PWindow(Owner)^.Number + $30;
+    CellRec(B[Width - I]).Lo := PWindow(Owner)^.Number + $30;
   end;
   if Owner <> nil then Title := PWindow(Owner)^.GetTitle(L)
   else Title := '';
@@ -1889,7 +1886,7 @@ begin
       MoveCStr(B[Width - 5], '[~'#24'~]', CFrame);
       Owner^.SizeLimits(Min, Max);
       if Longint(Owner^.Size) = Longint(Max) then
-        WordRec(B[Width - 4]).Lo := 18;
+        CellRec(B[Width - 4]).Lo := 18;
     end;
   end;
   WriteLine(0, 0, Size.X, 1, B);
@@ -2588,8 +2585,8 @@ begin
   if ((State and sfExposed) <> 0) and ((Options and ofBuffered) <> 0) and
      (Buffer = nil) then
   begin
-    Sz := LongInt(Size.X) * Size.Y * 2;
-    if (Sz > 0) and (Sz < 32768) then
+    Sz := LongInt(Size.X) * Size.Y * SizeOf(TCell);
+    if (Sz > 0) and (Sz < 65000) then
       NewCache(Pointer(Buffer), Word(Sz));
   end;
 end;

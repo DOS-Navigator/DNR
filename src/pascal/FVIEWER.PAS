@@ -573,7 +573,7 @@ begin
 end;
 
 procedure TViewScroll.Draw;
- var B: Array[0..128] of record C: Char; B: Byte; end;
+ var B: Array[0..128] of record C: Char; B: Byte{$IFNDEF CPUI8086}; Ext: Word{$ENDIF} end;
      B1: TDrawBuffer Absolute B;
      C1, C2: Byte;
 begin
@@ -709,7 +709,7 @@ begin
 end;
 procedure TFileViewer.Draw;
 var
-  B: Array[0..256*9] of Word;
+  B: Array[0..256*9] of TCell;
   C: Byte;
   I, J, K, M, Src: Integer;
   L: LongInt;
@@ -718,12 +718,12 @@ var
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
 procedure MoveStr(var B, S; C, Flt: Byte);
 var
-  PB: PWordArray;
+  PB: PCellArray;
   PS: PByteArray;
   Ln, Idx, Bx: Word;
   Ch: Byte;
 begin
-  PB := PWordArray(@B);
+  PB := PCellArray(@B);
   PS := PByteArray(@S);
   Ln := PS^[0];
   if Ln = 0 then Exit;

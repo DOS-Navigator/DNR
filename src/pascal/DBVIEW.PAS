@@ -746,7 +746,7 @@ end;
 
 
 procedure TDBViewer.Draw;
- var B: Array [0..1024] of record C: Char; A: Byte; end;
+ var B: Array [0..1024] of record C: Char; A: Byte{$IFNDEF CPUI8086}; Ext: Word{$ENDIF} end;
      FN: Array [0..132] of PFieldRec;
      C1, C2 ,C3: Word;
      C: Byte;

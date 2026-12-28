@@ -265,27 +265,27 @@ begin
       then S := GetString( dlUpDir )
       else S := GetString( dlSubDir );
   MakeDate(DateMode, P^.Day, P^.Month, P^.Yr, P^.Hour, P^.Minute, S1);
-  MoveStr(TWordArray(B), P^.Name, C);
+  MoveStr(TCellArray(B), P^.Name, C);
   if AFlags and psShowSize <> 0 then
    begin
-    MoveStr(TWordArray(B)[22 - Length(S) + CountryInfo.TimeFmt], S, C);
+    MoveStr(TCellArray(B)[22 - Length(S) + CountryInfo.TimeFmt], S, C);
     X := 23 + CountryInfo.TimeFmt;
    end else X := 13;
   if AFlags and psShowDate <> 0 then
    begin
-    MoveStr(TWordArray(B)[X], Copy(S1,1,8), C);
+    MoveStr(TCellArray(B)[X], Copy(S1,1,8), C);
     Inc(X, 9);
    end;
   if AFlags and psShowTime <> 0 then
    begin
-    MoveStr(TWordArray(B)[X], Copy(S1,10,6-CountryInfo.TimeFmt), C);
+    MoveStr(TCellArray(B)[X], Copy(S1,10,6-CountryInfo.TimeFmt), C);
     Inc(X, 7 - CountryInfo.TimeFmt);
    end;
   if (AFlags and psShowDescript <> 0) and ((DriveType = dtDisk) or
      (DriveType = dtArvid)) then
    begin
     if P^.Diz <> nil then S := Copy(CnvString(P^.DIZ^.DIZ), 1, MaxViewWidth - X - 1) else S := '';
-    MoveStr(TWordArray(B)[X], S, C);
+    MoveStr(TCellArray(B)[X], S, C);
     Inc(X, 6);
    end;
 end;
@@ -297,20 +297,20 @@ begin
   C := C and $0FFF;
   if AFlags and psShowSize <> 0 then
    begin
-    TWordArray(B)[22 + CountryInfo.TimeFmt] := (TWordArray(B)[23] and $F000) or C;
+    TCellArray(B)[22 + CountryInfo.TimeFmt] := (TCellArray(B)[23] and $F000) or C;
     X := 23 + CountryInfo.TimeFmt
    end else X := 13;
   if AFlags and psShowDate <> 0 then
    begin
-    TWordArray(B)[X+8] := (TWordArray(B)[X+8] and $F000) or C;
+    TCellArray(B)[X+8] := (TCellArray(B)[X+8] and $F000) or C;
     Inc(X, 9);
    end;
   if AFlags and psShowTime <> 0 then
    begin
-    TWordArray(B)[X+6 - CountryInfo.TimeFmt] := (TWordArray(B)[X+6 - CountryInfo.TimeFmt] and $F000) or C;
+    TCellArray(B)[X+6 - CountryInfo.TimeFmt] := (TCellArray(B)[X+6 - CountryInfo.TimeFmt] and $F000) or C;
     Inc(X, 7 - CountryInfo.TimeFmt);
    end;
-  TWordArray(B)[12] := (TWordArray(B)[12] and $F000) or C;
+  TCellArray(B)[12] := (TCellArray(B)[12] and $F000) or C;
 end;
 
 procedure TDrive.EraseFiles;
@@ -583,8 +583,8 @@ begin
         else S := GetString( dlSubDir );
     MakeDate(DateMode, FR.Day, FR.Month, FR.Yr, FR.Hour, FR.Minute, S1);
     MoveStr(B, Copy(FileRecName(P), 1, 15), C);
-    MoveStr(TWordArray(B)[22-Length(S)+CountryInfo.TimeFmt],S , C);
-    MoveStr(TWordArray(B)[23+CountryInfo.TimeFmt],S1, C);
+    MoveStr(TCellArray(B)[22-Length(S)+CountryInfo.TimeFmt],S , C);
+    MoveStr(TCellArray(B)[23+CountryInfo.TimeFmt],S1, C);
 end;
 
 function TDrive.GetRealName;

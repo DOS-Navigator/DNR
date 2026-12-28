@@ -359,8 +359,8 @@ begin
         MoveStr(B[CurCol+1], Text, Color);
         if ShowMarkers then
         begin
-          WordRec(B[CurCol]).Lo := Byte(SpecialChars[SCOff]);
-          WordRec(B[CurCol+ColWidth-2]).Lo := Byte(SpecialChars[SCOff+1]);
+          CellRec(B[CurCol]).Lo := Byte(SpecialChars[SCOff]);
+          CellRec(B[CurCol+ColWidth-2]).Lo := Byte(SpecialChars[SCOff+1]);
         end;
       end;
       MoveChar(B[CurCol+ColWidth-1], #179, GetColor(5), 1);

@@ -585,8 +585,8 @@ procedure TCalcView.Draw;
  const Dig : String [26] = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
  var
-     B, B1: Array[0..511] of Word;
-     BC: Array [0..127] of record C: Char; A: Byte; end Absolute B;
+     B, B1: Array[0..511] of TCell;
+     BC: Array [0..127] of record C: Char; A: Byte{$IFNDEF CPUI8086}; Ext: Word{$ENDIF} end Absolute B;
      I, J, K, L: Integer;
      C1, C2, C3: Byte;
      S, S1: String;
@@ -618,7 +618,7 @@ begin
  MoveChar(B, ' ', C1, Size.X);
  BC[6].C := '³';
  MoveChar(B1, 'Ä', C1, Size.X);
- WordRec(B1[6]).Lo := Byte('Å');
+ CellRec(B1[6]).Lo := Byte('Å');
  NumC := 0; I := 7; J := Delta.X; StX := I; EnX := Size.X;
  While (I < Size.X) and (J <= HScroll^.Max) do
   begin
@@ -629,7 +629,7 @@ begin
       else begin S[K div 2] := Dig[J div 26];
                  S[K div 2 + 1] := Dig[J mod 26 + 1] end;
    S[0] := Char(K);
-   WordRec(B1[I + K - 1]).Lo := Byte('Á');
+   CellRec(B1[I + K - 1]).Lo := Byte('Á');
    MoveStr(B[I], S, C1);
    if J < X1 then Inc(StX, K);
    if (J > X2) and (EnX > I) then EnX := I;
