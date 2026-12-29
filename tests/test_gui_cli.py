@@ -352,7 +352,8 @@ class InPlace(Tools):
         there = {p.relative_to(self.tmp).as_posix() for p in self.tmp.rglob("*") if not p.is_dir()}
         self.assertEqual(there - {"left/" + n for n in ("-dash.png", HARD, "plain.png", "page.html", "report.pdf")},
                          {"left/.tmsu/db", "left/" + HARD + "_original"})
-        self.assertEqual([p for p in Path(CACHE).rglob("*") if "config" not in p.parts], [])
+        # Windows itself may make empty folders there
+        self.assertEqual([p for p in Path(CACHE).rglob("*") if "config" not in p.parts and not p.is_dir()], [])
 
     def test_a_long_page(self):
         """The interpreter of ELinks must not need more stack the longer it runs, on any processor"""
@@ -3783,7 +3784,7 @@ class TuiArchives(InPanels, Archives):
     def test_looking_and_taking_out(self):
         s = self.open_()
         s.send(DOWN + "\r")
-        s.until("pictures")
+        s.until(lambda: s.shows("pictures"))
         s.send(HOME + DOWN + "\r")
         s.until("beach.txt")
         s.send(HOME + "\r")                                   # .. leads up, to where one was
@@ -3915,7 +3916,7 @@ class TuiFar(InPanels, Far):
     def test_there_and_back(self):
         self.trust()
         s = self.open_(self.url, self.r)
-        s.until("notes.txt")
+        s.until(lambda: s.shows("notes.txt"))
         s.send(HOME + DOWN + F5)
         s.until("Copy Directory")
         s.send("\r")
@@ -3950,7 +3951,7 @@ class TuiFar(InPanels, Far):
         self.addCleanup(wire.cut)
         self.trust(wire.port)
         s = self.open_(self.url.replace(":%d/" % self.server.port, ":%d/" % wire.port), self.r)
-        s.until("notes.txt")
+        s.until(lambda: s.shows("notes.txt"))
         wire.cut()
         s.send(HOME + DOWN + "\r")
         s.until("Not everything went well")
