@@ -1258,12 +1258,14 @@ fn quick(s: &str, now: NaiveDateTime, or: Option<NaiveDate>) -> Vec<String> {
             title.push(w)
         }
     }
-    let (start, end) = match (day.or(or), time) {
+    // what is for working days does not begin on a Saturday
+    let working = |d: NaiveDate| if again.ends_with("MO,TU,WE,TH,FR") { d.iter_days().find(|d| d.weekday().number_from_monday() < 6).unwrap_or(d) } else { d };
+    let (start, end) = match (day.or(or).map(working), time) {
         (None, None) => (String::new(), String::new()),
         (Some(d), None) => (When::Day(d).show(), When::Day(last_day.unwrap_or(d)).show()),
         (d, Some((a, b))) => {
             // a time that is over today is meant for tomorrow
-            let d = d.unwrap_or(if a < now.time() { today + Days::new(1) } else { today });
+            let d = d.unwrap_or_else(|| working(if a < now.time() { today + Days::new(1) } else { today }));
             let s = d.and_time(a);
             let e = match (last_day, b) {
                 (Some(l), b) => l.and_time(b.unwrap_or(a)),
