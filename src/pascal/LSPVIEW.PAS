@@ -92,7 +92,8 @@ var
   All: array of TEd;
   Last: QWord = 0;
   Inside: Boolean = False;
-  Note: AnsiString = '';                 { said until the next key }
+  Note: AnsiString = '';                 { said until the next key, but long enough to be read }
+  NoteAt: QWord = 0;
   NoteBad: Boolean = False;
   Soon: QWord = 0;                       { when to complete the word }
   Hard: Boolean = False;                 { the user has asked for it, or moved in it }
@@ -141,7 +142,7 @@ end;
 
 procedure Tell(const S: AnsiString; Bad: Boolean = False);
 begin
-  Note := S; NoteBad := Bad;
+  Note := S; NoteBad := Bad; NoteAt := NowMs;
 end;
 
 procedure Shut;
@@ -890,7 +891,7 @@ begin
   Result := False;
   X := EdOf(E);
   if X = nil then Exit;
-  if Note <> '' then begin Note := ''; NoteBad := False; PEditWindow(X.E^.Owner)^.AInfo^.Draw end;
+  if (Note <> '') and (NowMs - NoteAt > 1500) then begin Note := ''; NoteBad := False; PEditWindow(X.E^.Owner)^.AInfo^.Draw end;
   if Event.KeyCode <> kbBack then Soon := 0;
   if (Pop = poNone) or (PopEd <> X) or (Lsp = nil) then Exit;
   Result := True;

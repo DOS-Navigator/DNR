@@ -262,7 +262,9 @@ def cargo(name, t, src, what, zigexe, *options, flags="", result=None):
     env = dict(os.environ, **{var + "_LINKER": str(cc), "CC_" + low: str(cc), "AR_" + low: str(ar),
                               "CARGO_TARGET_DIR": str(WORK / f"{what}-{name}"),
                               # every target is little-endian, but SQLite can take the __ppc__ of Clang for another machine
-                              "LIBSQLITE3_FLAGS": "-DSQLITE_BYTEORDER=1234"})
+                              "LIBSQLITE3_FLAGS": "-DSQLITE_BYTEORDER=1234",
+                              # Perl brings a zlib too, in which only this name is the same
+                              "CFLAGS_" + low: "-Dz_errmsg=dnr_z_errmsg"})
     if "musl" in rust:
         # Zig brings the C start files, Rust must not add its own
         env[var + "_RUSTFLAGS"] = "-C link-self-contained=no -C target-feature=+crt-static"
