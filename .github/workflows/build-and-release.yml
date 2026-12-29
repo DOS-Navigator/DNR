@@ -192,7 +192,7 @@ jobs:
             -v "$PWD:/work" -w /work -e DNR_REQUIRE_TOOLS \
             debian:trixie sh -eu -c '
               export DEBIAN_FRONTEND=noninteractive
-              sh .github/apt.sh fp-compiler fp-units-rtl fp-units-base file openssl python3
+              sh .github/apt.sh fp-compiler fp-units-rtl fp-units-base file openssl python3 git
               fpc -iV
               fpc -iTO
               fpc -iTP
@@ -289,7 +289,7 @@ jobs:
           copyback: true
           envs: DNR_REQUIRE_TOOLS
           prepare: |
-            pkg install -y fpc python3
+            pkg install -y fpc python3 git
             pkg install -y "$(python3 -c 'import sys; print("py%d%d-sqlite3" % sys.version_info[:2])')"
           run: |
             set -eu
