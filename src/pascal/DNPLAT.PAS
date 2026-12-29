@@ -1861,6 +1861,34 @@ begin
     SigWinchReceived := True;
 end;
 
+{ The zone of the clock. Free Pascal 3.2 follows TZ only behind a colon, and believes /etc/timezone, which can be out
+  of date, more than /etc/localtime. The calendar has the same rule: here() in ical.rs }
+procedure UnixZone;
+var
+  S, Dir: AnsiString;
+  F: cInt;
+  B: array[0..3] of Char;
+  Good: Boolean;
+begin
+  S := SysUtils.GetEnvironmentVariable('TZ');
+  if (S <> '') and (S[1] = ':') then Delete(S, 1, 1);
+  if S = '' then S := '/etc/localtime'
+  else if S[1] <> '/' then
+  begin
+    Dir := SysUtils.GetEnvironmentVariable('TZDIR');
+    if Dir = '' then Dir := '/usr/share/zoneinfo';
+    S := Dir + '/' + S;
+  end;
+  if Length(S) > 255 then Exit;
+  F := fpOpen(S, O_RDONLY);
+  if F < 0 then Exit;
+  Good := (fpRead(F, B, 4) = 4) and (B[0] = 'T') and (B[1] = 'Z') and (B[2] = 'i') and (B[3] = 'f');
+  fpClose(F);
+  if not Good then Exit;
+  Unix.ReadTimezoneFile(S);
+  Unix.GetLocalTimezone(fpTime);
+end;
+
 procedure UnixWriteAll(const S: AnsiString);
 var
   Off, Rem, W: SizeInt;
@@ -2995,4 +3023,8 @@ begin
   PlatGetBiosTicks := LongInt((PlatGetTickMs * 182 div 10000) mod 1573040);
 end;
 
+{$IFDEF UNIX}
+initialization
+  UnixZone;
+{$ENDIF}
 end.
