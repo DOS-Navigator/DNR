@@ -7390,6 +7390,8 @@ class GitEngine(Gits):
 
     def test_ssh(self):
         b = self.bare()
+        if not sshserver.here():
+            self.skipTest("this computer has no sshd")
         s = sshserver.Server(self.tmp / "server")
         self.addCleanup(s.close)
         p = mock.patch.dict(os.environ, {"DNR_SSH": str(s.ssh)})
@@ -7692,7 +7694,7 @@ class TuiLsp(InTerminal, Lsps):
     def edit(self, wait="leak (boat)"):
         s = self.open_(F4, "Edit - ", "def mast", name="main")
         s.send(DOWN * 2)
-        s.until(wait)
+        s.until(lambda: s.shows(wait))      # it may have been there before
         return s
 
     def saved(self, s, text, f=None):
@@ -7706,7 +7708,7 @@ class TuiLsp(InTerminal, Lsps):
         self.config(may="")
         s = self.edit("F12 starts it")
         s.send(self.F12)
-        s.until("Start python for ship")
+        s.until(lambda: s.shows("Start python", "for ship?"))
         s.send("\r")
         s.until("Nothing was found")
         s.send(HOME)

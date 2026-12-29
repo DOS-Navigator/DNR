@@ -94,6 +94,7 @@ var
   Inside: Boolean = False;
   Note: AnsiString = '';                 { said until the next key, but long enough to be read }
   NoteAt: QWord = 0;
+  NoteOut: Boolean = False;              { that key has been pressed }
   NoteBad: Boolean = False;
   Soon: QWord = 0;                       { when to complete the word }
   Hard: Boolean = False;                 { the user has asked for it, or moved in it }
@@ -142,7 +143,7 @@ end;
 
 procedure Tell(const S: AnsiString; Bad: Boolean = False);
 begin
-  Note := S; NoteBad := Bad; NoteAt := NowMs;
+  Note := S; NoteBad := Bad; NoteAt := NowMs; NoteOut := False;
 end;
 
 procedure Shut;
@@ -825,6 +826,7 @@ begin
   Inside := True;
   U8On;
   Draw_ := False;
+  if NoteOut and (Note <> '') and (NowMs - NoteAt >= 1500) then begin Note := ''; NoteBad := False; NoteOut := False; Draw_ := True end;
   for I := 0 to High(All) do
   begin
     X := All[I];
@@ -847,7 +849,7 @@ begin
   if Lsp <> nil then
   begin
     for I := High(Lsp.Texts) downto 0 do if EdWith(Lsp.Texts[I].Path) = nil then Lsp.Close_(Lsp.Texts[I].Path);
-    Draw_ := Lsp.Tick;
+    if Lsp.Tick then Draw_ := True;
     if Lsp.Error <> '' then begin Tell(Lsp.Error, True); Lsp.Error := ''; Lsp.Say_ := ''; Draw_ := True end
     else if Lsp.Say_ <> '' then begin if not NoteBad or (Note = '') then Tell(Lsp.Say_); Lsp.Say_ := ''; Draw_ := True end;
     { a question that is open comes first }
@@ -891,7 +893,9 @@ begin
   Result := False;
   X := EdOf(E);
   if X = nil then Exit;
-  if (Note <> '') and (NowMs - NoteAt > 1500) then begin Note := ''; NoteBad := False; PEditWindow(X.E^.Owner)^.AInfo^.Draw end;
+  if Note <> '' then
+    if NowMs - NoteAt < 1500 then NoteOut := True
+    else begin Note := ''; NoteBad := False; PEditWindow(X.E^.Owner)^.AInfo^.Draw end;
   if Event.KeyCode <> kbBack then Soon := 0;
   if (Pop = poNone) or (PopEd <> X) or (Lsp = nil) then Exit;
   Result := True;
