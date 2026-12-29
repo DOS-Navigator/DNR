@@ -5209,6 +5209,9 @@ class DayEngine(Days):
     def test_quick(self):
         today = datetime.date.today()
         n = lambda d: str(today + datetime.timedelta(d))
+        working = today + datetime.timedelta(datetime.datetime.now().hour >= 9)
+        while working.weekday() > 4:
+            working += datetime.timedelta(1)
         for text, want in {
             "tomorrow 14:00-15:30 Dentist @Main street 5 !": [n(1) + "T14:00", n(1) + "T15:30", "Dentist", "Main street 5", "5", "", ""],
             "Dinner tomorrow at 7pm": [n(1) + "T19:00", n(1) + "T20:00", "Dinner", "", "", "", ""],
@@ -5225,7 +5228,7 @@ class DayEngine(Days):
             "Team meeting monday 10:00 every week": None,
             "Water the plants every day": ["", "", "Water the plants", "", "", "", "FREQ=DAILY"],
             "every working day 9:00 Stand up": [
-                n(1) + "T09:00" if datetime.datetime.now().hour >= 9 else n(0) + "T09:00",
+                f"{working}T09:00",
                 None,
                 "Stand up",
                 "",
@@ -5233,6 +5236,7 @@ class DayEngine(Days):
                 "",
                 "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
             ],
+            "2027-01-02 9:00 Stand up every working day": ["2027-01-04T09:00", "2027-01-04T10:00", "Stand up", "", "", "", "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"],
             "Книги 2027-01-31 каждые две недели": ["2027-01-31", "2027-01-31", "Книги", "", "", "", "FREQ=WEEKLY;INTERVAL=2"],
             "Think about every day life in the old town": ["", "", "Think about every day life in the old town", "", "", "", ""],
         }.items():
