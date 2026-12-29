@@ -72,6 +72,7 @@ type
   end;
 
 { Puts Mark before every line of L, or takes it away when all of them have it }
+function  Indent(const S: AnsiString): Integer;      { how many bytes of white space it begins with }
 procedure ToggleComment(var L: TStrings_; const Mark, MarkEnd: AnsiString);
 
 implementation

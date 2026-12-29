@@ -70,6 +70,8 @@ os.environ[CONFIG] = os.path.join(CACHE, "config")
 # nor are appointments
 os.environ["DNR_DAY"] = os.path.join(CACHE, "Day")
 os.environ["DNR_SEEK"] = os.path.join(CACHE, "Seek")
+# and no language server of this computer is asked
+os.environ["DNR_LSP"] = "off"
 atexit.register(shutil.rmtree, CACHE, ignore_errors=True)
 
 
@@ -7396,6 +7398,284 @@ class GitEngine(Gits):
         kind, b64 = (self.tmp / "server" / "host.pub").read_text().split()[:2]
         (s.ssh / "known_hosts").write_text("[127.0.0.1]:%d %s %s\n" % (s.port, kind, b64))
         self.far("ssh://" + s.address + sshserver.there(b))
+
+
+class LspTool(DayTool):
+    TOOL = "lsp"
+
+
+class Lsps(Case):
+    """A project in a little language, and a language server that knows it"""
+
+    def setUp(self):
+        super().setUp()
+        said = subprocess.run([str(DN), "--help"], capture_output=True, timeout=60)
+        if said.returncode or not (os.environ.get("DNR_DAYTOOL") or self.has_engine()):
+            self.assertFalse(os.environ.get("DNR_REQUIRE_TOOLS"), "this dn has no engine")
+            self.skipTest("this dn was built without its engine")
+        self.log = self.tmp / "server.log"
+        self.log.write_text("")
+        self.ship = self.l / "ship"
+        (self.ship / "hull").mkdir(parents=True)
+        (self.ship / ".git").mkdir()
+        self.main = self.ship / "main.boat"
+        self.main.write_bytes("def deck\ndef mast\n\u00e9\U0001f600 mast leak\nuse deck  twice\n".encode())
+        self.keel = self.ship / "hull" / "keel.boat"
+        self.keel.write_bytes(b"def keel\r\nmast on keel\r\n")
+        self.ini = self.tmp / "lsp.ini"
+        self.config()
+
+    def has_engine(self):
+        said = subprocess.run([str(DN), "--licenses"], capture_output=True, timeout=60).stdout.decode("utf-8", "replace").lower()
+        return "libgit2" in said
+
+    def config(self, how="", may="yes"):
+        server = Path(__file__).with_name("lspserver.py")
+        text = '[servers]\nboat = "%s" "%s" "%s" %s\n' % (sys.executable, server, self.log, how)
+        self.ini.write_text(text + ("\n[folders]\n%s = %s\n" % (self.ship, may) if may else ""), "utf-8")
+
+
+class LspEngine(Lsps):
+    def tool(self, *files):
+        t = LspTool(self.ini)
+        self.addCleanup(t.close)
+        for f in files:
+            t("open", str(f), f.read_bytes().decode())
+        return t
+
+    def news(self, t, want):
+        """Rows, until there is one like that"""
+        out, end = [], time.time() + 20
+        while time.time() < end:
+            out += t("news")
+            if want(out):
+                return out
+            time.sleep(0.05)
+        self.fail(out)
+
+    def test_consent_and_settings(self):
+        self.config(may="")
+        t = LspTool(self.ini)
+        self.addCleanup(t.close)
+        about = t("about", str(self.main))[0]
+        self.assertEqual((about[2], about[3]), (str(self.ship), "ask"))
+        with self.assertRaises(LspTool.No) as e:
+            t("open", str(self.main), "")
+        self.assertEqual(e.exception.args[0], "ask")
+        self.assertEqual(self.log.read_text(), "")
+        t("allow", str(self.ship), "yes")
+        self.assertIn("boat = ", self.ini.read_text("utf-8"))
+        t("open", str(self.main), "")
+        self.assertEqual(t("about", str(self.keel))[0][3], "yes")
+        t("allow", str(self.ship), "no")
+        with self.assertRaises(LspTool.No) as e:
+            t("open", str(self.main), "")
+        self.assertEqual(e.exception.args[0], "off")
+        self.assertEqual(self.ini.read_text("utf-8").count(str(self.ship)), 1)
+        with self.assertRaises(LspTool.No) as e:
+            t("about", str(self.ship / "x.unheard"))
+        self.assertEqual(e.exception.args[0], "unknown")
+
+    def test_a_program_of_the_project_is_not_started(self):
+        mine = self.ship / ("gopls.exe" if WIN else "gopls")
+        mine.write_bytes(b"x")
+        mine.chmod(0o755)
+        (self.ship / "go.mod").write_text("module x")
+        with mock.patch.dict(os.environ, {"PATH": "." + os.pathsep + str(self.tmp / "nothing"), "HOME": str(self.tmp), "USERPROFILE": str(self.tmp)}):
+            old = os.getcwd()
+            os.chdir(self.ship)
+            try:
+                t = LspTool(self.ini)
+            finally:
+                os.chdir(old)
+            self.addCleanup(t.close)
+            with self.assertRaisesRegex(LspTool.No, "gopls") as e:
+                t("about", str(self.ship / "a.go"))
+            self.assertEqual(e.exception.args[0], "missing")
+
+    def test_what_is_wrong(self):
+        t = self.tool(self.main)
+        rows = self.news(t, lambda r: any(x[0] == "p" for x in r))
+        self.assertEqual(next(x for x in rows if x[0] == "p"), ["p", "2", "8", "2", "12", "1", "boat", "The hull has a leak"])
+        self.assertIn("ready", [x[3] for x in rows if x[0] == "s"])
+        t("text", str(self.main), "def deck\nall is tight\n")
+        rows = self.news(t, lambda r: any(x[0] == "d" and x[2] == "0" for x in r))
+        self.assertFalse([x for x in rows if x[0] == "p"])
+        t("saved", str(self.main))
+        t("close", str(self.main))
+        with self.assertRaises(LspTool.No):
+            t("hover", str(self.main), "0", "5")
+        t.close()
+        said = self.log.read_text("utf-8")
+        for x in ("initialized", "didOpen", "language boat", "didChange", "didSave", "didClose", "answer [null, null]", "shutdown", "exit"):
+            self.assertIn(x, said)
+
+    def test_questions(self):
+        t = self.tool(self.main)
+        f = str(self.main)
+        self.assertEqual(t.raw("hover", f, "2", "4"), "def mast\n\nA part of the boat")
+        self.assertEqual(t("def", f, "2", "4"), [[f, "1", "4", "1", "8", "def mast", ""]])
+        self.assertEqual(sorted((Path(r[0]).name, r[1], r[2]) for r in t("uses", f, "1", "5")), [("keel.boat", "1", "0"), ("main.boat", "1", "4"), ("main.boat", "2", "3")])
+        self.assertEqual([(Path(r[0]).name, r[5], r[6]) for r in t("find", f, "kee")], [("keel.boat", "keel", "function")])
+        with self.assertRaises(LspTool.No) as e:
+            t("impl", f, "1", "5")
+        self.assertEqual(e.exception.args[0], "cannot")
+
+    def test_completing(self):
+        t = self.tool(self.main)
+        f = str(self.main)
+        text = self.main.read_bytes().decode()
+        t("text", f, text + "\u00e9 de")
+        rows = t("complete", f, "4", "4")
+        self.assertEqual((rows[0], [r[1:] for r in rows[1:]]), (["2"], [["deck", "function", "a part"]]))
+        n = self.log.read_text().count("textDocument/completion")
+        t("text", f, text + "\u00e9 dec")
+        self.assertEqual(len(t("complete", f, "4", "5")), 2)
+        self.assertEqual(self.log.read_text().count("textDocument/completion"), n, "it asked again")
+        self.assertEqual(t("pick", rows[1][0], f, "4", "5"), [["e", f, "4", "2", "4", "5", "deck"]])
+        t("text", f, text + "\u00e9 an")
+        rows = t("complete", f, "4", "4")
+        self.assertEqual(t("pick", rows[1][0], f, "4", "4"), [["e", f, "4", "2", "4", "4", "anchor()"], ["e", f, "0", "0", "0", "0", "use anchor\n"]])
+
+    def test_changing(self):
+        t = self.tool(self.main)
+        f = str(self.main)
+        self.assertEqual(sorted((Path(r[0]).name, r[1]) for r in t("rename", f, "1", "5", "pole")), [("keel.boat", "1"), ("main.boat", "2")])
+        self.assertEqual(self.keel.read_bytes(), b"def keel\r\nmast on keel\r\n")
+        rows = t("apply")
+        self.assertEqual([r for r in rows if r[0] == "e"], [["e", f, "2", "3", "2", "7", "pole"], ["e", f, "1", "4", "1", "8", "pole"]])
+        self.assertEqual([r for r in rows if r[0] == "w"], [["w", str(self.keel)]])
+        self.assertEqual(self.keel.read_bytes(), b"def keel\r\npole on keel\r\n")
+        self.assertEqual([p.name for p in self.keel.parent.iterdir()], ["keel.boat"])
+        with self.assertRaisesRegex(LspTool.No, "This is no name"):
+            t("rename", f, "1", "5", "a b")
+        self.assertEqual(t("format", f, "4", "yes"), [["e", f, "3", "8", "3", "10", " "]])
+        self.news(t, lambda r: any(x[0] == "p" for x in r))
+        rows = t("fixes", f, "2", "9", "2", "9")
+        self.assertEqual([r[1] for r in rows], ["Mend the leak", "Paint it"])
+        self.assertEqual(t("fix", rows[0][0]), [[f, "1"]])
+        self.assertEqual(t("apply"), [["e", f, "2", "8", "2", "12", "tight"]])
+        self.assertEqual(t("fix", rows[1][0]), [[f, "1"]])
+        self.assertEqual(t("apply"), [["e", f, "0", "0", "0", "0", "# painted\n"]])
+
+    def test_one_that_dies_and_one_that_is_slow(self):
+        self.config("dead")
+        t = self.tool(self.main)
+        rows = self.news(t, lambda r: any(x[0] == "s" and x[3] == "dead" for x in r))
+        self.assertIn("The boat has sunk", [x[4] for x in rows if x[0] == "s"])
+        with self.assertRaises(LspTool.No) as e:
+            t("hover", str(self.main), "1", "5")
+        self.assertEqual(e.exception.args[0], "dead")
+        self.config("slow")
+        t = self.tool(self.main)
+        began = time.time()
+        t("news")
+        self.assertLess(time.time() - began, 1, "it waits for the server")
+        t.write("hover", str(self.main), "1", "5")
+        time.sleep(0.2)
+        t.p.stdin.write(b"stop\n")
+        t.p.stdin.flush()
+        self.assertEqual(t.p.stdout.readline().split(), [b"no", b"stopped"])
+        self.assertLess(time.time() - began, 1.4)
+        self.assertIn("def mast", t.raw("hover", str(self.main), "1", "5"))
+
+
+class GuiLsp(Lsps):
+    ON = "await:given=1"
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(os.environ.__setitem__, "DNR_LSP", os.environ["DNR_LSP"])
+        os.environ["DNR_LSP"] = str(self.ini)
+
+    def code(self, *steps, name="main", **more):
+        return self.gui("text:ship", "enter", *(["text:hull", "enter"] if name == "keel" else []), "text:" + name, "f4", "wait", *steps, **more)
+
+    def test_the_first_time(self):
+        self.config(may="")
+        s = self.code("dump", "down", "f12", "dump", "enter", "wait", "await:wrong=", "await:line=2", "dump", "esc", "text:keel")
+        self.assertTrue(s["server"][0].startswith("1 "), s["server"])
+        self.assertIn("F9", s["message"][0])
+        self.assertIn("Start ", s["asks"][0])
+        self.assertIn("ship = yes", self.ini.read_text("utf-8"))
+        self.assertEqual(self.log.read_text().count("root "), 1)
+        self.config(may="")
+        s = self.code("f12", "right", "enter", "wait", "dump", "f12")
+        self.assertIn("ship = no", self.ini.read_text("utf-8"))
+        self.assertIn("is not used", s["message"][-1])
+        self.assertTrue(s["server"][-1].startswith("3 "))
+
+    def test_what_is_wrong(self):
+        s = self.code("await:wrong=", "dump", "alt+f8", "dump", "f9", "text:problems", "enter", "dump", "esc", "del", "wait", "pause:600")
+        self.assertEqual(s["wrong"], ["1 3:9 The hull has a leak"] * 3)
+        self.assertEqual((s["line"][1], s["column"][1]), ("3", "13"))
+        self.assertEqual((s["title"], s["choice"]), (["1 problem"], ["The hull has a leak (boat) | main.boat:3 [here]"]))
+        self.assertEqual(self.main.read_bytes().count(b"leak"), 1)
+
+    def test_going_there_and_back(self):
+        s = self.code("await:wrong=", "ctrl+l", "text:2:6", "enter", "shift+f12", "await:overlay=code", "dump", "text:keel", "dump", "enter", "dump", "f12", "await:line=2", "wait", "dump", "alt+left", "dump", "alt+left", "dump")
+        self.assertEqual(s["title"][0], "Used in 3 places")
+        self.assertEqual(len([c for c in s["choice"][:3] if "main.boat:" in c]), 2, s["choice"])
+        self.assertEqual(s["choice"][3], "mast on keel | keel.boat:2 [here]")
+        self.assertEqual(s["line"][-4:-1], ["2", "2", "2"])
+        self.assertIn("keel", " ".join(o for o in s["opened"] if "[here]" in o))
+
+    def test_what_is_this(self):
+        s = self.code("await:wrong=", "down", "end", "alt+f12", "await:overlay=words", "dump", "text:x", "dump")
+        self.assertEqual(s["about"], ["def mast", "", "A part of the boat"])
+        self.assertEqual(s["overlay"], ["words", "none", "none"])
+
+    def test_completing(self):
+        s = self.code("await:wrong=", "ctrl+end", "text:d", "text:e", "wait", "dump", "text:c", "wait", "dump", "enter", "dump", "text:dec", "wait", "down", "enter", "wait", "f2")
+        self.assertEqual(s["word"], ["deck [here]", "deck [here]"])
+        self.assertTrue(self.main.read_bytes().decode().endswith("twice\ndec\ndeck"), self.main.read_bytes())
+        s = self.code("await:wrong=", "ctrl+end", "enter", "text:an", "ctrl+space", "wait", "tab", "wait", "f2", "dump", "ctrl+z", "f2")
+        text = self.main.read_bytes().decode()
+        self.assertTrue(text.startswith("def deck") and text.endswith("deck\nan"), text)
+
+    def test_what_is_added_elsewhere(self):
+        self.code("await:wrong=", "ctrl+end", "text:an", "ctrl+space", "wait", "enter", "wait", "text:!", "f2")
+        self.assertEqual(self.main.read_bytes().decode(), "use anchor\ndef deck\ndef mast\n\u00e9\U0001f600 mast leak\nuse deck  twice\nanchor()!")
+
+    def test_renaming(self):
+        s = self.code("await:wrong=", "ctrl+l", "text:2:6", "enter", "shift+f6", "dump", "ctrl+a", "text:pole", "enter", "await:overlay=confirm", "dump", "enter", "wait", "dump", "f2")
+        self.assertEqual((s["asks"][0], s["typed"][0]), ("Rename mast", "mast"))
+        self.assertEqual(s["asks"][1], "Change 3 places in 2 files?")
+        self.assertIn("Renamed in 2 files", s["message"][2])
+        self.assertEqual(self.main.read_bytes().decode(), "def deck\ndef pole\n\u00e9\U0001f600 pole leak\nuse deck  twice\n")
+        self.assertEqual(self.keel.read_bytes(), b"def keel\r\npole on keel\r\n")
+
+    def test_mending_and_laying_out(self):
+        s = self.code("await:wrong=", "alt+f8", "alt+enter", "await:overlay=code", "dump", "enter", "wait", "alt+shift+f", "wait", "f2", "dump", "ctrl+z", "ctrl+z", "f2")
+        self.assertEqual(s["choice"], ["Mend the leak |  [here]", "Paint it | "])
+        self.assertEqual(self.main.read_bytes().decode(), "def deck\ndef mast\n\u00e9\U0001f600 mast leak\nuse deck  twice\n")
+        self.code("await:wrong=", "alt+f8", "alt+enter", "await:overlay=code", "enter", "wait", "alt+shift+f", "wait", "f2")
+        self.assertEqual(self.main.read_bytes().decode(), "def deck\ndef mast\n\u00e9\U0001f600 mast tight\nuse deck twice\n")
+
+    def test_the_menu(self):
+        s = self.code("await:wrong=", "f9", "dump", "text:find", "enter", "text:ke", "enter", "await:overlay=code", "dump", "enter", "dump", "wait", "f9", "text:do not", "enter", "wait")
+        self.assertIn("F12", " ".join(s["choice"]))
+        self.assertIn("keel | keel.boat:1 [here]", s["choice"])
+        self.assertIn("ship = no", self.ini.read_text("utf-8"))
+
+    def test_one_that_dies(self):
+        self.config("dead")
+        s = self.code("pause:2500", "dump", "text:x", "f12")
+        self.assertIn("The boat has sunk", s["message"][0])
+        self.assertIn("The boat has sunk", s["message"][1])
+
+    def test_a_slow_one_does_not_hold_up_the_window(self):
+        self.config("slow")
+        began = time.time()
+        s = self.code("down", "end", "alt+f12", "text:x", "text:y", "f2")
+        self.assertLess(time.time() - began, 12)
+        self.assertIn(b"mastxy", self.main.read_bytes())
+
+    def test_other_files_have_none(self):
+        (self.l / "a.txt").write_text("a\n")
+        s = self.gui("text:a.txt", "f4", "wait", "f9", "dump", "f12")
+        self.assertNotIn("server", s)
+        self.assertIn("no language server", s["message"][0])
 
 
 class Code(Case):

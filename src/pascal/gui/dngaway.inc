@@ -105,6 +105,7 @@ end;
 { A copy that was changed and saved goes back to where it is from }
 procedure TApp.SavedTo(const F: AnsiString);
 begin
+  if Lsp <> nil then Lsp.Saved(F);
   if AwayOf(F) = '' then Exit;
   { later, when it is noticed that the copy has changed }
   if Job <> nil then Exit;

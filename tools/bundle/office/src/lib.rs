@@ -45,6 +45,7 @@ mod day;
 mod far;
 mod font;
 mod git;
+mod lsp;
 mod ical;
 mod layout;
 mod music;

@@ -111,7 +111,7 @@ begin
     DrawTop;
     if NHits > 0 then Dec(NHits);
   end;
-  if not (Ov in [ovMenu, ovPlaces, ovBoxes, ovHeads]) then
+  if not (Ov in [ovMenu, ovPlaces, ovBoxes, ovHeads, ovLsp, ovLspWords]) then
     if T.Dark then C.Fill(0, 0, C.W, C.H, WithAlpha(T.Bg, 150)) else C.Fill(0, 0, C.W, C.H, WithAlpha(T.Text, 95));
   Hit(RectOf(0, 0, C.W, C.H), hkOutside, 0, 0);
   if (Ov = ovMenu) and (MenuX < 0) then DrawTop;
@@ -137,6 +137,8 @@ begin
     ovDay: DrawDayForm;
     ovGitMenu: DrawGitMenu;
     ovCommit: DrawCommit;
+    ovLsp: DrawLspList;
+    ovLspWords: DrawLspWords;
   end;
 end;
 
@@ -423,6 +425,7 @@ begin
     prDayNew: Agd.New(X);
     prDayFind: Agd.Look(X);
     prGitAsk..prGitClone: begin GitPrompt(X, Dst); if Dst <> '' then Bad(Dst) end;
+    prLspRename, prLspFind: begin LspPrompt(X, Dst); if Dst <> '' then Bad(Dst) end;
     prSeekDir:
       begin
         Dst := FullPath(X, P[Act].Path);
@@ -643,6 +646,7 @@ begin
     cfDayOff: if B = 0 then Agd.Remove(False);
     cfDiffSave: if B < 2 then begin if B = 0 then SaveCompare; if (B = 1) or not Cmr.Modified then begin FreeAndNil(Cmr); Screen := scPanels; Refresh end end;
     cfGitAsk..cfGitInit: GitConfirm(CfKind, B);
+    cfLspStart, cfLspPlan: LspConfirm(CfKind, B);
     cfDayAdd: if B = 0 then begin OpenDay; if Agd <> nil then Agd.Import(DyFile) end else if B = 1 then ShowDoc(DyFile, False);
     cfPack: if B = 0 then StartPack else PackPw := '';
     cfQuitMail: if B = 0 then Quit := True;
@@ -1525,6 +1529,15 @@ begin
     ovDay: Result := DayFormKey(K, M);
     ovGitMenu: Result := GitMenuKey(K, M);
     ovCommit: Result := CommitKey(K, M);
+    ovLsp: Result := LspListKey(K, M);
+    ovLspWords:
+      case K of
+        kkUp: Dec(LsTop);
+        kkDown: Inc(LsTop);
+        kkPgUp: Dec(LsTop, 10);
+        kkPgDn: Inc(LsTop, 10);
+      else Ov := ovNone;
+      end;
     ovErrors:
       if K in [kkEsc, kkEnter, kkSpace, Ord('C')] then Ov := ovNone
       else ListKey(K, Length(Errs) - ListRows + 1);

@@ -85,6 +85,10 @@ pub extern "C" fn dnr_tool_run() -> i32 {
             let args: Vec<String> = args.iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
             exit(crate::git::main(&args))
         }
+        "lsp" => {
+            let args: Vec<String> = args.iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+            exit(crate::lsp::main(&args))
+        }
         "seek" => {
             let args: Vec<String> = args.iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
             exit(crate::seek::main(&args))
