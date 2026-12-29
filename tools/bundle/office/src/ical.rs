@@ -384,8 +384,15 @@ impl When {
     }
 }
 
-/// The zone this computer is in
+/// The zone this computer is in, or the one that this program was given: the clock goes by TZ, too
 pub fn here() -> Option<Tz> {
+    #[cfg(unix)]
+    if let Ok(tz) = std::env::var("TZ") {
+        let name = tz.trim_start_matches(':');
+        if let Ok(z) = Tz::from_str(name.rsplit_once("zoneinfo/").map_or(name, |p| p.1)) {
+            return Some(z);
+        }
+    }
     iana_time_zone::get_timezone().ok().and_then(|n| Tz::from_str(&n).ok())
 }
 
