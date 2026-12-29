@@ -7889,6 +7889,10 @@ class ScriptEngine(Scripts):
         # what reads from dn itself is not there
         self.assertIn("nil", self.bad("io.read()"))
 
+    def test_the_one_of_the_readme(self):
+        text = (Path(__file__).parent.parent / "README.md").read_text("utf-8").split("```lua\n")[1].split("```")[0]
+        self.assertEqual(self.run_(text, edited="x", body="a\n\nb"), [["text", "1. a\n\n2. b"]])
+
     def test_shared_parts_and_stopping(self):
         (self.own / "lib").mkdir()
         (self.own / "lib" / "words.lua").write_text("return {shout = function(x) return x:upper() end}")

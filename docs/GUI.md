@@ -33,6 +33,8 @@ Every action has a key, and the function keys are the ones DOS Navigator always 
 | Ctrl+E | Open a web page | F11 | Mail |
 | Ctrl+F11 | Music | Shift+F11, Ctrl+Shift+F11 | Play or pause, next song |
 | Alt+F11 | Your day | Shift+F7, Ctrl+Shift+F | Search everything |
+| Ctrl+F8, Ctrl+Shift+F8 | Git, history of this file | Ctrl+F7 | Compare files |
+| Alt+F10 | My commands | Ctrl+F9 | Next theme |
 | Shift+F1, Shift+F2 | Pack, unpack | Ctrl+Z | Take back copying, moving, renaming |
 | Ctrl+F2 | Rename many | Ctrl+P | Find a command |
 | F2, F3, F4 | Rename, view, edit | F1 | Every key |
@@ -232,7 +234,31 @@ The [README](../README.md#music) has the formats and limits.
 | Ctrl+/ | Make the lines a comment, and back | Tab, Shift+Tab | Move the chosen lines right, left |
 | F7, Shift+F7 | Find, find next | Ctrl+Z, Ctrl+Y | Undo, redo |
 
-The [README](../README.md#programs) has the languages and limits.
+With a language server that you have installed the editor also completes words and shows what is wrong:
+
+![Words to complete, and what is wrong](images/gui-code.png)
+
+| Key | Action | Key | Action |
+| :--- | :--- | :--- | :--- |
+| Ctrl+Space | Complete the word | Alt+F12 | What is this? |
+| F12, Alt+Left | To where it is defined, back | Shift+F12 | Where it is used |
+| Alt+F8 | Next problem | Alt+Enter | Mend or improve this |
+| Shift+F6 | Rename everywhere | Alt+Shift+F | Lay out the text |
+| F9 | All of these, and stopping the server | | |
+
+The [README](../README.md#programs) has the languages, servers and limits.
+
+## Git and comparing files
+
+![The history of a repository](images/gui-git.png)
+
+**Ctrl+F8** opens the repository of this folder: its changes, history and branches. **F9** there lists everything that can be done with the row under the cursor, with the keys. **Ctrl+F7** compares two files side by side; **F5** copies a difference to the other side and **Space** goes to the next one. The [README](../README.md#git-and-comparing-files) has all keys.
+
+## Commands of your own
+
+![The commands that fit a text](images/gui-mine.png)
+
+**Alt+F10** shows the commands that you wrote in Lua. **Ins** makes one, **F4** changes it, **F1** lists what it can do. They are found with **Ctrl+P** too, and may have a key of their own. The [README](../README.md#commands-of-your-own) shows one.
 
 ## Themes and size
 
@@ -276,6 +302,9 @@ The sources are in `src/pascal/gui`, in plain Free Pascal.
 | `dngtool.pas`, `dngmeta.inc`, `dngweb.inc` | Running fd, the tags, ExifTool and ELinks, and the dialogs for them. `../TAGMETA.PAS` has those of the terminal interface |
 | `dngmail.pas`, `dngmbox.inc` | Accounts, passwords and messages through Himalaya, and the screens for them. `../MAILVIEW.PAS` has those of the terminal interface |
 | `dngday.pas`, `dngsync.pas`, `dngdays.inc` | Your day and its accounts, and the screen for them. `../DAYVIEW.PAS` has that of the terminal interface |
+| `dnggit.pas`, `dngdiff.pas`, `dnggits.inc` | Git and comparing files, and the screens for them. `../GITVIEW.PAS` and `../DIFFVIEW.PAS` have those of the terminal interface |
+| `dnglsp.pas`, `dnglsps.inc` | Language servers, and what the editor shows of them. `../LSPVIEW.PAS` has that of the terminal interface |
+| `dngown.pas`, `dngowns.inc` | The user's own commands, and the screens for them. `../OWNVIEW.PAS` has those of the terminal interface |
 | `dngseek.pas`, `dngseeks.inc` | The search, and the screen for it. `../SEEKVIEW.PAS` has that of the terminal interface |
 | `dngpdf.pas`, `dngpages.inc` | PDF documents through PDFium, and the screens for them. `../PDFVIEW.PAS` has those of the terminal interface |
 | `dngsheet.pas`, `dngsheets.inc` | A workbook, and the screen for it. `../SHEETVW.PAS` has that of the terminal interface |
