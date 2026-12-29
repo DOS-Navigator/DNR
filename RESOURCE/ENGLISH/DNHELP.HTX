@@ -140,7 +140,7 @@ assisted by councils and ideas, as well as all who did not obstruct.
   F7    {Mkdir      :MkDir}{Format      :Format}{UU Encode     :UUEncode}{Find file     :FileFind}
   F8    {Delete     :DeleteFiles}{Single Del  :_}{UU Decode     :UUDecode}{Cmd history   :CmdHistory}
   F9    {Next Wnd   :WindowsFeature}{Prev Wnd    :WindowsFeature}{Print         :PrintManager}{Game          :Game}
-  F10   {Main Menu  :MainMenu}{Ega Lines   :_}{VideoMode 1   :_}{VideoMode 2   :_}
+  F10   {Main Menu  :MainMenu}{Ega Lines   :_}{My commands   :Own}{VideoMode 2   :_}
   F11              {Sprdsheet   :SpreadSheet}{Music         :Music}{Your day      :Day}
 
 
@@ -1858,6 +1858,8 @@ and second the name of a file-list of files marked in this panel.
 
   and {Example of User Menu:MenuExample}.
 
+ With a few lines of Lua a command can do more: {My commands:Own}.
+
 .topic LUserMenu
 .title Local User Menu
 
@@ -3297,6 +3299,71 @@ does not know, or switch one off:
 
  dn starts servers only from the folders of PATH and the usual places
 for them, and never from the project itself.
+
+.topic Own=48101
+.title My commands
+
+ Alt-F10 shows commands of your own, those that make sense for the
+panel or for the text in the editor. Each is a file with a few lines
+of Lua in the folder `commands' beside the settings.
+
+  Enter        Run it. Esc stops one that takes long
+  F4           Change it
+  Ins          Make a new one, with an example in it
+  F8           Delete it. The file goes to the trash
+
+ The first lines of the file say what it is:
+
+  -- name: Number the lines
+  -- about: Puts a number before each line
+  -- key: ctrl+alt+n
+  -- for: text
+
+ The key works when dn does not use it itself. `for' is text for the
+editor; files; folder; or endings such as jpg png.
+
+ What is on the screen
+
+  dn.files            The marked files, or the one at the cursor
+  dn.file             The one at the cursor
+  dn.folder, dn.other The folders of this and the other panel
+  dn.text             In the editor: the whole text
+  dn.chosen           In the editor: the marked part, or nil
+  dn.edited           In the editor: the path of the file
+
+ Questions. The answer is nil when Esc was pressed
+
+  dn.ask(title, text)      A line of text
+  dn.choose(title, list)   One of a list, and its number
+  dn.confirm(text)         true or false
+
+ What dn does when the command has ended
+
+  dn.say(text)             A line
+  dn.show(text, title)     A page of text. print does the same
+  dn.open(path, line)      Open a file, to edit it when there is
+                           a line
+  dn.go(path)              The panel goes there
+  dn.replace(text)         Instead of the marked part, or of the
+                           whole text
+  dn.insert(text)          At the cursor
+
+ Files and programs
+
+  dn.read(path), dn.write(path, text)
+  dn.list(folder)          Each has name, path, ext, folder, size
+                           and time
+  dn.info(path)            The same for one of them, or nil
+  dn.exists(path), dn.mkdir(path), dn.join(folder, name)
+  dn.copy(from, to, over), dn.move(from, to, over)
+                           over: true replaces what is there
+  dn.trash(path)
+  dn.run(program, ...)     Its ok, code, out and err
+  dn.progress(text, part, whole)
+
+ The rest of Lua 5.5 is there too. A command may do all that you may
+do yourself, so read one that you got from somebody else before you
+run it.
 
 .topic RenameMany=48092
 .title Many names at once

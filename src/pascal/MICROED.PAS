@@ -308,7 +308,7 @@ const
 implementation
 
 uses {$IFNDEF CPUI8086} DnPlat, {$ENDIF} Gauge, FViewer, Histlist, Macro, Editor, WinClp, DNUtil, Histries,
-     xTime, FileCopy{$IFNDEF CPUI8086}, CodeView, LspView, KeepText, SafeText{$ENDIF};
+     xTime, FileCopy{$IFNDEF CPUI8086}, CodeView, LspView, OwnView, KeepText, SafeText{$ENDIF};
 
 const
     On          = True;
@@ -3504,6 +3504,7 @@ begin
               cmWindowsPaste: PasteWinBlock;
 {$IFNDEF CPUI8086}
               cmLspComplete..cmLspStop: begin LspCommand(@Self, Event.Command); CE end;
+              cmOwn, cmOwnKey: begin CM_OwnText(@Self, Event.Command = cmOwnKey); CE end;
 {$ENDIF}
               cmBracketPair,
               cmCodeList, cmPickMore, cmPickLess, cmComment,

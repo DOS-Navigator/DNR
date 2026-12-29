@@ -22,6 +22,7 @@
 //  dngdiffs.inc  two texts side by side
 //  dnggits.inc   git
 //  dnglsps.inc   language servers in the editor
+//  dngowns.inc   the user's own commands
 //  dngshell.inc  terminals
 //  dngwork.inc   several of them open at the same time
 //
@@ -45,7 +46,7 @@ function RunGui(const A: TStrings_): Integer;
 
 implementation
 
-uses Math, SysUtils, dngdiff, dnggit, dnglsp, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob, dngspot, dngundo, dngnames, dngtool, dngpdf, dngsheet, dngpic, dngmus, dngmail, dngcode, dngterm, dngline, dngsafe, dngday, dngseek;
+uses Math, SysUtils, dngdiff, dnggit, dnglsp, dngown, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob, dngspot, dngundo, dngnames, dngtool, dngpdf, dngsheet, dngpic, dngmus, dngmail, dngcode, dngterm, dngline, dngsafe, dngday, dngseek;
 
 type
   TSort = (soName, soExt, soSize, soTime);
@@ -70,7 +71,7 @@ type
 
   TScreen = (scPanels, scView, scEdit, scOutput, scWeb, scMail, scWrite, scPdf, scSheet, scPics, scMusic, scTerm, scDay, scSeek, scDiff, scGit);
   TOverlay = (ovNone, ovMenu, ovPalette, ovPrompt, ovConfirm, ovPlaces, ovHelp, ovJob, ovAsk,
-              ovFind, ovErrors, ovTags, ovByTag, ovMeta, ovBoxes, ovAccount, ovHeads, ovPages, ovNaming, ovDay, ovGitMenu, ovCommit, ovLsp, ovLspWords);
+              ovFind, ovErrors, ovTags, ovByTag, ovMeta, ovBoxes, ovAccount, ovHeads, ovPages, ovNaming, ovDay, ovGitMenu, ovCommit, ovLsp, ovLspWords, ovOwn, ovOwnRun);
 
   TPrompt = (prCopy, prMove, prDuplicate, prRename, prMkDir, prNewFile, prGoto, prMark, prUnmark,
              prFilter, prFindText, prShell, prMeta, prWeb, prWebFind, prMailFind, prMailText,
@@ -78,12 +79,12 @@ type
              prPdfPw, prPdfGo, prPdfFind, prPdfAdd, prPdfAddPw, prPdfOut, prPdfSave, prPdfMove, prPdfMark, prPdfUnmark,
              prPicSize, prPicSave, prLine, prSpot, prUnpack, prPack, prPackPw, prPackPw2, prConnect, prDayNew, prDayFind, prSeekDir,
              prGitAsk, prGitBranch, prGitTag, prGitRename, prGitFind, prGitStash, prGitRemote, prGitWho, prGitWhoMail, prGitClone,
-             prLspRename, prLspFind);
+             prLspRename, prLspFind, prOwnLine, prOwnNew);
   TConfirm = (cfTrash, cfDelete, cfUndo, cfCloseEdit, cfQuitJob, cfOverwrite, cfTagDb, cfStrip,
               cfMailErase, cfMailOff, cfDraft, cfQuitMail, cfPdfClose, cfPdfSigned, cfPdfStale, cfPdfOver,
               cfPicLeave, cfPicOver, cfPicThere, cfTermEnd, cfLost, cfSpot, cfPack, cfDayEdit, cfDayGone, cfDayAdd, cfDayOff,
               cfDiffSave, cfGitAsk, cfGitDiscard, cfGitDrop, cfGitAnyway, cfGitAbort, cfGitSolved, cfGitInit,
-              cfLspStart, cfLspPlan);
+              cfLspStart, cfLspPlan, cfOwnAsk, cfOwnBad, cfOwnDrop);
 
   THitKind = (hkCmd, hkKey, hkRow, hkPanel, hkCrumb, hkSort, hkMenu, hkItem, hkList, hkButton,
               hkPlace, hkOutside, hkText, hkLink, hkSide, hkMail, hkFile, hkField);
@@ -91,7 +92,7 @@ type
 
   TLspRow = record Title, Note: AnsiString; What, Grade: Integer end;
 
-  TPalItem = record Cmd: TCmd; Path: AnsiString; Score: Integer end;
+  TPalItem = record Cmd: TCmd; Path: AnsiString; Score, Own: Integer end;    { Own: from 1, one of PalOwn }
 
   TTaskKind = (tkPanel, tkInit, tkHave, tkAll, tkChange, tkQuery, tkKeep, tkMeta, tkPeek, tkWrite);
   TTask = record Kind: TTaskKind; Args, Files: TStrings_; Dir: AnsiString end;
@@ -275,6 +276,7 @@ type
     Inp: TInput;
     List, ListTop, ListRows: Integer;
     Pal: array of TPalItem;
+    PalOwn: TOwnCmds;
     PrTitle, PrHint, PrOk: AnsiString;
     PrKind: TPrompt;
     PrErr: AnsiString;
@@ -392,6 +394,14 @@ type
     CmAt, CmTop, CmRows: Integer;
     CmAmend: Boolean;
     CmErr: AnsiString;
+    { the user's own commands }
+    Own: TOwn;                         { the one at work }
+    OwRows: TOwnCmds;                  { those in the list }
+    OwAsked: Boolean;                  { its question is on the screen }
+    OwnAt: TDoc;                       { the text it was started for }
+    OwFile: AnsiString;                { where it went wrong }
+    OwLine: Integer;
+    LsTitle: AnsiString;               { above a list it lets choose from }
     { language servers }
     LsAt, LsSoon: QWord;               { since when nothing is edited; when to complete the word }
     LsPop, LsHard: Boolean;            { the words that fit are shown; the user has asked for them, or moved in them }
@@ -649,6 +659,22 @@ type
     procedure LspAfter(const Str: AnsiString);
     procedure LspPrompt(const X: AnsiString; out Why: AnsiString);
     procedure LspConfirm(K: TConfirm; B: Integer);
+    function  OwnScene: TOwnHere;
+    procedure OpenOwn;
+    procedure OwnFill;
+    procedure DrawOwn;
+    function  OwnListKey(K: Word; M: Byte): Boolean;
+    procedure OwnEdit(const F: AnsiString; Line: Integer);
+    function  OwnByKey(K: Word; M: Byte): Boolean;
+    procedure OwnStart(const X: TOwnCmd);
+    procedure OwnTick;
+    procedure OwnReply(Yes: Boolean; const X: AnsiString);
+    procedure DrawOwnRun;
+    procedure OwnDone;
+    procedure OwnShow(const Title, Text: AnsiString);
+    procedure OwnPrompt(const X: AnsiString; out Why: AnsiString);
+    procedure OwnConfirm(K: TConfirm; B: Integer);
+    procedure OwnHelp;
     procedure DayTick;
     procedure AskNewDay(const Text: AnsiString);
     function  DayColour(const List_: AnsiString): TColor;
@@ -1457,6 +1483,7 @@ end;
 {$I dngdiffs.inc}
 {$I dnggits.inc}
 {$I dnglsps.inc}
+{$I dngowns.inc}
 {$I dngover.inc}
 {$I dngnaming.inc}
 {$I dngshell.inc}
@@ -2130,6 +2157,7 @@ begin
     cmDay: OpenDay;
     cmSeek: OpenSeek;
     cmDiff: CompareFiles;
+    cmOwn: OpenOwn;
     cmGit: OpenGit(GitPlace, 0, '');
     cmGitFile:
       if (Screen in [scView, scEdit]) and (Doc <> nil) then OpenGit(ParentOf(Doc.Path), 1, Doc.Path)
@@ -2278,7 +2306,7 @@ begin
   { a reminder lies over everything }
   if (K = kkEsc) and (Agd <> nil) and (Agd.Rings <> nil) then begin Agd.Rings := nil; Exit(True) end;
   if (Cm in [cmPages, cmNextPage, cmPrevPage, cmBeside, cmTerm, cmNewTerm]) or
-     (Screen = scEdit) and (Cm = cmDiff) or
+     (Screen = scEdit) and (Cm in [cmDiff, cmOwn]) or
      (Screen <> scPanels) and (Cm in [cmMail, cmDay, cmMusic, cmMusPlay, cmMusNext, cmSeek, cmGit, cmGitFile]) and ((Cm <> cmSeek) or not (Screen in [scView, scEdit, scWrite, scWeb, scMail, scPdf, scSheet]) or (K = Ord('F'))) then begin Exec(Cm); Exit(True) end;
   if (Screen <> scPanels) and (K = Ord('W')) and (M = kmCtrl) then begin ClosePage; Exit(True) end;
   { closing one page after the other must not end the program by one key too many }
@@ -2306,6 +2334,7 @@ begin
     scWrite: begin Result := WriteKey(K, M); if (Screen = scWrite) and (DrAt = DrText) and (K = kkEnter) then VLeft := 0 end;
   else Result := PanelKey(K, M);
   end;
+  if not Result then Result := OwnByKey(K, M);
 end;
 
 procedure TApp.Typed(const Str: AnsiString);
@@ -2324,6 +2353,7 @@ begin
     ovDay: begin if (DyAt <= High(DyIn)) and (Agd.Form.F[DyAt].Names = nil) and not Agd.FormWait then begin InputInsert(DyIn[DyAt], Str); Agd.FormErr := '' end; Exit end;
     ovCommit: begin CmErr := ''; if CmAt = 1 then CmDoc.Insert_(Str, True) else if CmAt = 0 then InputInsert(CmIn, Str); Exit end;
     ovLsp: begin InputInsert(Inp, Str); LspFill; Exit end;
+    ovOwn: begin InputInsert(Inp, Str); OwnFill; Exit end;
     ovAccount:
       begin
         if AfAt <= High(AfIn) then begin InputInsert(AfIn[AfAt], Str); AfErr := ''; AccountGuess end;
@@ -2537,8 +2567,9 @@ begin
         AltTap := False; MouseUsed := False;
         Mods := E.Mods;
         Swallow := False;
-        { AltGr arrives as Ctrl+Alt and only composes characters }
-        if E.Mods and (kmCtrl or kmAlt) <> (kmCtrl or kmAlt) then Swallow := Key(E.Key, E.Mods);
+        { AltGr arrives as Ctrl+Alt and only composes characters, unless the user gave such a key to a command }
+        if E.Mods and (kmCtrl or kmAlt) <> (kmCtrl or kmAlt) then Swallow := Key(E.Key, E.Mods)
+        else if Ov = ovNone then Swallow := OwnByKey(E.Key, E.Mods);
       end;
     evText: begin if not Swallow then Typed(E.Text); Swallow := False end;
     evMods:
@@ -2734,7 +2765,7 @@ function TApp.Dump: AnsiString;
 const
   SN: array[TScreen] of AnsiString = ('panels', 'view', 'edit', 'output', 'web', 'mail', 'write', 'pdf', 'sheet', 'picture', 'music', 'terminal', 'day', 'search', 'compare', 'git');
   ON_: array[TOverlay] of AnsiString = ('none', 'menu', 'palette', 'prompt', 'confirm', 'places', 'help',
-                                        'job', 'ask', 'find', 'errors', 'tags', 'bytag', 'meta', 'boxes', 'account', 'heads', 'pages', 'naming', 'form', 'actions', 'commit', 'code', 'words');
+                                        'job', 'ask', 'find', 'errors', 'tags', 'bytag', 'meta', 'boxes', 'account', 'heads', 'pages', 'naming', 'form', 'actions', 'commit', 'code', 'words', 'commands', 'running');
 var
   I: Integer;
 begin
@@ -2965,6 +2996,7 @@ begin
     Result := Result + #10'title=' + LspListTitle;
     for I := 0 to High(LsRows) do begin Result := Result + #10'choice=' + LsRows[I].Title + ' | ' + LsRows[I].Note; if I = List then Result := Result + ' [here]' end;
   end;
+  if Ov = ovOwn then for I := 0 to High(OwRows) do begin Result := Result + #10'choice=' + OwRows[I].Name + ' | ' + OwRows[I].About + ' | '; if OwRows[I].K <> 0 then Result := Result + KeyText(OwRows[I].K, OwRows[I].M); if I = List then Result := Result + ' [here]' end;
   if Ov = ovLspWords then for I := 0 to High(LsWords) do Result := Result + #10'about=' + LsWords[I];
   if (Agd <> nil) and (Screen = scDay) then
   begin
@@ -3195,6 +3227,7 @@ begin
   Agd.Free;
   Sk.Free;
   LspEnd;
+  Own.Free;
   CmDoc.Free;
   Bk.Free; Pd.Free; Pict.Free;
   PvBook.Free; PvPdf.Free; PvCd.Free; CdDoc.Free;

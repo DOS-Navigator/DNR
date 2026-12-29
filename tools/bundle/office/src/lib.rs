@@ -46,6 +46,7 @@ mod far;
 mod font;
 mod git;
 mod lsp;
+mod script;
 mod ical;
 mod layout;
 mod music;

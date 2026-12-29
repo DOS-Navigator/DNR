@@ -653,6 +653,8 @@ CONST
   cmGit             = 11181;
   cmGitFile         = 11182;
   cmClone           = 11183;
+  cmOwn             = 11184;
+  cmOwnKey          = 11185;
   cmDayFile         = 11178;            { InfoPtr: the name of a file. Is it one for the calendar? }
   cmPanelHere       = 11170;            { asks whether this panel is still there }
 

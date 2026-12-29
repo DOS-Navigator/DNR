@@ -328,7 +328,7 @@ begin
   begin
     if not Exists(X.Path) then begin Say(NameOf(X.Path) + ' is not there any more', True); Exit end;
     GoHome;
-    if not GoFile(X.Path, True) then ShowDoc(X.Path, True);
+    OpenFile(X.Path, cmEdit);
     Settle;
   end;
   if (Doc = nil) or not (Screen in [scEdit, scView]) then Exit;
@@ -363,7 +363,7 @@ var
   end;
 
 begin
-  LsMode := A; LsAll := nil;
+  LsMode := A; LsAll := nil; LsTitle := '';
   case A of
     laNone:
       for B := Succ(laNone) to High(TLspAct) do
@@ -410,6 +410,7 @@ end;
 
 function TApp.LspListTitle: AnsiString;
 begin
+  if LsTitle <> '' then Exit(LsTitle);
   case LsMode of
     laNone: Result := 'What can be done here';
     laList: Result := Plural(Length(LsAll), 'problem', 'problems');
@@ -483,6 +484,7 @@ begin
         if LsRows = nil then Exit;
         Ov := ovNone;
         N := LsRows[List].What;
+        if Own <> nil then begin OwnReply(True, IntToStr(N)); Exit end;
         case LsMode of
           laNone: LspDo(TLspAct(N));
           laFix: Lsp.TakeFix(N);

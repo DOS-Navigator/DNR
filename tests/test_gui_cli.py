@@ -7784,6 +7784,327 @@ class TuiLsp(InTerminal, Lsps):
         self.saved(s, "def deck\ndef mast\n\u00e9\U0001f600 mast tight\nuse deck  twice\n")
 
 
+class ScriptTool(DayTool):
+    TOOL = "script"
+
+    @staticmethod
+    def args(home):
+        return []
+
+
+class Scripts(Case):
+    """The user's own commands"""
+
+    def setUp(self):
+        super().setUp()
+        said = subprocess.run([str(DN), "--licenses"], capture_output=True, timeout=60).stdout.decode("utf-8", "replace").lower()
+        if "mlua" not in said and not os.environ.get("DNR_DAYTOOL"):
+            self.assertFalse(os.environ.get("DNR_REQUIRE_TOOLS"), "this dn runs no scripts")
+            self.skipTest("this dn was built without its engine")
+        self.own = self.tmp / "commands"
+        self.own.mkdir()
+        self.addCleanup(os.environ.pop, "DNR_COMMANDS", None)
+        os.environ["DNR_COMMANDS"] = str(self.own)
+        for n, t in (("a.txt", "one\n"), ("b.txt", "two\n"), ("c.jpg", "x")):
+            (self.l / n).write_bytes(t.encode())
+
+    def script(self, text, called="try", **head):
+        f = self.own / (called + ".lua")
+        f.write_bytes(("".join("-- %s: %s\n" % (k.rstrip("_"), v) for k, v in head.items()) + text).encode())
+        return f
+
+
+class ScriptEngine(Scripts):
+    def run_(self, text, *files, answers=(), edited="", body="", chosen="", **more):
+        answers = list(answers)
+        self.asked = []
+
+        def answer(kind, what):
+            self.asked.append((kind, what))
+            return answers.pop(0)
+
+        t = ScriptTool("", answer)
+        self.addCleanup(t.close)
+        return t("run", str(self.script(text, **more)), str(self.l), str(self.r), str(files[0]) if files else "", edited, body, chosen, *map(str, files))
+
+    def bad(self, text, *files, **more):
+        with self.assertRaises(ScriptTool.No) as e:
+            self.run_(text, *files, **more)
+        self.assertEqual(e.exception.args[0], "script")
+        return e.exception.args[1]
+
+    def test_what_it_knows(self):
+        s = self.run_('for k, v in ipairs(dn.files) do dn.say(k, v) end dn.say(dn.folder) dn.say(dn.other) dn.say(dn.file) dn.say(dn.text) dn.say(_VERSION)', self.l / "a.txt", self.l / "b.txt")
+        self.assertEqual([r[1:] for r in s], [["1", str(self.l / "a.txt")], ["2", str(self.l / "b.txt")], [str(self.l)], [str(self.r)], [str(self.l / "a.txt")], ["nil"], ["Lua 5.5"]])
+        s = self.run_('dn.replace(dn.text:upper()) dn.insert(dn.chosen .. "\\t%") dn.say(dn.edited)', edited="x y.txt", body="a\nb\u00e9", chosen="b")
+        self.assertEqual(s, [["text", "A\nB\u00e9"], ["put", "b\t%"], ["say", "x y.txt"]])
+
+    def test_questions(self):
+        text = 'local a = dn.ask("Your name", "Ada") local b, n = dn.choose("Which", {"x", {name = "y", v = 5}}) local c = dn.confirm("Really?") dn.say(tostring(a) .. tostring(b and b.v) .. tostring(n) .. tostring(c))'
+        self.assertEqual(self.run_(text, answers=["+Bo", "+1", "+"]), [["say", "Bo52true"]])
+        self.assertEqual(self.asked, [("line", "Your name\nAda"), ("choose", "Which\nx\ny"), ("yes", "Really?")])
+        self.assertEqual(self.run_(text, answers=["-", "-", "-"]), [["say", "nilnilnilfalse"]])
+
+    def test_files(self):
+        s = self.run_("""
+            local t = dn.read("a.txt") .. dn.read(dn.join(dn.folder, "b.txt"))
+            dn.mkdir("new/deep")
+            dn.write("new/deep/\u00fc.txt", t)
+            dn.copy("new", "again")
+            dn.move("again/deep/\u00fc.txt", "z.txt")
+            for _, f in ipairs(dn.list()) do print(f.name, f.folder, f.folder or f.size, f.ext) end
+            dn.say(dn.info("nothing"), dn.exists("a.txt"), dn.exists("nothing"))
+            local f = io.open("b.txt") dn.say(f:read("a")) f:close()
+            dn.open("a.txt", 3) dn.go("new")
+        """)
+        self.assertEqual(s[0], ["say", "nil", "true", "false"])
+        self.assertEqual(s[1:4], [["say", "two\n"], ["open", str(self.l / "a.txt"), "3"], ["go", str(self.l / "new"), "0"]])
+        self.assertEqual((s[4][:2]), ["show", "try"])
+        self.assertIn("a.txt\tfalse\t%d\ttxt\n" % (self.l / "a.txt").stat().st_size, s[4][2])
+        self.assertIn("again\ttrue\ttrue\t\n", s[4][2])
+        self.assertEqual((self.l / "z.txt").read_text(), "one\ntwo\n")
+        self.assertEqual((self.l / "new" / "deep" / "\u00fc.txt").read_text(), "one\ntwo\n")
+        self.assertIn("is there already", self.bad('dn.copy("a.txt", "b.txt")'))
+        self.assertEqual((self.l / "b.txt").read_text(), "two\n")
+        self.run_('dn.copy("a.txt", "b.txt", true) dn.move("c.jpg", "C.JPG")')
+        self.assertEqual(((self.l / "b.txt").read_text(), sorted(x.name for x in self.l.iterdir() if x.suffix.lower() == ".jpg")), ("one\n", ["C.JPG"]))
+        self.assertEqual(self.run_('dn.trash("a.txt") dn.say("gone")', answers=["+"]), [["say", "gone"]])
+        self.assertEqual(self.asked, [("trash", str(self.l / "a.txt"))])
+        self.assertIn("no room", self.bad('dn.trash("a.txt")', answers=["-no room"]))
+
+    def test_programs(self):
+        s = self.run_('local r = dn.run([[%s]], {"-c", "import sys, os; print(sys.argv[1:], os.getcwd()); sys.exit(3)"}, "a b", 5) dn.say(r.ok, r.code, r.out)' % sys.executable)
+        self.assertEqual(s[0][1:3], ["false", "3"])
+        self.assertIn("['a b', '5'] " + str(self.l), s[0][3])
+        s = self.run_('dn.say(select(3, os.execute("echo hello"))) io.write("x", 1) io.stdout:write("y"):write("z") io.stderr:write("e")')
+        self.assertEqual((s[0], s[1][2].split()), (["say", "0"], ["hello", "x1yze"]))
+        self.assertIn("nothing-like-it", self.bad('dn.run("nothing-like-it")'))
+
+    def test_mistakes(self):
+        self.assertTrue(self.bad("local x = 1\nlocal y = x.z.a").startswith("try.lua:2: attempt to index"))
+        self.assertTrue(self.bad("x = = 1").startswith("try.lua:1: "))
+        self.assertTrue(self.bad('\n\ndn.read("nothing")').startswith("try.lua:3: nothing: "))
+        self.assertTrue(self.bad('error("My own words")').startswith("try.lua:1: My own words"))
+        self.assertEqual(self.run_('dn.say("a") os.exit(1) dn.say("b")'), [["say", "a"]])
+        # what reads from dn itself is not there
+        self.assertIn("nil", self.bad("io.read()"))
+
+    def test_shared_parts_and_stopping(self):
+        (self.own / "lib").mkdir()
+        (self.own / "lib" / "words.lua").write_text("return {shout = function(x) return x:upper() end}")
+        self.assertEqual(self.run_('dn.say(require("words").shout("hi"))'), [["say", "HI"]])
+        t = ScriptTool("")
+        self.addCleanup(t.close)
+        t.write("run", str(self.script("while true do end")), str(self.l))
+        time.sleep(0.5)
+        t.p.stdin.write(b"stop\n")
+        t.p.stdin.flush()
+        self.assertEqual(t.p.stdout.readline().split(), [b"no", b"stopped"])
+
+
+class GuiScripts(Scripts):
+    COUNT = 'dn.say(#dn.files .. " files, " .. #dn.read(dn.files[1]) .. " bytes")'
+
+    def test_the_first_one(self):
+        s = self.gui("alt+f10", "dump", "ins", "text:Count: them all!", "enter", "wait", "dump", "esc", "text:a.txt", "alt+f10", "dump", "enter", "wait")
+        self.assertEqual(s["overlay"][:2], ["commands", "none"])
+        self.assertEqual((s["screen"][1], s["file"]), ("edit", [str(self.own / "count--them-all!.lua")]))
+        self.assertIn("Count: them all! | What it does, in a few words |  [here]", s["choice"])
+        self.assertEqual(s["message"][-1], "1 files, 4 bytes")
+
+    def test_keys_and_where_they_fit(self):
+        self.script(self.COUNT, "count", name="Count", key="ctrl+alt+k", for_="txt")
+        self.script("dn.say('copied')", "taken", name="Mine", key="f5")
+        self.script("dn.replace(dn.text:upper())", "loud", name="Loud", key="ctrl+alt+l", for_="text")
+        s = self.gui("text:a.txt", "ins", "ins", "ctrl+alt+k", "wait", "dump", "alt+f10")
+        self.assertEqual(s["message"][0], "2 files, 4 bytes")
+        self.assertEqual(s["choice"], ["Count |  | Ctrl+Alt+K [here]", "Mine |  | F5"])
+        self.assertEqual(self.gui("text:c.jpg", "alt+f10")["choice"], ["Mine |  | F5 [here]"])
+        self.assertEqual(self.gui("text:a.txt", "f5", "dump")["overlay"][0], "prompt")
+        self.gui("text:a.txt", "f4", "wait", "ctrl+alt+l", "wait", "f2")
+        self.assertEqual((self.l / "a.txt").read_text(), "ONE\n")
+
+    def test_in_a_text(self):
+        self.script('dn.replace((dn.chosen or dn.text):gsub("%w+", "<%0>"))', "mark", for_="text")
+        s = self.gui("text:a.txt", "f4", "wait", "end", "enter", "text:two three", "shift+home", "alt+f10", "enter", "wait", "f2", "dump", "ctrl+z", "ctrl+a", "right", "alt+f10", "enter", "wait", "f2")
+        self.assertEqual((self.l / "a.txt").read_text().split(), ["<one>", "<two>", "<three>"])
+        self.assertEqual(s["overlay"], ["none"] * 2)
+
+    def test_questions(self):
+        self.script("""
+            local name = dn.ask("Who?", "Ada")
+            local how = dn.choose("How", {"softly", "loudly"})
+            if dn.confirm("Say it?") then dn.say(tostring(name) .. " " .. tostring(how)) else dn.say("nothing") end
+        """, "greet")
+        s = self.gui("alt+f10", "enter", "await:asks=Who?", "text:Bo", "enter", "await:title=How", "text:loud", "dump", "enter", "await:asks=greet", "dump", "enter", "wait")
+        self.assertEqual(s["choice"], ["loudly |  [here]"])
+        self.assertEqual(s["detail"], ["Say it?"])
+        self.assertEqual(s["message"][-1], "Bo loudly")
+        s = self.gui("alt+f10", "enter", "await:asks=Who?", "esc", "await:title=How", "esc", "await:asks=greet", "enter", "wait")
+        self.assertEqual((s["message"][-1], s["overlay"][-1]), ("nil nil", "none"))
+
+    def test_what_it_prints_and_opens(self):
+        self.script('print("a\\tb") for i = 1, 3 do print(i) end', "print", name="Three of them")
+        s = self.gui("text:a.txt", "alt+f10", "enter", "wait", "dump", "esc", "dump")
+        self.assertEqual((s["screen"][0], s["out"][1:4]), ("output", ["1", "2", "3"]))
+        self.script('dn.write("made.txt", "1\\n2\\n3\\n") dn.open("made.txt", 2)', "print")
+        s = self.gui("alt+f10", "enter", "wait")
+        self.assertEqual((s["screen"], s["line"]), (["edit"], ["2"]))
+        (self.l / "sub").mkdir()
+        self.script('dn.go(dn.join(dn.folder, "sub"))', "print")
+        self.assertEqual(self.gui("alt+f10", "enter", "wait")["path0"], [str(self.l / "sub")])
+        s = self.gui("alt+f10", "f1", "dump")
+        self.assertIn("  dn.files                    the marked files, or the one under the cursor", s["out"])
+
+    def test_mistakes_and_deleting(self):
+        f = self.script("\n\ndn.say(x.y)", "wrong", name="Wrong")
+        s = self.gui("alt+f10", "enter", "wait", "dump", "enter", "dump")
+        self.assertIn("gone wrong", s["asks"][0])
+        self.assertTrue(s["detail"][0].startswith("Line 4: "), s["detail"])
+        self.assertEqual((s["file"][0], s["line"][0]), (str(f), "4"))
+        s = self.gui("alt+f10", "f8", "dump", "enter", "dump")
+        self.assertEqual((s["asks"][0], s["overlay"][1], f.exists()), ("Delete Wrong?", "commands", True))
+        s = self.gui("alt+f10", "f8", "right", "enter", "dump")
+        self.assertEqual((s["overlay"][0], s.get("choice"), f.exists()), ("commands", None, False))
+
+    def test_stopping_and_the_palette(self):
+        self.script("while true do end", "forever", name="Go on forever")
+        began = time.time()
+        s = self.gui("ctrl+p", "text:forever", "enter", "pause:500", "dump", "esc", "wait")
+        self.assertEqual((s["overlay"][0], s["message"][-1]), ("running", "Go on forever was stopped"))
+        self.assertLess(time.time() - began, 15)
+
+
+class TuiScripts(InTerminal, Scripts):
+    MINE, F8, CTRL_ALT = "\x1b[21;3~", "\x1b[19~", "\x1b"
+
+    def panel(self, name="c.jpg"):
+        for f in self.exe.parent.glob("*.DSK"):
+            f.unlink()
+        s = self.s = Terminal(self.exe, self.l)
+        self.addCleanup(s.close)
+        s.until(lambda: s.shows("F10", name))
+        s.drain(0.5)
+        return s
+
+    def saved(self, s, f, text):
+        s.send(F2)
+        end = time.time() + 10
+        while time.time() < end and f.read_bytes().decode() != text:
+            s.drain(0.1)
+        self.assertEqual(f.read_bytes().decode(), text)
+
+    def test_the_first_one(self):
+        s = self.panel()
+        s.send(self.MINE)
+        s.until("Ins makes the first one")
+        s.send(INS)
+        s.until("What is it called?")
+        s.send("Sizes\r")
+        s.until(lambda: s.shows("-- name: Sizes", "Edit - "))
+        self.assertTrue((self.own / "sizes.lua").exists())
+        s.send("\x1b")
+        s.until(lambda: not s.shows("-- name: Sizes"))
+        s.send(END)
+        s.send(self.MINE)
+        s.until("What it does, in a few words")
+        s.send("\r")
+        s.until("1 files, 4 bytes")
+
+    def test_keys_and_questions(self):
+        self.script("""
+            local name = dn.ask("Who is it?", "Ada")
+            local how, n = dn.choose("How loud", {"softly", "loudly"})
+            if dn.confirm("Say it?") then dn.write("said.txt", tostring(name) .. " " .. tostring(how) .. " " .. n .. " " .. #dn.files) end
+        """, "greet", name="Greet", key="ctrl+alt+k", for_="files")
+        s = self.panel()
+        s.send(END)
+        s.send("\x1b\x0b")
+        s.until(lambda: s.shows("Greet", "Who is it?", "Ada"))
+        s.send("Bo\r")
+        s.until("How loud")
+        s.send("loud")
+        s.until(lambda: not s.shows("softly"))
+        s.send("\r")
+        s.until("Say it?")
+        s.send("\r")
+        s.until("said.txt")
+        self.assertEqual((self.l / "said.txt").read_text(), "Bo loudly 2 1")
+
+    def test_in_a_text(self):
+        self.script('dn.replace((dn.chosen or dn.text):gsub("%w+", "<%0>"))', "mark", name="Mark the words", key="ctrl+alt+k", for_="text")
+        self.script('dn.insert("1\\n\u00e9") dn.say("Put in: " .. dn.edited:match("[^/\\\\]+$"))', "put", name="Put", for_="text")
+        self.script("", "other", name="For files", for_="files")
+        f = self.l / "z.txt"
+        f.write_bytes(b"one two\nthree\n")
+        s = self.open_(F4, "Edit - ", "one two", name="z.txt")
+        s.send(self.MINE)
+        s.until("Mark the words")
+        self.assertFalse(s.shows("For files"))
+        s.send("Mark\r")
+        s.until(lambda: s.shows("<one> <two>", "<three>"))
+        s.send("\x1b\x7f")
+        s.until(lambda: s.shows("one two") and not s.shows("<one>"))
+        # a marked part
+        s.send(HOME + "\x0bB" + "\x1b[C" * 3 + "\x0bK" + "\x1b\x0b")
+        s.until("<one> two")
+        s.send(END + self.MINE)
+        s.until("My commands")
+        s.send("Put\r")
+        s.until("Put in: z.txt")
+        self.saved(s, f, "<one> two1\n\u00e9\nthree\n")
+
+    def test_what_it_prints_and_opens(self):
+        (self.l / "sub").mkdir()
+        (self.l / "sub" / "inside.txt").write_text("x")
+        self.script('print("a\\tb") print(#dn.list())', "print", name="Print")
+        self.script('dn.go("sub")', "go", name="Go there")
+        self.script('dn.write("made.txt", ("line\\n"):rep(40) .. "here\\n") dn.open("made.txt", 41)', "make", name="Make")
+        s = self.panel()
+        s.send(self.MINE)
+        s.until("My commands")
+        s.send("Print\r")
+        s.until(lambda: s.shows("a       b", "4", "Close"))
+        s.send("\r" + self.MINE)
+        s.until("My commands")
+        s.send("Make\r")
+        s.until(lambda: s.shows("here", "41:1 ["))
+        s.send("\x1b")
+        s.until("made.txt")
+        s.send(self.MINE)
+        s.until("My commands")
+        s.send("Go\r")
+        s.until("inside")
+
+    def test_mistakes_stopping_deleting(self):
+        f = self.script("\n\ndn.say(x.y)", "wrong", name="Wrong")
+        self.script('dn.progress("Counting the waves", 1, 4) while true do end', "waves", name="Waves")
+        s = self.panel()
+        s.send(self.MINE)
+        s.until("Wrong")
+        s.send("Wrong\r")
+        s.until(lambda: s.shows("Line 4: ", "change it?"))
+        s.send("\r")
+        s.until(lambda: s.shows("dn.say(x.y)", "4:1 ["))
+        s.send("\x1b")
+        s.until("c.jpg")
+        s.send(self.MINE)
+        s.until("Waves")
+        s.send("Waves\r")
+        s.until(lambda: s.shows("Counting the waves", "25%", "Esc stops it"))
+        s.send("\x1b")
+        s.until(lambda: not s.shows("Counting the waves"))
+        s.send(self.MINE)
+        s.until("Waves")
+        s.send("Wrong" + self.F8)
+        s.until("Delete Wrong?")
+        s.send("\r")
+        s.until(lambda: s.shows("Waves") and not s.shows("Wrong"))
+        self.assertFalse(f.exists())
+        s.send("\x1bOP")
+        s.until("Alt-F10 shows commands of your own")
+
+
 class Code(Case):
     """Program text in the editors. The document engine reads it, so dn needs that."""
 

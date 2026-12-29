@@ -111,7 +111,8 @@ begin
     DrawTop;
     if NHits > 0 then Dec(NHits);
   end;
-  if not (Ov in [ovMenu, ovPlaces, ovBoxes, ovHeads, ovLsp, ovLspWords]) then
+  if not (Ov in [ovMenu, ovPlaces, ovBoxes, ovHeads, ovLsp, ovLspWords, ovOwnRun]) or
+     (Ov = ovLsp) and (Own <> nil) or (Ov = ovOwnRun) and (Own <> nil) and (NowMs - Own.Began >= 300) then
     if T.Dark then C.Fill(0, 0, C.W, C.H, WithAlpha(T.Bg, 150)) else C.Fill(0, 0, C.W, C.H, WithAlpha(T.Text, 95));
   Hit(RectOf(0, 0, C.W, C.H), hkOutside, 0, 0);
   if (Ov = ovMenu) and (MenuX < 0) then DrawTop;
@@ -139,6 +140,8 @@ begin
     ovCommit: DrawCommit;
     ovLsp: DrawLspList;
     ovLspWords: DrawLspWords;
+    ovOwn: DrawOwn;
+    ovOwnRun: if Own <> nil then DrawOwnRun;
   end;
 end;
 
@@ -213,7 +216,7 @@ var
   begin
     if Sc <= 0 then Exit;
     SetLength(Pal, Length(Pal) + 1);
-    Pal[High(Pal)].Cmd := C_; Pal[High(Pal)].Path := Pth; Pal[High(Pal)].Score := Sc;
+    Pal[High(Pal)].Cmd := C_; Pal[High(Pal)].Path := Pth; Pal[High(Pal)].Score := Sc; Pal[High(Pal)].Own := 0;
   end;
 
 begin
@@ -230,6 +233,14 @@ begin
         if A < 700 then A := 700;
     end;
     Add(Cm, '', A);
+  end;
+  PalOwn := nil;
+  if OwnHere then PalOwn := OwnFor(OwnScene);
+  for I := 0 to High(PalOwn) do
+  begin
+    J := Length(Pal);
+    Add(cmNone, '', Fuzzy(Inp.Text, PalOwn[I].Name));
+    if J < Length(Pal) then Pal[J].Own := I + 1;
   end;
   if Inp.Text <> '' then
   begin
@@ -259,7 +270,7 @@ begin
   if List > High(Pal) then Exit;
   X := Pal[List];
   Ov := ovNone;
-  if X.Cmd <> cmNone then Exec(X.Cmd) else Load(Act, X.Path, '');
+  if X.Cmd <> cmNone then Exec(X.Cmd) else if X.Own > 0 then OwnStart(PalOwn[X.Own - 1]) else Load(Act, X.Path, '');
 end;
 
 procedure TApp.DrawPalette;
@@ -284,7 +295,13 @@ begin
     Fg := T.Text; Sub := T.Dim;
     if I = List then begin C.Round(Q.X, Q.Y, Q.W, Q.H, R_(7), T.Accent); Fg := T.OnAccent; Sub := T.OnAccent end
     else if Hot(Q) then C.Round(Q.X, Q.Y, Q.W, Q.H, R_(7), WithAlpha(T.Text, 16));
-    if Pal[I].Cmd = cmNone then
+    if Pal[I].Own > 0 then
+    begin
+      C.Icon(icScript, Q.X + D(12), Q.Y + D(8), D(16), Sub);
+      Txt(faSans, fs, Q.X + D(36), Q.Y + D(21), FitText(faSans, fs * S, PalOwn[Pal[I].Own - 1].Name, Q.W * 0.7, fitEnd), Fg);
+      if PalOwn[Pal[I].Own - 1].K <> 0 then Cap(Q.X + Q.W - D(12), Q.Y + D(21), KeyText(PalOwn[Pal[I].Own - 1].K, PalOwn[Pal[I].Own - 1].M), Sub, True);
+    end
+    else if Pal[I].Cmd = cmNone then
     begin
       C.Icon(icFolder, Q.X + D(12), Q.Y + D(8), D(16), Sub);
       L := 'Go to ' + NameOf(Pal[I].Path);
@@ -425,6 +442,7 @@ begin
     prDayNew: Agd.New(X);
     prDayFind: Agd.Look(X);
     prGitAsk..prGitClone: begin GitPrompt(X, Dst); if Dst <> '' then Bad(Dst) end;
+    prOwnLine, prOwnNew: begin OwnPrompt(X, Dst); if Dst <> '' then Bad(Dst) end;
     prLspRename, prLspFind: begin LspPrompt(X, Dst); if Dst <> '' then Bad(Dst) end;
     prSeekDir:
       begin
@@ -647,6 +665,7 @@ begin
     cfDiffSave: if B < 2 then begin if B = 0 then SaveCompare; if (B = 1) or not Cmr.Modified then begin FreeAndNil(Cmr); Screen := scPanels; Refresh end end;
     cfGitAsk..cfGitInit: GitConfirm(CfKind, B);
     cfLspStart, cfLspPlan: LspConfirm(CfKind, B);
+    cfOwnAsk, cfOwnBad, cfOwnDrop: OwnConfirm(CfKind, B);
     cfDayAdd: if B = 0 then begin OpenDay; if Agd <> nil then Agd.Import(DyFile) end else if B = 1 then ShowDoc(DyFile, False);
     cfPack: if B = 0 then StartPack else PackPw := '';
     cfQuitMail: if B = 0 then Quit := True;
@@ -1530,6 +1549,8 @@ begin
     ovGitMenu: Result := GitMenuKey(K, M);
     ovCommit: Result := CommitKey(K, M);
     ovLsp: Result := LspListKey(K, M);
+    ovOwn: Result := OwnListKey(K, M);
+    ovOwnRun: if (K = kkEsc) and (Own <> nil) then Own.Stop_;
     ovLspWords:
       case K of
         kkUp: Dec(LsTop);

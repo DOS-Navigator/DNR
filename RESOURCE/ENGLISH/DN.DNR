@@ -364,7 +364,7 @@ MENU dlgMainMenu
     MenuItem '~T~rashcan on/off', '', kbNoKey, cmHideShowTools, hcMenuBox,
     MenuLine
     MenuItem '~E~GA/VGA lines', 'Shift-F10', kbShiftF10, cmChangeMode, hcMenuBox,
-    MenuItem 'Custom video mode ~1~', 'Alt-F10', kbAltF10, cmChangeUserMode1, hcMenuBox,
+    MenuItem 'Custom video mode ~1~', ' ', kbNoKey, cmChangeUserMode1, hcMenuBox,
     MenuItem 'Custom video mode ~2~', 'Ctrl-F10', kbCtrlF10, cmChangeUserMode2, hcMenuBox,
     MenuLine
     MenuItem '~G~ame', 'Alt-F9', kbAltF9, cmGame, hcMenuBox,
@@ -443,6 +443,7 @@ MENU dlgMainMenu
     MenuItem '~N~ew terminal', '', kbNoKey, cmNewTerminal, hcUtilMenu,
     MenuLine
     MenuItem 'Edi~t~ DOS Environment', '', kbNoKey, cmEnvEdit, hcUtilMenu,
+    MenuItem 'M~y~ commands...', 'Alt-F10', kbAltF10, cmOwn, hcOwn,
     MenuItem '~U~ser menu', 'F2', kbF2, cmUserMenu, hcUtilMenu,
     MenuItem 'Commands ~H~istory', 'Alt-F8', kbAltF8, cmHistoryList, hcUtilMenu,
     MenuItem 'File ~E~dit History', 'Alt-PgUp', kbAltPgUp, cmEditHistory, hcUtilMenu,
@@ -636,6 +637,7 @@ STATUSLINE
      StatusItem '-~F6~ Ren', kbAltF6, cmFastRename,
      StatusItem '-~F7~ Find', kbNoKey, cmFindFile,
      StatusItem '-~R~ Re-read', kbAltR, cmForceRescan,
+     StatusItem '-~F10~ Mine', kbAltF10, cmOwn,
      StatusItem '+~F3~ New Manager', kbCtrlF3, cmCreatePanel,
      StatusItem '+~F6~ Calc', kbCtrlF6, cmCalculator,
      StatusItem '+~F7~ Compare', kbCtrlF7, cmCompareFiles,
@@ -670,6 +672,7 @@ STATUSLINE
      StatusItem '-~C~ Drive', kbAltC, cmChangeDrive,
      StatusItem '-~S~ Setup', kbAltS, cmPanelSetup,
      StatusItem '-~R~ Re-read', kbAltR, cmForceRescan,
+     StatusItem '-~F10~ Mine', kbAltF10, cmOwn,
      StatusItem '+~F3~ New Manager', kbCtrlF3, cmCreatePanel,
      StatusItem '+~F6~ Calc', kbCtrlF6, cmCalculator,
      StatusItem '+~F7~ Compare', kbCtrlF7, cmCompareFiles,
@@ -697,6 +700,7 @@ STATUSLINE
      StatusItem '-~C~ Drive', kbAltC, cmChangeDrive,
      StatusItem '-~S~ Setup', kbAltS, cmPanelSetup,
      StatusItem '-~R~ Re-read', kbAltR, cmForceRescan,
+     StatusItem '-~F10~ Mine', kbAltF10, cmOwn,
      StatusItem '+~F3~ New Manager', kbCtrlF3, cmCreatePanel,
      StatusItem '+~F6~ Calc', kbCtrlF6, cmCalculator,
      StatusItem '+~F7~ Compare', kbCtrlF7, cmCompareFiles,
@@ -867,6 +871,7 @@ STATUSLINE
      StatusItem '+~F4~ Close', kbCtrlF4, cmClose,
      StatusItem '+~F6~ Calc', kbCtrlF6, cmCalculator,
      StatusItem '+~F7~ Replace', kbCtrlF7, cmReplace,
+     StatusItem '-~F10~ Mine', kbAltF10, cmOwn,
      StatusItem '', kbCtrlSpace, cmLspComplete,
      StatusItem '', kbAltSlash, cmLspComplete,
      StatusItem '', kbAltF12, cmLspWhat,

@@ -41,6 +41,15 @@ procedure LspNote(E: Pointer; var B; X, W: Integer; C: Byte);
 procedure LspIdle;
 function  LspDue: Boolean;
 
+{ For OWNVIEW.PAS, inside U8On. Path: '' when it has no name yet; Part: what is marked in it }
+procedure EdText(E: Pointer; out Path, Text, Part: AnsiString);
+{ S takes the place of what is marked, or of the whole text, or goes to the cursor. One Undo takes it back }
+procedure EdPut(E: Pointer; const S: AnsiString; Whole: Boolean);
+{ This file at this line, from 1, in an editor }
+procedure EdGo(const Path: AnsiString; Line: Integer);
+{ Below its text, until the next key }
+procedure EdSay(E: Pointer; const S: AnsiString);
+
 implementation
 
 uses
@@ -54,6 +63,7 @@ type
   TEd = class
     E: PFileEditor;
     Path: AnsiString;                    { UTF-8; '' when no server is asked }
+    File_: AnsiString;                   { the same for every text that has a name }
     Since: QWord;
     L: TStrings_;                        { the lines as they were seen last, as the editor has them }
     Count, Rev: Integer;
@@ -71,7 +81,8 @@ type
     function  Name_(out A, B: Integer): AnsiString;
     procedure Settled;
     procedure Go(Y, X: Integer);
-    procedure Put(const X: TLspEdits);
+    { ToY, ToX: where the cursor is to be then, if not where it was in the text }
+    procedure Put(const X: TLspEdits; ToY: Integer = -1; ToX: Integer = 0);
     procedure Again;
   end;
 
@@ -101,6 +112,14 @@ var
   I: Integer;
 begin
   for I := 0 to High(All) do if All[I].E = E then Exit(All[I]);
+  Result := nil;
+end;
+
+function EdOn(const F: AnsiString): TEd;
+var
+  I: Integer;
+begin
+  for I := 0 to High(All) do if (All[I].File_ <> '') and SameName(All[I].File_, F) then Exit(All[I]);
   Result := nil;
 end;
 
@@ -289,7 +308,7 @@ begin
 end;
 
 { Changes to this text, which one Undo takes back }
-procedure TEd.Put(const X: TLspEdits);
+procedure TEd.Put(const X: TLspEdits; ToY: Integer = -1; ToX: Integer = 0);
 var
   U, New_: TStrings_;
   First, Old, I, Y, At_: Integer;
@@ -301,7 +320,7 @@ begin
   SetLength(U, Count);
   for I := 0 to Count - 1 do U[I] := Utf(L[I]);
   Y := E^.Delta.Y; At_ := Letter(Y, E^.Delta.X);
-  LspMove(X, Path, Y, At_);
+  if ToY < 0 then LspMove(X, Path, Y, At_) else begin Y := ToY; At_ := ToX end;
   LspChange(X, Path, U, Count, First, Old, New_);
   if Old = 0 then Exit;
   for I := 0 to High(New_) do
@@ -345,10 +364,11 @@ begin
     SetLength(All, Length(All) + 1); All[High(All)] := X;
   end;
   if (Pop <> poNone) and (PopEd = X) then Shut;
-  X.Path := ''; X.Since := NowMs; X.Drawn := True; X.Bad := nil; X.BadRev := -1;
+  X.Path := ''; X.File_ := ''; X.Since := NowMs; X.Drawn := True; X.Bad := nil; X.BadRev := -1;
   if not X.E^.SmartPad and (X.E^.EditName <> '') and (X.E^.EditName <> 'Untitled.TXT') then
   begin
     N := FromPanel(X.E^.EditName);
+    X.File_ := N;
     if (Pos(' ' + ExtOf(N) + ' ', ' txt log csv tsv ') = 0) and LspHere and not SpotDir(ParentOf(N)) then X.Path := N;
   end;
   { a server that knows it gets it anew }
@@ -388,6 +408,76 @@ begin
   if Lsp.Wants(X.Path, X.Rev, True) then Lsp.Give(X.Path, X.Rev, X.Text_);
 end;
 
+{ ---- for the user's own commands ---- }
+
+procedure EdText(E: Pointer; out Path, Text, Part: AnsiString);
+var
+  X: TEd;
+  I: Integer;
+  S: AnsiString;
+begin
+  Path := ''; Text := ''; Part := '';
+  X := EdOf(E);
+  if X = nil then Exit;
+  Path := X.File_;
+  Text := X.Text_;
+  with X.E^ do
+    if BlockVisible and ValidBlock and not VertBlock then
+      for I := Mark.A.Y to Min(Mark.B.Y, X.Count - 1) do
+      begin
+        S := X.Line_(I);
+        if I = Mark.B.Y then S := Copy(S, 1, Mark.B.X);
+        if I = Mark.A.Y then System.Delete(S, 1, Mark.A.X) else Part := Part + #10;
+        Part := Part + X.Utf(S);
+      end;
+end;
+
+procedure EdPut(E: Pointer; const S: AnsiString; Whole: Boolean);
+var
+  X: TEd;
+  C: TLspEdits;
+  Y, At_, I: Integer;
+  Last_: AnsiString;
+begin
+  X := EdOf(E);
+  if X = nil then Exit;
+  X.Look;
+  Y := X.E^.Delta.Y; At_ := X.Letter(Y, X.E^.Delta.X);
+  C := nil;
+  SetLength(C, 1);
+  C[0] := Default(TLspEdit);
+  C[0].Path := X.Path; C[0].Text := StringReplace(S, #13#10, #10, [rfReplaceAll]);
+  C[0].Y := Y; C[0].X := At_; C[0].Y1 := Y; C[0].X1 := At_;
+  with X.E^ do
+    if BlockVisible and ValidBlock and not VertBlock then
+    begin
+      C[0].Y := Mark.A.Y; C[0].X := X.Letter(Mark.A.Y, Mark.A.X);
+      C[0].Y1 := Min(Mark.B.Y, X.Count - 1); C[0].X1 := X.Letter(C[0].Y1, Mark.B.X);
+      if Mark.B.Y >= X.Count then C[0].X1 := MaxInt div 2;
+      Whole := False;
+    end
+    else if Whole then begin C[0].Y := 0; C[0].X := 0; C[0].Y1 := Max(X.Count - 1, 0); C[0].X1 := X.Letter(C[0].Y1, MaxInt div 2) end;
+  if not Whole then
+  begin
+    { behind what has come }
+    Last_ := C[0].Text; Y := C[0].Y; At_ := C[0].X;
+    for I := 1 to Length(Last_) do if Last_[I] = #10 then Inc(Y);
+    I := LastDelimiter(#10, Last_);
+    if I > 0 then At_ := 0;
+    Inc(At_, LetterOf(Copy(Last_, I + 1, MaxInt), MaxInt div 2));
+  end;
+  U8Off;
+  X.Put(C, Y, At_);
+  X.Again;
+  U8On;
+end;
+
+procedure EdSay(E: Pointer; const S: AnsiString);
+begin
+  Tell(StringReplace(S, #10, ' ', [rfReplaceAll]));
+  if EdOf(E) <> nil then begin U8Off; EdOf(E).Again; U8On end;
+end;
+
 { ---- lists ---- }
 
 { Rows with something on the right. The chosen one, or -1 }
@@ -424,7 +514,7 @@ begin
     Back[High(Back)].Path := X.Path; Back[High(Back)].Y := X.E^.Delta.Y; Back[High(Back)].X := X.Letter(X.E^.Delta.Y, X.E^.Delta.X);
     if Length(Back) > 200 then System.Delete(Back, 0, 1);
   end;
-  Y := EdWith(S.Path);
+  Y := EdOn(S.Path);
   if Y <> nil then
   begin
     U8Off;
@@ -436,6 +526,15 @@ begin
   if not Exists(S.Path) then begin Tell(T8('It is not there any more: ', 'Его больше нет: ') + S.Path, True); Exit end;
   Going := True; GoingTo := S; GoingAt := NowMs;
   if not ShowFile(S.Path, True) then Going := False;
+end;
+
+procedure EdGo(const Path: AnsiString; Line: Integer);
+var
+  S: TLspSpot;
+begin
+  S := Default(TLspSpot);
+  S.Path := Path; S.Y := Max(Line - 1, 0);
+  GoTo_(nil, S, False);
 end;
 
 procedure Spots_(X: TEd; const Title: AnsiString; const S: TLspSpots);
@@ -711,7 +810,7 @@ var
 begin
   if (All = nil) or Inside then Exit(False);
   N := NowMs - Last;
-  if Lsp = nil then Result := N > 400 else Result := (N > 200) or (N > 20) and ((Soon > 0) or Lsp.Owes or Going);
+  if Lsp = nil then Result := (N > 400) or Going and (N > 20) else Result := (N > 200) or (N > 20) and ((Soon > 0) or Lsp.Owes or Going);
 end;
 
 procedure LspIdle;
@@ -734,6 +833,15 @@ begin
     if X.Drawn then X.Look;
     if Lsp.Wants(X.Path, X.Rev) then Lsp.Give(X.Path, X.Rev, X.Text_);
   end;
+  if Going and (TheTopView = nil) then
+    if EdOn(GoingTo.Path) <> nil then
+    begin
+      Going := False; Draw_ := True;
+      U8Off;
+      EdOn(GoingTo.Path).Go(GoingTo.Y, GoingTo.X);
+      U8On;
+    end
+    else if NowMs - GoingAt > 10000 then Going := False;
   F := Front;
   if Lsp <> nil then
   begin
@@ -744,15 +852,6 @@ begin
     { a question that is open comes first }
     if TheTopView = nil then
     begin
-      if Going then
-        if EdWith(GoingTo.Path) <> nil then
-        begin
-          Going := False;
-          U8Off;
-          EdWith(GoingTo.Path).Go(GoingTo.Y, GoingTo.X);
-          U8On;
-        end
-        else if NowMs - GoingAt > 10000 then Going := False;
       if Lsp.Plan <> nil then begin Plan_; Draw_ := True end
       else if Lsp.Done <> laNone then begin Came(F); Draw_ := True end;
       F := Front;

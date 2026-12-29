@@ -716,7 +716,7 @@ var
 begin
   Result := ((Job <> nil) and (Job.State <> jsAsk)) or FindOn or (Sh <> nil) or
             (Lanes[tlTmsu].Q <> nil) or (Lanes[tlExif].Q <> nil) or (PvAsk <> 0) or
-            CodeBusy or LspWaits or (PvPdfAt <> 0) or ((PvPdf <> nil) and (PvBook = nil)) or ((Mu <> nil) and not Mu.Settled) or (MsNew <> nil) or
+            CodeBusy or LspWaits or ((Own <> nil) and not OwAsked) or (PvPdfAt <> 0) or ((PvPdf <> nil) and (PvBook = nil)) or ((Mu <> nil) and not Mu.Settled) or (MsNew <> nil) or
             ((Agd <> nil) and Agd.Working) or ((Sk <> nil) and (KindOpen([scSeek]) >= 0) and Sk.Working) or
             ((Ml <> nil) and (Ml.Busy or (MlStart and (Ov = ovNone) and (KindOpen([scMail]) >= 0))));
   if not Result then for I := 0 to High(Pages) do if PageAt(I).Loading then Exit(True);
@@ -804,6 +804,7 @@ begin
   end;
   LaneTick;
   LspTick;
+  OwnTick;
   GuardTexts;
   if Ov = ovNone then
     for I := High(Pages) downto 1 do

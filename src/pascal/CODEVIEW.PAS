@@ -49,6 +49,12 @@ function  CodeComment(H: Pointer; Old, New_: PCollection): Boolean;
 procedure CodeIdle;
 { A list where typing a part of a name leaves the rows that have it. The chosen row, or -1 }
 function  PickRow(const Title, Go, Hint: ShortString; Wide: Integer; const Names, Rows: TShorts; Now_: Integer; Help: Word): Integer;
+{ The same with several buttons. Cmd: what was chosen, tcFirst..tcLast, or cmCancel; the first button is Enter }
+type
+  TPickBtn = record Text: ShortString; Key, Cmd: Word end;
+function  PickBtn(const Text: ShortString; Key, Cmd: Word): TPickBtn;
+function  PickMore(const Title, Hint: ShortString; Wide: Integer; const Names, Rows: TShorts; Now_: Integer; Help: Word;
+                   const Btns: array of TPickBtn; out Cmd: Word): Integer;
 
 implementation
 
@@ -80,6 +86,7 @@ type
     Names, Rows: TShorts;
     Which: array of Integer;             { the row in the list is this one of Rows }
     Typed: ShortString;
+    Btns: array of TPickBtn;
     procedure Show_(At: Integer);
     procedure Go_(Rows_: Integer);
     procedure HandleEvent(var Event: TEvent); virtual;
@@ -291,8 +298,13 @@ begin
 end;
 
 procedure TCodeDlg.HandleEvent(var Event: TEvent);
+var
+  I: Integer;
 begin
   if Event.What = evKeyDown then
+  begin
+    for I := 0 to High(Btns) do
+      if (Btns[I].Key <> 0) and (Btns[I].Key = Event.KeyCode) then begin EndModal(Btns[I].Cmd); ClearEvent(Event); Exit end;
     case Event.KeyCode of
       kbUp, kbDown, kbPgUp, kbPgDn:
         { the line for the name keeps the cursor, and these keys mean the list all the same }
@@ -314,6 +326,7 @@ begin
         end;
       kbAltF1: begin EndModal(cmCancel); ClearEvent(Event) end;
     end;
+  end;
   inherited HandleEvent(Event);
   if Line^.Data^ <> Typed then begin Typed := Line^.Data^; Show_(-1) end;
 end;
@@ -341,8 +354,22 @@ end;
 
 function PickRow(const Title, Go, Hint: ShortString; Wide: Integer; const Names, Rows: TShorts; Now_: Integer; Help: Word): Integer;
 var
+  Cmd: Word;
+begin
+  Result := PickMore(Title, Hint, Wide, Names, Rows, Now_, Help, [PickBtn(Go, 0, tcGoto)], Cmd);
+  if Cmd <> tcGoto then Result := -1;
+end;
+
+function PickBtn(const Text: ShortString; Key, Cmd: Word): TPickBtn;
+begin
+  Result.Text := Text; Result.Key := Key; Result.Cmd := Cmd;
+end;
+
+function PickMore(const Title, Hint: ShortString; Wide: Integer; const Names, Rows: TShorts; Now_: Integer; Help: Word;
+                  const Btns: array of TPickBtn; out Cmd: Word): Integer;
+var
   W: PCodeDlg;
-  Hi_: Integer;
+  Hi_, I: Integer;
 begin
   Result := -1;
   Hi_ := Length(Rows) + 9;
@@ -350,15 +377,21 @@ begin
   W := New(PCodeDlg, Init(Title, Min_(Wide, Desktop^.Size.X - 2), Min_(Hi_, Desktop^.Size.Y - 2), Tr('~N~ame', '~И~мя'), Hint));
   W^.Enter_ := tcGoto;
   W^.HelpCtx := Help;
-  W^.Button(Go, tcGoto, bfDefault);
+  SetLength(W^.Btns, Length(Btns));
+  for I := 0 to High(Btns) do
+  begin
+    W^.Btns[I] := Btns[I];
+    if I = 0 then W^.Button(Btns[I].Text, Btns[I].Cmd, bfDefault) else W^.Button(Btns[I].Text, Btns[I].Cmd, bfNormal);
+  end;
   W^.Button(Tr('Close', 'Закрыть'), cmCancel, bfNormal);
   W^.Names := Names; W^.Rows := Rows;
   W^.Typed := '';
   W^.Show_(Now_);
   W^.Line^.Select;
-  if Desktop^.ExecView(W) = tcGoto then
+  Cmd := Desktop^.ExecView(W);
+  if Cmd <> cmCancel then
     if (W^.List^.Focused >= 0) and (W^.List^.Focused < W^.List^.Range) then Result := W^.Which[W^.List^.Focused];
-  W^.List^.Rows := nil; W^.Rows := nil; W^.Names := nil; W^.Which := nil;
+  W^.List^.Rows := nil; W^.Rows := nil; W^.Names := nil; W^.Which := nil; W^.Btns := nil;
   Dispose(W, Done);
 end;
 

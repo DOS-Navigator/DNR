@@ -112,6 +112,8 @@ function  PlatPollKey(var KeyCode: Word; var Shift: Byte): Boolean;
 { Puts back a key, ahead of those still waiting. Return the last one read first. }
 procedure PlatReturnKey(KeyCode: Word; Shift: Byte);
 procedure PlatReturnLetter(Letter: LongWord);
+{ The letter or digit that was pressed together with Ctrl and Alt, or #0 }
+function  PlatCtrlAlt(KeyCode: Word): Char;
 function  PlatKeyPressed: Boolean;
 function  PlatPollMouse(var Ev: TPlatMouseEv): Boolean;
 function  PlatGetShiftState: Byte;
@@ -643,6 +645,28 @@ begin
   else if Ch = '/' then MakeAltCharKey := $3500
   else if Ch = ' ' then MakeAltCharKey := $0200
   else MakeAltCharKey := 0;
+end;
+
+{ Ctrl and Alt together with a letter or a digit. The BIOS had no codes for these }
+const
+  CtrlAltFirst = $C8;
+
+function MakeCtrlAltKey(Ch: Char): Word;
+begin
+  Ch := UpCase(Ch);
+  if Ch in ['A'..'Z'] then MakeCtrlAltKey := Word(CtrlAltFirst + Ord(Ch) - Ord('A')) shl 8
+  else if Ch in ['0'..'9'] then MakeCtrlAltKey := Word(CtrlAltFirst + 26 + Ord(Ch) - Ord('0')) shl 8
+  else MakeCtrlAltKey := 0;
+end;
+
+function PlatCtrlAlt(KeyCode: Word): Char;
+var
+  N: Integer;
+begin
+  PlatCtrlAlt := #0;
+  N := Hi(KeyCode) - CtrlAltFirst;
+  if (Lo(KeyCode) <> 0) or (N < 0) then Exit;
+  if N < 26 then PlatCtrlAlt := Chr(Ord('A') + N) else if N < 36 then PlatCtrlAlt := Chr(Ord('0') + N - 26);
 end;
 
 function MakeFKey(Num: Integer; IsShift, IsCtrl, IsAlt: Boolean): Word;
@@ -1321,6 +1345,11 @@ begin
           DecodeWinKey := $3900
         else if Ch <> #0 then
           DecodeWinKey := ((Scan and $FF) shl 8) or Ord(Ch);
+      end
+      { with a letter of its own it is AltGr }
+      else if IsAlt and IsCtrl and (Word(KR.UnicodeChar) < 32) then
+      begin
+        if VK < 128 then DecodeWinKey := MakeCtrlAltKey(Chr(VK));
       end
       else if Ch <> #0 then
       begin
@@ -2497,6 +2526,11 @@ begin
       begin
         CurShiftState := platAltShift;
         EnqueueKey($0E00, platAltShift);
+      end
+      else if B2 in [1..26] then
+      begin
+        CurShiftState := platAltShift or platCtrlShift;
+        EnqueueKey(MakeCtrlAltKey(Chr(B2 + 64)), CurShiftState);
       end
       else
       begin

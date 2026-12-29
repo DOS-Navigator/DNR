@@ -57,6 +57,8 @@ function  Num(N: Integer): ShortString;
 function  Plain(const S: ShortString): ShortString;
 procedure Fail_(const S: ShortString);
 function  EscPressed: Boolean;
+{ What was typed while EscPressed was asked comes now }
+procedure KeysBack;
 
 const
 
@@ -322,6 +324,15 @@ begin
   end;
 end;
 
+procedure KeysBack;
+var
+  I: Integer;
+begin
+  for I := HeldN - 1 downto 0 do
+    if Held[I] and $80000000 <> 0 then PlatReturnLetter(Held[I] and $1FFFFF) else PlatReturnKey(Held[I], 0);
+  HeldN := 0;
+end;
+
 { Shows a note if it takes a while. Reading can be stopped with Esc; writing is
   left to finish. Call inside U8On; the caller frees the result. }
 function Work(T: TTool; const Args: TStrings_; const Dir: AnsiString; Writing: Boolean;
@@ -352,9 +363,7 @@ begin
       if Stopped then begin Result.Kill_; Break end;
       PlatSleepMs(10);
     end;
-  for Depth := HeldN - 1 downto 0 do
-    if Held[Depth] and $80000000 <> 0 then PlatReturnLetter(Held[Depth] and $1FFFFF) else PlatReturnKey(Held[Depth], 0);
-  HeldN := 0;
+  KeysBack;
   Note^.Free;
 end;
 

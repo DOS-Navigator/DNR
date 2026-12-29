@@ -93,6 +93,7 @@ sha2 = { version = "0.11", default-features = false }
 rusqlite = { version = "0.43", default-features = false, features = ["bundled", "cache", "functions"] }
 ignore = "0.4"
 git2 = { version = "0.22", default-features = false, features = ["vendored-libgit2"] }
+mlua = { version = "0.12", default-features = false, features = ["lua55", "vendored"] }
 unicode-normalization = "0.1"
 libc = "0.2"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

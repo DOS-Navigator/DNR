@@ -111,7 +111,7 @@ uses
      DNFormat,
      Format,
 {$IFNDEF CPUI8086}
-       MusView, CodeView, LspView, SafeText, ToolWin, TermView, DayView, SeekView, DiffView, GitView, SpotDrv, dngspot, DnPlat,
+       MusView, CodeView, LspView, SafeText, ToolWin, TermView, DayView, SeekView, DiffView, GitView, OwnView, SpotDrv, dngspot, DnPlat,
 {$ENDIF}
 
 {$ifdef CdPlayer}
@@ -835,6 +835,9 @@ begin
                    end;
  if Event.What <> evNothing then inherited HandleEvent(Event);
  if CheckingRegister > 0 then NotRegister := True;
+{$IFNDEF CPUI8086}
+ if Event.What = evKeyDown then OwnPress(Event);
+{$ENDIF}
  case Event.What of
    evCommand : case Event.Command of
      cmUpdateConfig: begin UpdateConfig; WriteConfig; end;
@@ -852,6 +855,7 @@ begin
      cmSeek: begin ClearEvent(Event); CM_Seek(nil) end;
      cmGit: begin ClearEvent(Event); CM_Git(nil) end;
      cmClone: begin ClearEvent(Event); CM_Clone(nil) end;
+     cmOwn, cmOwnKey: begin ClearEvent(Event); CM_Own(nil, Event.Command = cmOwnKey) end;
      cmDayFile: if CM_DayFile(PString(Event.InfoPtr)^) then ClearEvent(Event);
      cmTerminal: begin ClearEvent(Event); CM_Terminal(PlatKeyShift and 3 <> 0) end;
      cmNewTerminal: begin ClearEvent(Event); CM_Terminal(True) end;

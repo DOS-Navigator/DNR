@@ -225,7 +225,7 @@
   F7    Mkdir      Format      UU Encode     Find file
   F8    Delette    Single Del  UU Decode     History
   F9    Next Wnd   Prev Wnd    Print         Game
-  F10   Menu       Ega Lines   VideoMode 1   VideoMode 2
+  F10   Menu       Ega Lines   My commands   VideoMode 2
   F11              Sprdsheet   {Music:Music}         {Your day:Day}
 
 
@@ -1727,6 +1727,8 @@ Windows, а в других системах - ваша оболочка входа.
  {Редактирование меню:MenuEdit}
  {Формат описания меню:MenuFormat}
  {Пример меню пользователя:MenuExample}
+
+ Несколько строк на Lua могут больше: {Мои команды:Own}.
 
 .topic LUserMenu
 .title Локальное меню пользователя
@@ -3870,6 +3872,69 @@ rust-analyzer, gopls, clangd, pylsp. В самом dn их нет. Если
 
  dn запускает серверы только из папок PATH и обычных мест для них,
 и никогда из самого проекта.
+
+.topic Own=48101
+.title Мои команды
+
+ Alt-F10 показывает ваши собственные команды, подходящие для панели
+или для текста в редакторе. Каждая - файл с несколькими строками на
+Lua в папке `commands' рядом с настройками.
+
+  Enter        Выполнить. Esc останавливает долгую команду
+  F4           Изменить
+  Ins          Создать новую, с примером внутри
+  F8           Удалить. Файл попадёт в корзину
+
+ Первые строки файла говорят, что это за команда:
+
+  -- name: Нумерация строк
+  -- about: Ставит номер перед каждой строкой
+  -- key: ctrl+alt+n
+  -- for: text
+
+ Клавиша работает, если dn не занимает её сам. `for': text - для
+редактора; files; folder; или расширения, например jpg png.
+
+ Что на экране
+
+  dn.files            Отмеченные файлы или файл под курсором
+  dn.file             Файл под курсором
+  dn.folder, dn.other Папки этой и другой панели
+  dn.text             В редакторе: весь текст
+  dn.chosen           В редакторе: выделенная часть или nil
+  dn.edited           В редакторе: путь к файлу
+
+ Вопросы. Если нажата Esc, ответ - nil
+
+  dn.ask(title, text)      Строка текста
+  dn.choose(title, list)   Одно из списка и его номер
+  dn.confirm(text)         true или false
+
+ Что dn сделает, когда команда закончится
+
+  dn.say(text)             Сообщение
+  dn.show(text, title)     Страница текста. print делает то же
+  dn.open(path, line)      Открыть файл; если есть строка,
+                           то в редакторе
+  dn.go(path)              Панель перейдёт туда
+  dn.replace(text)         Заменить выделенное или весь текст
+  dn.insert(text)          Вставить у курсора
+
+ Файлы и программы
+
+  dn.read(path), dn.write(path, text)
+  dn.list(folder)          У каждого name, path, ext, folder, size
+                           и time
+  dn.info(path)            То же для одного файла или nil
+  dn.exists(path), dn.mkdir(path), dn.join(folder, name)
+  dn.copy(from, to, over), dn.move(from, to, over)
+                           over: true заменяет то, что есть
+  dn.trash(path)
+  dn.run(program, ...)     Его ok, code, out и err
+  dn.progress(text, part, whole)
+
+ Остальное из Lua 5.5 тоже есть. Команда может всё, что можете вы,
+поэтому прочтите чужую команду, прежде чем её запускать.
 
 .topic RenameMany=48092
 .title Много имён сразу
