@@ -2162,7 +2162,7 @@ begin
   { a reminder lies over everything }
   if (K = kkEsc) and (Agd <> nil) and (Agd.Rings <> nil) then begin Agd.Rings := nil; Exit(True) end;
   if (Cm in [cmPages, cmNextPage, cmPrevPage, cmBeside, cmTerm, cmNewTerm]) or
-     (Screen <> scPanels) and (Cm in [cmMail, cmDay, cmMusic, cmMusPlay, cmMusNext, cmSeek]) and ((Cm <> cmSeek) or not (Screen in [scView, scEdit, scWrite]) or (K = Ord('F'))) then begin Exec(Cm); Exit(True) end;
+     (Screen <> scPanels) and (Cm in [cmMail, cmDay, cmMusic, cmMusPlay, cmMusNext, cmSeek]) and ((Cm <> cmSeek) or not (Screen in [scView, scEdit, scWrite, scWeb, scMail, scPdf, scSheet]) or (K = Ord('F'))) then begin Exec(Cm); Exit(True) end;
   if (Screen <> scPanels) and (K = Ord('W')) and (M = kmCtrl) then begin ClosePage; Exit(True) end;
   { closing one page after the other must not end the program by one key too many }
   if (Cm = cmQuit) and (K = Ord('W')) and (Length(Pages) > 1) then begin Say('More is open: ' + CmdKey(cmPages) + ' shows it. ' + CmdKey(cmQuit) + ' quits.'); Exit(True) end;
