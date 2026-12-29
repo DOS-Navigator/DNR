@@ -384,12 +384,17 @@ impl When {
     }
 }
 
-/// The zone this computer is in, or the one that this program was given: the clock goes by TZ, too
+/// The zone this computer is in, or the one that this program was given. The clock of dn has the same rule (UnixZone in
+/// DNPLAT.PAS), so a zone that this system does not know does not count here either.
 pub fn here() -> Option<Tz> {
     #[cfg(unix)]
     if let Ok(tz) = std::env::var("TZ") {
         let name = tz.trim_start_matches(':');
-        if let Ok(z) = Tz::from_str(name.rsplit_once("zoneinfo/").map_or(name, |p| p.1)) {
+        let all = std::env::var("TZDIR").ok().filter(|d| !d.is_empty()).unwrap_or_else(|| "/usr/share/zoneinfo".into());
+        if !name.is_empty()
+            && std::path::Path::new(&all).join(name).is_file()
+            && let Ok(z) = Tz::from_str(name.rsplit_once("zoneinfo/").map_or(name, |p| p.1))
+        {
             return Some(z);
         }
     }

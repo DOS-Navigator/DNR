@@ -4981,6 +4981,29 @@ class DayEngine(Days):
                 self.assertIn("DTSTART;TZID=" + tz.rpartition("zoneinfo/")[2].lstrip(":") + ":20270322T090000", f)
                 self.assertEqual({r[3][11:] for r in d("agenda", "2027-03-01", "2028-01-01")}, {"09:00"})
 
+    @unittest.skipIf(WIN, "Windows has only the zone of the computer")
+    def test_the_clock_of_the_program(self):
+        """What dn itself shows goes by the same zone as its calendar"""
+        f = self.l / "old.txt"
+        f.write_text("x")
+        os.utime(f, (time.time(),) * 2)
+        for tz in ("Asia/Tokyo", ":Asia/Tokyo", "/usr/share/zoneinfo/Asia/Tokyo", "America/New_York"):
+            with self.subTest(tz), mock.patch.dict(os.environ, TZ=tz):
+                time.tzset()
+                try:
+                    want = time.strftime("%H:", time.localtime(f.stat().st_mtime))
+                    s = Terminal(DN, self.tmp, str(self.l), str(self.l))
+                    self.addCleanup(s.close)
+                    s.until("F10")
+                    s.send(DOWN)
+                    s.until(lambda: s.shows("old.txt"))
+                    s.drain(0.4)
+                    self.assertIn(want, str(s.screen).split("old.txt")[-1])
+                    self.assertTrue(s.close())
+                finally:
+                    os.environ["TZ"] = "Europe/Amsterdam"
+                    time.tzset()
+
     def test_other_programs(self):
         self.put(
             "calendar/Out/a.ics",
