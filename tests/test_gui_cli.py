@@ -5003,7 +5003,7 @@ class DayEngine(Days):
             with self.subTest(tz), mock.patch.dict(os.environ, TZ=tz):
                 time.tzset()
                 try:
-                    want = time.strftime("%H:", time.localtime(f.stat().st_mtime))
+                    want = " {0.tm_hour:2}:{0.tm_min:02}".format(time.localtime(f.stat().st_mtime))
                     s = Terminal(DN, self.tmp, str(self.l), str(self.l))
                     self.addCleanup(s.close)
                     s.until("F10")
