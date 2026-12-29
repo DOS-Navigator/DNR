@@ -3889,8 +3889,7 @@ class TuiFar(InPanels, Far):
         s.send("s")
         s.until("Connect to another computer")
         s.send(self.server.address + "\r")
-        s.until("Trust it")
-        self.assertTrue(s.shows(host, "SHA256:"), s.screen)
+        s.until(lambda: s.shows("Trust it", host, "SHA256:"))
         s.send("\r")                                         # Enter alone trusts nobody
         s.until(lambda: "Trust it" not in str(s.screen))
         s.drain(0.4)
@@ -3928,8 +3927,7 @@ class TuiFar(InPanels, Far):
         s.send("made\r")
         self.done(s, lambda: (self.far / "made").is_dir())
         s.send(F8)                                            # the cursor is on it
-        s.until("no trash")
-        self.assertTrue(s.shows("Delete made?"), s.screen)
+        s.until(lambda: s.shows("no trash", "Delete made?"))
         s.send("\r")                                         # Enter alone does no harm
         s.until(lambda: "no trash" not in str(s.screen))
         self.assertTrue((self.far / "made").exists())
@@ -3947,8 +3945,7 @@ class TuiFar(InPanels, Far):
         s.until(lambda: s.shows("notes.txt"))
         wire.cut()
         s.send(HOME + DOWN + "\r")
-        s.until("Not everything went well")
-        self.assertTrue(s.shows("no answer"), s.screen)
+        s.until(lambda: s.shows("Not everything went well", "no answer"))
         s.send("\r")
         s.drain(0.5)
         s.send("\t" + HOME)                                   # and the rest goes on
