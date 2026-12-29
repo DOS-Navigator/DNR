@@ -5790,7 +5790,7 @@ class GuiDay(Days):
             "shift+tab",
             "wait",
         )
-        self.assertEqual(s["part"], ["Calendar", "Tasks", "People", "Notes", "Today", "Notes"])
+        self.assertEqual(s["part"], ["Calendar", "Tasks", "People", "Notes", "Accounts", "Notes"])
 
     def test_calendar(self):
         self.do(("new", "e", "", "2027-03-04", "Review 9:00-10:00"))
