@@ -7868,6 +7868,13 @@ class ScriptEngine(Scripts):
         self.assertEqual((self.l / "b.txt").read_text(), "two\n")
         self.run_('dn.copy("a.txt", "b.txt", true) dn.move("c.jpg", "C.JPG")')
         self.assertEqual(((self.l / "b.txt").read_text(), sorted(x.name for x in self.l.iterdir() if x.suffix.lower() == ".jpg")), ("one\n", ["C.JPG"]))
+        self.run_('dn.copy("b.txt", "b.txt", true)')
+        self.assertEqual(((self.l / "b.txt").read_text(), [x.name for x in self.l.iterdir() if ".dn-" in x.name]), ("one\n", []))
+        # two files where large and small letters differ
+        if not (self.l / "A.TXT").exists():
+            (self.l / "A.TXT").write_text("another")
+            self.assertIn("is there already", self.bad('dn.move("a.txt", "A.TXT")'))
+            self.assertEqual((self.l / "A.TXT").read_text(), "another")
         self.assertEqual(self.run_('dn.trash("a.txt") dn.say("gone")', answers=["+"]), [["say", "gone"]])
         self.assertEqual(self.asked, [("trash", str(self.l / "a.txt"))])
         self.assertIn("no room", self.bad('dn.trash("a.txt")', answers=["-no room"]))

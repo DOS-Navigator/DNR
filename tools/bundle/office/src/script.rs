@@ -96,7 +96,20 @@ fn copy(a: &Path, b: &Path) -> Lres<()> {
         }
         return Ok(());
     }
-    std::fs::copy(a, b).map(drop).map_err(|e| sad(a, e))
+    #[cfg(unix)]
+    if m.is_symlink() && a.is_dir() {
+        return std::fs::read_link(a).and_then(|to| std::os::unix::fs::symlink(to, b)).map_err(|e| sad(b, e));
+    }
+    // what is there is replaced when its replacement is complete, also when both are the same file
+    let mut name = b.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".dn-{}", std::process::id()));
+    let part = b.with_file_name(name);
+    std::fs::copy(a, &part).map_err(|e| sad(a, e)).and_then(|_| std::fs::rename(&part, b).map_err(|e| sad(b, e))).inspect_err(|_| drop(std::fs::remove_file(&part)))
+}
+
+/// Two names of one file, such as those of which only the letters are larger
+fn same(a: &Path, b: &Path) -> bool {
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
 }
 
 fn free(b: &Path, over: Option<bool>) -> Lres<()> {
@@ -304,8 +317,7 @@ fn table(lua: &Lua, here: &Here, out: &Out) -> Lres<Table> {
         lua.create_function(|_, (a, b, over): (Str, Str, Option<bool>)| {
             let (a, b) = (at(&a), at(&b));
             // only the letters change from small to large
-            let same = a.parent() == b.parent() && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase();
-            if !same {
+            if !same(&a, &b) {
                 free(&b, over)?;
             }
             let Err(e) = std::fs::rename(&a, &b) else { return Ok(()) };
