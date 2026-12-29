@@ -26,6 +26,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -396,7 +397,7 @@ fn text_at<'a>(v: &'a Value, k: &str) -> &'a str {
 }
 
 /// What the server says by itself, and what it asks. This runs beside the talk with dn, so a server never waits for it.
-fn listen(from: impl Read, to: Pipe, heard: Shared, folders: Value) {
+fn listen(from: impl Read, to: Pipe, heard: Shared, folders: Value, errors_end: Receiver<()>) {
     let mut from = BufReader::new(from);
     while let Some(m) = read_one(&mut from) {
         let method = m["method"].as_str().unwrap_or("");
@@ -471,6 +472,8 @@ fn listen(from: impl Read, to: Pipe, heard: Shared, folders: Value) {
             _ => {}
         }
     }
+    // its last words come by another pipe, which something it has started may keep open
+    let _ = errors_end.recv_timeout(Duration::from_millis(500));
     let mut h = hold(&heard.0);
     let why = h.last_words.clone();
     h.now("dead", &why);
@@ -508,13 +511,15 @@ impl Server {
         hold(&heard.0).now("start", "");
         let folder = json!([{"uri": uri(&c.root), "name": c.root.file_name().unwrap_or(c.root.as_os_str()).to_string_lossy()}]);
         let (out, err) = (child.stdout.take().expect("a pipe"), child.stderr.take().expect("a pipe"));
+        let (errors, errors_end) = channel::<()>();
         std::thread::spawn({
             let (to, heard, folder) = (to.clone(), heard.clone(), folder.clone());
-            move || listen(out, to, heard, folder)
+            move || listen(out, to, heard, folder, errors_end)
         });
         std::thread::spawn({
             let heard = heard.clone();
             move || {
+                let _errors = errors; // is dropped at the end, which listen() waits for
                 let mut from = BufReader::new(err);
                 let mut l = Vec::new();
                 while from.read_until(b'\n', &mut l).is_ok_and(|n| n > 0) {
