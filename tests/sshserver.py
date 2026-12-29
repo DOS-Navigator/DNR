@@ -114,6 +114,10 @@ class Wire:
                 pass
 
     def cut(self):
+        try:                                      # on Linux, close alone leaves the waiting accept one more caller
+            self.door.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self.door.close()
         for x in self.ends:
             try:
