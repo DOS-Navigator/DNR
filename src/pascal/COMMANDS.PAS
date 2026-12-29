@@ -90,7 +90,7 @@ CONST
   kbDoubleAlt = $3800;  kbAltLeft   = $9B00;  kbAltRight   = $9D00;
   kbAltTAB    = $A500;  kbCtrlTAB   = $9400;  kbCtrlESC    = $0E00;
   kbAltEnter  = $1C00;  kbDoubleCtrl = $1D00; kbGrayAst    = $372A;
-  kbSpace     = $3920;  kbCtrlGPlus  = $9000; kbCtrlGMinus = $8E00;
+  kbSpace     = $3920;  kbCtrlSpace = $3900;  kbCtrlGPlus  = $9000; kbCtrlGMinus = $8E00;
   kbCtrlGAst  = $9600;  kbAltSlash   = $A400; kbAltIns     = $A200;
   kbShortCut  = $FFFF;  kbAltDel     = $A300; kbCtrlSlash  = $9500;
   kbAltGPlus  = $4E00;  kbAltGMinus  = $4A00; kbAltPgUp    = $9900;
@@ -430,6 +430,23 @@ CONST
     cmPickMore        = 12186;
     cmPickLess        = 12187;
     cmComment         = 12188;
+
+   cmLspBase         = 12190;  { language servers: this + Ord(TLspAct), see dnglsp.pas }
+   cmLspComplete     = 12191;
+   cmLspWhat         = 12192;
+   cmLspDefine       = 12193;
+   cmLspBack         = 12194;
+   cmLspUses         = 12195;
+   cmLspType         = 12196;
+   cmLspImpl         = 12197;
+   cmLspFind         = 12198;
+   cmLspNext         = 12199;
+   cmLspList         = 12200;
+   cmLspMend         = 12201;
+   cmLspRename       = 12202;
+   cmLspLayout       = 12203;
+   cmLspStart        = 12204;
+   cmLspStop         = 12205;
 
   cmCopyUnselect = 10001;
   cmRereadDir    = 10004;

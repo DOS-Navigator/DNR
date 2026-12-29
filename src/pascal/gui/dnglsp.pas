@@ -570,7 +570,7 @@ begin
           X.State := lsAsk;
           for I := 0 to High(Hinted) do if SameName(Hinted[I], X.Root) then Exit;
           Add_(Hinted, X.Root);
-          Say_ := X.Name + T(' is on this computer and can help with ', ' есть на этом компьютере и поможет с ') + NameOf(X.Root) + T('. F9 shows how', '. F9 покажет как');
+          Say_ := X.Name + T(' is on this computer and can help with ', ' есть на этом компьютере и поможет с ') + NameOf(X.Root) + T('. F12 starts it', '. F12 запустит его');
         end;
       end;
     lwNews: News;

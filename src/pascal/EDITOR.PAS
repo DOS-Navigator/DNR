@@ -249,6 +249,21 @@ var  LastX, LastY: Integer;
                  if PS = nil then S := '' else S := PS^;
                  ModifyLine(P^.Where.Y + I, S, Off);
                 end;
+{$IFNDEF CPUI8086}
+      udSwap: begin
+               S := PString(P^.Lines^.At(P^.Lines^.Count - 1))^;
+               Val(Copy(S, 1, System.Pos(' ', S) - 1), CX, J);
+               Val(Copy(S, System.Pos(' ', S) + 1, 20), J, I);
+               for I := 0 to P^.Lines^.Count - 2 do
+                begin
+                 PS := P^.Lines^.At(I);
+                 if PS = nil then S := '' else S := PS^;
+                 if I < J then ModifyLine(CX + I, S, Off) else FileLines^.AtInsert(CX + I, NewStr(S));
+                end;
+               for I := P^.Lines^.Count - 1 to J - 1 do FileLines^.AtFree(CX + P^.Lines^.Count - 1);
+               SetLimits;
+              end;
+{$ENDIF}
       udDupeLine: begin
                     FileLines^.AtFree(P^.Where.Y + 1);
                     SetLimits;

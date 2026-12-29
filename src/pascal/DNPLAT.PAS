@@ -1316,6 +1316,9 @@ begin
         { Ctrl+/ as terminals send it, and where / is on the 7 }
         else if (Ch = #31) or IsShift and (VK = Ord('7')) then
           DecodeWinKey := $9500
+        { Ctrl+Space, also as terminals send it }
+        else if (VK = VK_SPACE) or (Ch = #0) and (VK = Ord('2')) then
+          DecodeWinKey := $3900
         else if Ch <> #0 then
           DecodeWinKey := ((Scan and $FF) shl 8) or Ord(Ch);
       end
@@ -2519,6 +2522,11 @@ begin
         begin
           CurShiftState := platCtrlShift;
           EnqueueKey((Word(AltLetterScan[B - 1]) shl 8) or Word(B), platCtrlShift);
+        end;
+      0: { Ctrl+Space }
+        begin
+          CurShiftState := platCtrlShift;
+          EnqueueKey($3900, platCtrlShift);
         end;
       31: { Ctrl+/, which terminals send as Ctrl+_ }
         begin

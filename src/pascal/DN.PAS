@@ -111,7 +111,7 @@ uses
      DNFormat,
      Format,
 {$IFNDEF CPUI8086}
-       MusView, CodeView, SafeText, ToolWin, TermView, DayView, SeekView, DiffView, GitView, SpotDrv, dngspot, DnPlat,
+       MusView, CodeView, LspView, SafeText, ToolWin, TermView, DayView, SeekView, DiffView, GitView, SpotDrv, dngspot, DnPlat,
 {$ENDIF}
 
 {$ifdef CdPlayer}
@@ -734,6 +734,7 @@ begin
   MusicIdle;
   ToolsIdle;
   CodeIdle;
+  LspIdle;
   SafeIdle;
   SpotIdle;
   DayIdle;
@@ -757,7 +758,7 @@ begin
                Break;
              end;
 {$IFNDEF CPUI8086}
-             if MusicDue or ToolsDue or SafeDue or DayDue then Break;
+             if MusicDue or ToolsDue or SafeDue or DayDue or LspDue then Break;
 {$ENDIF}
            until TimerExpired(L_Tmr);
            L_On;

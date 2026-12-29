@@ -7595,7 +7595,7 @@ class GuiLsp(Lsps):
         self.config(may="")
         s = self.code("dump", "down", "f12", "dump", "enter", "wait", "await:wrong=", "await:line=2", "dump", "esc", "text:keel")
         self.assertTrue(s["server"][0].startswith("1 "), s["server"])
-        self.assertIn("F9", s["message"][0])
+        self.assertIn("F12", s["message"][0])
         self.assertIn("Start ", s["asks"][0])
         self.assertIn("ship = yes", self.ini.read_text("utf-8"))
         self.assertEqual(self.log.read_text().count("root "), 1)
@@ -7676,6 +7676,112 @@ class GuiLsp(Lsps):
         s = self.gui("text:a.txt", "f4", "wait", "f9", "dump", "f12")
         self.assertNotIn("server", s)
         self.assertIn("no language server", s["message"][0])
+
+
+class TuiLsp(InTerminal, Lsps):
+    F12, SF12, AF12, AF8, SF6 = "\x1b[24~", "\x1b[24;2~", "\x1b[24;3~", "\x1b[19;3~", "\x1b[17;2~"
+    UP, ALT_LEFT, ALT_ENTER, COMPLETE, UNDO, CTRL_END = "\x1b[A", "\x1b[1;3D", "\x1b\r", "\x00", "\x1b\x7f", "\x1b[1;5F"
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(os.environ.__setitem__, "DNR_LSP", os.environ["DNR_LSP"])
+        os.environ["DNR_LSP"] = str(self.ini)
+        # the panels begin in the folder of the project
+        self.l = self.ship
+
+    def edit(self, wait="leak (boat)"):
+        s = self.open_(F4, "Edit - ", "def mast", name="main")
+        s.send(DOWN * 2)
+        s.until(wait)
+        return s
+
+    def saved(self, s, text, f=None):
+        s.send(F2)
+        end = time.time() + 10
+        while time.time() < end and (f or self.main).read_bytes().decode() != text:
+            s.drain(0.1)
+        self.assertEqual((f or self.main).read_bytes().decode(), text)
+
+    def test_the_first_time(self):
+        self.config(may="")
+        s = self.edit("F12 starts it")
+        s.send(self.F12)
+        s.until("Start python for ship")
+        s.send("\r")
+        s.until("Nothing was found")
+        s.send(HOME)
+        s.until("leak (boat)")
+        self.assertIn("ship = yes", self.ini.read_text("utf-8"))
+        self.assertTrue(s.close())
+
+    def test_what_is_wrong(self):
+        s = self.edit()
+        # the wide letter before it takes two places
+        self.assertEqual(s.screen.colour("eak"), s.screen.colour("The hull has"))
+        self.assertNotEqual(s.screen.colour("eak"), s.screen.colour("mast leak"))
+        s.send(HOME + self.AF8)
+        s.until("3:10 [")
+        s.send(DOWN)
+        s.until(lambda: not s.shows("leak (boat)"))
+
+    def test_there_and_back(self):
+        s = self.edit()
+        s.send(self.UP + END + self.SF12)
+        s.until(lambda: s.shows("Where it is used", "keel.boat:2", "main.boat:3"))
+        s.send("keel")
+        s.until(lambda: not s.shows("main.boat:3"))
+        s.send("\r")
+        s.until(lambda: s.shows("def keel", "2:1 ["))
+        s.send(self.F12)
+        s.until(lambda: s.shows("use deck", "2:5 ["))
+        s.send(self.ALT_LEFT)
+        s.until(lambda: s.shows("mast on keel", "2:1 ["))
+
+    def test_what_is_this(self):
+        s = self.edit()
+        s.send(self.UP + END + self.AF12)
+        s.until("A part of the boat")
+        s.send(END)
+        s.until(lambda: not s.shows("A part of the boat"))
+
+    def test_completing(self):
+        s = self.edit()
+        s.send(self.CTRL_END)
+        for c in "de":
+            s.send(c)
+        s.until(lambda: s.shows("deck", "a part", "function"))
+        s.send("\t")
+        s.until(lambda: not s.shows("a part"))
+        s.send("\r")
+        s.send("an" + self.COMPLETE)
+        s.until("anchor")
+        s.send("\r")
+        s.until("anchor()")
+        self.saved(s, "use anchor\ndef deck\ndef mast\n\u00e9\U0001f600 mast leak\nuse deck  twice\ndeck\nanchor()")
+        s.send(self.UNDO)
+        s.until(lambda: not s.shows("anchor()"))
+        self.saved(s, "def deck\ndef mast\n\u00e9\U0001f600 mast leak\nuse deck  twice\ndeck\nan")
+
+    def test_renaming(self):
+        s = self.edit()
+        s.send(self.UP + END + self.SF6)
+        s.until("New name")
+        s.send(HOME + "\x19pole\r")
+        s.until("Places to change: 3, files: 2")
+        s.send("\r")
+        s.until("Renamed. Files: 2")
+        self.assertEqual(self.keel.read_bytes(), b"def keel\r\npole on keel\r\n")
+        self.saved(s, "def deck\ndef pole\n\u00e9\U0001f600 pole leak\nuse deck  twice\n")
+
+    def test_mending(self):
+        s = self.edit()
+        s.send(self.AF8)
+        s.until("3:10 [")
+        s.send(self.ALT_ENTER)
+        s.until(lambda: s.shows("Mend the leak", "Paint it"))
+        s.send("\r")
+        s.until("mast tight")
+        self.saved(s, "def deck\ndef mast\n\u00e9\U0001f600 mast tight\nuse deck  twice\n")
 
 
 class Code(Case):

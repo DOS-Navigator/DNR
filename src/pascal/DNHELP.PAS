@@ -59,6 +59,7 @@ hcGit                  = 48096;
 hcDiff                 = 48097;
 hcGitLog               = 48098;
 hcGitRefs              = 48099;
+   hcLsp                  = 48100;
   hcDBSearch             = 16574;
   hcDBView               = 48048;
   hcDeleteFiles          = 25;

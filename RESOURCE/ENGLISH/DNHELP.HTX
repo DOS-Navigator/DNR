@@ -3258,6 +3258,46 @@ scripts.
 DN.HGL is used for the languages that dn does not know, see
 {Editor Highlight:EditorHilite}.
 
+ To complete words, see problems and rename things dn works with
+{Language servers:Lsp}.
+
+.topic Lsp=48100
+.title Language servers
+
+ A language server is a program that knows one language well, such as
+rust-analyzer, gopls, clangd or pylsp. dn has none in it. When one
+that you have installed fits the file, dn says so below the text.
+
+ F12 then asks whether to start it for this project. It reads the
+project, and may run programs that belong to it, so start it only for
+projects that you trust. dn remembers the answer for each project.
+
+  Ctrl-Space   Complete the word. Words also appear while you type:
+               Tab takes the chosen one, Esc closes them. Alt-/ does
+               the same where Ctrl-Space means something else
+  Alt-F12      What is this? Up and Down read on
+  F12          Go to where the name is defined
+  Alt-Left     Back to where you were
+  Shift-F12    Where the name is used
+  Alt-F8       Next problem. Errors are red in the text, warnings
+               yellow. Below the text is what is wrong in this line
+  Alt-Enter    Mend or improve this
+  Shift-F6     Rename it in the whole project. dn first says how many
+               places that changes
+
+ The menu Code has all of it, and also finds a name in the project,
+lays out the text, and stops the server for this project.
+
+ The file lsp.ini beside the other settings can name a server that dn
+does not know, or switch one off:
+
+  [servers]
+  lua zig = my-server --stdio
+  py = off
+
+ dn starts servers only from the folders of PATH and the usual places
+for them, and never from the project itself.
+
 .topic RenameMany=48092
 .title Many names at once
 
