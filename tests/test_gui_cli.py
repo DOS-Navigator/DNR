@@ -4676,7 +4676,7 @@ class GuiSongs(Songs):
 
     def test_by_itself(self):
         self.album(1)
-        s = self.gui("text:2.flac", "f3", "wait", "dump", "pause:1500", "wait", "dump", "pause:1500", "wait", "dump", "space", "pause:200", "dump")
+        s = self.gui("text:2.flac", "f3", "wait", "dump", "await:title=Three", "dump", "await:ended=1", "dump", "space", "pause:200", "dump")
         self.assertEqual((s["title"][:3], s["ended"][:3]), (["Two", "Three", "Three"], ["0", "0", "1"]))
         self.assertEqual((s["playing"][3], s["ended"][3]), ("1", "0"))
         self.assertEqual(sum(x.startswith("open") for x in self.log()), 1, "the second one did not begin where the first ended")
