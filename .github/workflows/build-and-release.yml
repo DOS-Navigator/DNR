@@ -290,6 +290,7 @@ jobs:
           envs: DNR_REQUIRE_TOOLS
           prepare: |
             pkg install -y fpc python3
+            pkg install -y "$(python3 -c 'import sys; print("py%d%d-sqlite3" % sys.version_info[:2])')"
           run: |
             set -eu
             fpc -iV
