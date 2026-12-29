@@ -69,6 +69,10 @@ os.environ[CONFIG] = os.path.join(CACHE, "config")
 # nor are appointments
 os.environ["DNR_DAY"] = os.path.join(CACHE, "Day")
 os.environ["DNR_SEEK"] = os.path.join(CACHE, "Seek")
+# a zone with summer time, for dn and for the tests; Windows has only the one of the computer
+if not WIN:
+    os.environ["TZ"] = "Europe/Amsterdam"
+    time.tzset()
 atexit.register(shutil.rmtree, CACHE, ignore_errors=True)
 
 
@@ -354,7 +358,8 @@ class InPlace(Tools):
         there = {p.relative_to(self.tmp).as_posix() for p in self.tmp.rglob("*") if not p.is_dir()}
         self.assertEqual(there - {"left/" + n for n in ("-dash.png", HARD, "plain.png", "page.html", "report.pdf")},
                          {"left/.tmsu/db", "left/" + HARD + "_original"})
-        self.assertEqual([p for p in Path(CACHE).rglob("*") if "config" not in p.parts], [])
+        # Windows itself may make empty folders there
+        self.assertEqual([p for p in Path(CACHE).rglob("*") if "config" not in p.parts and not p.is_dir()], [])
 
     def test_a_long_page(self):
         """The interpreter of ELinks must not need more stack the longer it runs, on any processor"""
@@ -3785,7 +3790,7 @@ class TuiArchives(InPanels, Archives):
     def test_looking_and_taking_out(self):
         s = self.open_()
         s.send(DOWN + "\r")
-        s.until("pictures")
+        s.until(lambda: s.shows("pictures"))
         s.send(HOME + DOWN + "\r")
         s.until("beach.txt")
         s.send(HOME + "\r")                                   # .. leads up, to where one was
@@ -3917,7 +3922,7 @@ class TuiFar(InPanels, Far):
     def test_there_and_back(self):
         self.trust()
         s = self.open_(self.url, self.r)
-        s.until("notes.txt")
+        s.until(lambda: s.shows("notes.txt"))
         s.send(HOME + DOWN + F5)
         s.until("Copy Directory")
         s.send("\r")
@@ -3952,7 +3957,7 @@ class TuiFar(InPanels, Far):
         self.addCleanup(wire.cut)
         self.trust(wire.port)
         s = self.open_(self.url.replace(":%d/" % self.server.port, ":%d/" % wire.port), self.r)
-        s.until("notes.txt")
+        s.until(lambda: s.shows("notes.txt"))
         wire.cut()
         s.send(HOME + DOWN + "\r")
         s.until("Not everything went well")
@@ -4777,16 +4782,12 @@ class DayTool:
 
     def __init__(self, home, answer=lambda kind, text: ""):
         self.answer = answer
-        env = dict(os.environ)
-        if not WIN:
-            env["TZ"] = "Europe/Amsterdam"
         # another program may stand in for it while it is being made
         own = os.environ.get("DNR_DAYTOOL")
         self.p = subprocess.Popen(
             [own, self.TOOL, *map(str, self.args(home))] if own else [str(DN), "--tool", self.TOOL, *map(str, self.args(home))],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            env=env,
         )
 
     def plain(self, s):
@@ -4838,6 +4839,10 @@ class Days(Case):
         old = os.environ["DNR_DAY"]
         os.environ["DNR_DAY"] = str(self.home)
         self.addCleanup(os.environ.__setitem__, "DNR_DAY", old)
+        # nothing goes into the password store of whoever runs this
+        off = mock.patch.dict(os.environ, DNR_KEYRING="off")
+        off.start()
+        self.addCleanup(off.stop)
 
     @staticmethod
     def on(days):
@@ -4975,6 +4980,18 @@ class DayEngine(Days):
         self.assertEqual(self.d("agenda", "2027-01-01", "2028-01-01"), [])
         self.assertEqual(list(self.home.rglob("*.ics")), [])
 
+    @unittest.skipIf(WIN, "Windows has only the zone of the computer")
+    def test_the_zone_of_the_program(self):
+        """TZ decides what is written, as it decides what is shown"""
+        for tz in ("America/New_York", ":Asia/Tokyo", "/usr/share/zoneinfo/Australia/Sydney"):
+            with self.subTest(tz), mock.patch.dict(os.environ, TZ=tz):
+                d = DayTool(self.tmp / tz.rpartition("/")[2])
+                self.addCleanup(d.close)
+                id = d.raw("save", "e", "", "", "P", "title", "Team", "start", "2027-03-22T09:00", "end", "2027-03-22T09:30", "repeat", "FREQ=WEEKLY;COUNT=40")
+                f = (self.tmp / tz.rpartition("/")[2] / id.partition("#")[0]).read_text()
+                self.assertIn("DTSTART;TZID=" + tz.rpartition("zoneinfo/")[2].lstrip(":") + ":20270322T090000", f)
+                self.assertEqual({r[3][11:] for r in d("agenda", "2027-03-01", "2028-01-01")}, {"09:00"})
+
     def test_other_programs(self):
         self.put(
             "calendar/Out/a.ics",
@@ -5000,12 +5017,14 @@ class DayEngine(Days):
         self.put("calendar/Out/c.ics", cal("UID:c", "SUMMARY:In UT", "C", "DTSTART:20270115T120000Z").replace("UT\r\nC", "UT\r\n C"))
         self.put("calendar/Out/d.ics", cal("UID:d", "SUMMARY:Gone", "STATUS:CANCELLED", "DTSTART:20270115T120000Z"))
         self.put("calendar/Out/.e.ics", cal("UID:e", "SUMMARY:Hidden", "DTSTART:20270115T120000Z"))
+        utc = datetime.timezone.utc
+        here = lambda hour: datetime.datetime(2027, 1, 15, hour, tzinfo=utc).astimezone().isoformat()[:16]
         self.assertEqual(
             self.days("2027-01-15", "2027-01-16", 3, 4, 8),
             [
-                ("2027-01-15T10:00", "2027-01-15T11:00", "Moscow"),
-                ("2027-01-15T13:00", "2027-01-15T13:00", "In UTC"),
-                ("2027-01-15T16:00", "2027-01-15T17:00", "Call New York"),
+                (here(9), here(10), "Moscow"),
+                (here(12), here(12), "In UTC"),
+                (here(15), here(16), "Call New York"),
             ],
         )
         self.d("save", "e", "calendar/Out/a.ics#a", "", "", "title", "Call")
