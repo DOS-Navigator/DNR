@@ -1042,13 +1042,15 @@ class GuiTerminal(Case):
 
     def test_the_shell_of_the_system(self):
         self.addCleanup(os.environ.__setitem__, "PATH", os.environ["PATH"])
+        # on a Mac it is a login shell, and those have a prompt of their own that begins with the name of the computer
+        ready = "await:line=" + (os.uname().nodename.split(".")[0] if MAC else "ready:")
         with mock.patch.dict(os.environ, {"DNR_SHELL": "cmd.exe" if WIN else "/bin/sh", "PS1": "ready:", "PROMPT": "ready:"}):
             (self.l / "here.txt").write_bytes(b"1")
-            d = self.gui("alt+j", "await:line=ready:", "text:echo one$((1+1))two" if not WIN else "text:echo one2two", "enter", "await:line=one2two",
+            d = self.gui("alt+j", ready, "text:echo one$((1+1))two" if not WIN else "text:echo one2two", "enter", "await:line=one2two",
                          "text:" + ("dir /b" if WIN else "ls"), "enter", "await:line=here.txt")
             self.assertEqual((d["screen"], d["folder"]), (["terminal"], [str(self.l)]))
             # leaving the shell leads back to the panels, which show what it did
-            d = self.gui("alt+j", "await:line=ready:", "text:echo 1 > made.txt", "enter", "text:exit", "enter", "await:screen=panels", "text:made")
+            d = self.gui("alt+j", ready, "text:echo 1 > made.txt", "enter", "text:exit", "enter", "await:screen=panels", "text:made")
             self.assertEqual((d["opened"], d["cursor0"]), (["Files [here]"], ["made.txt"]))
         with mock.patch.dict(os.environ, {"DNR_SHELL": str(self.tmp / "no" / "such")}):
             d = self.gui("alt+j")
@@ -2442,13 +2444,18 @@ class TuiUnsaved(Tui):
         s.send(HOME + DOWN + F4)
         s.until("Edit - ")
         s.send(DOWN + END + "\u0444 new")
-        s.until("new")
+        # not the word alone: the folder of a test can have it in its name
+        s.until(lambda: s.shows("\u0444 new"))
         end = time.time() + 10
         while time.time() < end and not any(b"new" in x.read_bytes() for x in self.kept.glob("*.text")):
             s.drain(0.1)
         self.assertEqual(len(self.names(self.kept)), 2)
 
     def test_it_is_there_again(self):
+        # the helper of the text that is left ends before it has really begun, above all when dn has one processor
+        if hasattr(os, "sched_setaffinity"):
+            self.addCleanup(os.sched_setaffinity, 0, os.sched_getaffinity(0))
+            os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
         for window in (False, True):
             with self.subTest(window):
                 self.f.write_bytes(b"all: a\n\techo \xc3\xa4\n")
@@ -4763,6 +4770,10 @@ class TuiSongs(InTerminal, Songs):
         s = self.open_(F3, "Music - 3 of 3", "The Tests, Tones", "In order", name="3")
         s.send(" ")
         s.until(lambda: "= Three" in str(s.screen))
+        # after three seconds the way back leads to the beginning of the same song first, and a slow computer gets there
+        if int(re.search(r"0:(\d\d) \S+ +0:20 \u2502", str(s.screen)).group(1)) >= 3:
+            s.send("\x1b[1;5D")
+            s.until(lambda: re.search(r"0:00 \S+ +0:20 \u2502", str(s.screen)))
         s.send("\x1b[1;5D")
         s.until("Music - 2 of 3")
         s.send("\x1b[H\r")
@@ -8018,7 +8029,7 @@ class GuiScripts(Scripts):
         self.script("dn.replace(dn.text:upper())", "loud", name="Loud", key="ctrl+alt+l", for_="text")
         s = self.gui("text:a.txt", "ins", "ins", "ctrl+alt+k", "wait", "dump", "alt+f10")
         self.assertEqual(s["message"][0], "2 files, 4 bytes")
-        self.assertEqual(s["choice"], ["Count |  | Ctrl+Alt+K [here]", "Mine |  | F5"])
+        self.assertEqual(s["choice"], ["Count |  | %s+K [here]" % ("Cmd+Opt" if MAC else "Ctrl+Alt"), "Mine |  | F5"])
         self.assertEqual(self.gui("text:c.jpg", "alt+f10")["choice"], ["Mine |  | F5 [here]"])
         self.assertEqual(self.gui("text:a.txt", "f5", "dump")["overlay"][0], "prompt")
         self.gui("text:a.txt", "f4", "wait", "ctrl+alt+l", "wait", "f2")

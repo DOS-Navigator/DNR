@@ -1508,14 +1508,20 @@ begin
   for I := 1 to High(A) do ArgL[I] := PChar(A[I]);
   ArgL[High(ArgL)] := nil;
   if not NewPty(Fd, Slave) then begin Fd := -1; Err := 'the system gave no terminal: ' + SysErrorMessage(fpGetErrno); Exit end;
+  { macOS takes the size only while somebody has this end open, so it is opened here and handed on }
+  S := fpOpen(PChar(Slave), O_RDWR or NOCTTY);
+  if S < 0 then
+  begin
+    Err := 'the system gave no terminal: ' + SysErrorMessage(fpGetErrno);
+    fpClose(Fd); Fd := -1;
+    Exit;
+  end;
   Z.Rows := Rows; Z.Cols := Cols; Z.X := 0; Z.Y := 0;
   fpIOCtl(Fd, SETSIZE, @Z);
   Pid := fpFork;
   if Pid = 0 then
   begin
     fpSetSid;
-    S := fpOpen(PChar(Slave), O_RDWR);
-    if S < 0 then fpExit(126);
     N := 0;
     fpIOCtl(S, SETTY, Pointer(PtrInt(N)));
     fpDup2(S, 0); fpDup2(S, 1); fpDup2(S, 2);
@@ -1528,9 +1534,11 @@ begin
     fpExecve(PChar(Exe), @ArgL[0], @EnvL[0]);
     fpExit(127);
   end;
+  N := fpGetErrno;
+  fpClose(S);
   if Pid < 0 then
   begin
-    Err := SysErrorMessage(fpGetErrno);
+    Err := SysErrorMessage(N);
     fpClose(Fd); Fd := -1; Pid := 0;
     Exit;
   end;
@@ -1613,8 +1621,8 @@ begin
   Running := False;
   if Pid > 0 then
   begin
-    fpKill(-Pid, SIGHUP);
-    fpKill(-Pid, SIGCONT);
+    SignalAll(Pid, SIGHUP);
+    SignalAll(Pid, SIGCONT);
   end;
   if Fd > 0 then fpClose(Fd);
   Fd := -1;
@@ -1623,7 +1631,7 @@ begin
     { one that does not listen is ended }
     for I := 1 to 40 do
       if fpWaitPid(Pid, St, WNOHANG) = 0 then Sleep(5) else begin Pid := 0; Break end;
-    if Pid > 0 then begin fpKill(-Pid, SIGKILL); fpWaitPid(Pid, St, 0) end;
+    if Pid > 0 then begin SignalAll(Pid, SIGKILL); fpWaitPid(Pid, St, 0) end;
   end;
   Pid := 0;
   Rest := '';
