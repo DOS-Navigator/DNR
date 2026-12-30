@@ -395,11 +395,12 @@ begin
           SetLength(L, Length(L) + 1); L[High(L)] := R;
         end;
         Folders := L;
-        { the first time one has to say where }
+        { the first time one has to say where. Not when words are there already: this answer can be late, and who
+          presses Enter then wants what was found, and not the first folder to be read }
         if not Known then
         begin
           Known := True;
-          if Folders = nil then begin Part := spWhere; Fill end else AskFind;
+          if (Folders = nil) and (Query = '') and (Part = spAll) then begin Part := spWhere; Fill end else AskFind;
         end
         else if Part = spWhere then Fill;
       end;

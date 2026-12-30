@@ -296,7 +296,7 @@ begin
           K := Ord(UpCase(S[1]));
         if (K = Ord('Q')) and (PtrUInt(M0(E, 'modifierFlags')) and (1 shl 20) <> 0) then
         begin PushKind(evClose); Exit end;
-        if K <> 0 then PushKey(K, M);
+        PushKey(K, M);
         if (K < 256) and (M and kmCtrl = 0) then
         begin
           { Option composes characters on macOS; report plain text only }

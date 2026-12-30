@@ -15,12 +15,12 @@ BEGIN
     BEGIN
       VALUE "CompanyName",      "DOS Navigator Revived (based on RIT Research Labs)"
       VALUE "FileDescription",  "DOS Navigator Revived (DNR) Console File Manager"
-      VALUE "FileVersion",      "1.57.0.0"
+      VALUE "FileVersion",      "1.57.1.0"
       VALUE "InternalName",     "dn"
       VALUE "LegalCopyright",   "Copyright (C) 1991-1999 RIT Research Labs; DNR Contributors"
       VALUE "OriginalFilename", "dn.exe"
       VALUE "ProductName",      "DOS Navigator Revived"
-      VALUE "ProductVersion",   "1.57.0"
+      VALUE "ProductVersion",   "1.57.1"
       VALUE "Comments",         "https://github.com/DOS-Navigator/DNR"
     END
   END

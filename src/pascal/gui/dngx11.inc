@@ -587,7 +587,7 @@ begin
   { shortcuts follow the Latin letter on the key even in a Cyrillic layout }
   K := SymToKey(S);
   for C := 1 to SymsPer - 1 do if K = 0 then K := SymToKey(Sym(Code, C));
-  if K <> 0 then PushKey(K, M);
+  PushKey(K, M);
   if M and (kmCtrl or kmAlt) <> 0 then Exit;
   if (S < $FFAA) or (S > $FFB9) then
   begin

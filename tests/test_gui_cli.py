@@ -2404,6 +2404,37 @@ class TuiFiles(Tui):
         self.assertIn(moved, s.file(self.o / "descript.ion", lambda b: moved in b))
         self.assertEqual(s.file(self.t / "descript.ion", lambda b: b.strip() == b"b.txt Second").strip(), b"b.txt Second")
 
+    def test_a_description_that_cannot_follow(self):
+        """It stays where it is, and dn says so"""
+        if not WIN and os.geteuid() == 0:
+            self.skipTest("root may write everywhere")
+        self.put("b.txt", "c.txt")
+        here, there = b"b.txt Second" + os.linesep.encode(), b"z.txt Third" + os.linesep.encode()
+        (self.t / "descript.ion").write_bytes(here)
+        (self.o / "descript.ion").write_bytes(there)
+        # Windows replaces no read-only file; elsewhere it is one that cannot be read
+        os.chmod(self.o / "descript.ion", 0o444 if WIN else 0)
+        self.addCleanup(lambda: (self.o / "descript.ion").exists() and os.chmod(self.o / "descript.ion", 0o666))
+        s = self.open_()
+        s.send(HOME + DOWN * 2 + F6)
+        s.until("Rename or move file b.txt")
+        s.send("\r")
+        s.until("Not everything went well")
+        s.until(lambda: s.shows("descript.ion", "behind."))
+        s.send("\r")
+        s.until(lambda: not s.shows("Not everything went well"))
+        self.assertEqual(((self.o / "b.txt").read_text(), (self.t / "b.txt").exists()), ("b.txt", False), "the file itself was to move")
+        os.chmod(self.o / "descript.ion", 0o666)
+        self.assertEqual(((self.t / "descript.ion").read_bytes(), (self.o / "descript.ion").read_bytes()), (here, there))
+        # one without a description is moved without a word
+        os.chmod(self.o / "descript.ion", 0o444 if WIN else 0)
+        s.send(HOME + DOWN * 2 + F6)
+        s.until("Rename or move file c.txt")
+        s.send("\r")
+        s.until(lambda: (self.o / "c.txt").exists())
+        s.drain(0.6)
+        self.assertFalse(s.shows("Not everything went well"))
+
     def test_descriptions_seen_and_changed(self):
         self.put(self.LONG, self.ARAB, "b.txt")
         (self.t / "descript.ion").write_text('"%s" Harbour at noon\n%s Third\nb.txt Second\n' % (self.LONG, '"%s"' % self.ARAB), encoding="utf-8")
@@ -2491,6 +2522,44 @@ class TuiUnsaved(Tui):
                 s.drain(0.6)
                 self.assertFalse(self.kept.exists())
                 self.assertTrue(s.close())
+
+    def test_ended_while_it_was_kept(self):
+        """What was written about the text is empty: the text is offered all the same"""
+        self.kept.mkdir()
+        (self.kept / "20261230-120000-99999-1.text").write_text("only words\n")
+        (self.kept / "20261230-120000-99999-1.info").write_bytes(b"")
+        s = self.open_("Not saved", "A new text, ")
+        s.send("\r")
+        s.until(lambda: s.shows("Edit - ", "only words"))
+        self.assertTrue(any(b"only words" in x.read_bytes() for x in self.kept.glob("*.text")))
+
+    def test_what_belongs_to_it_comes_first(self):
+        """dn can end at any moment: there is never a text without the file that says where it belongs"""
+        alone = []
+
+        def look():
+            while not done.is_set():
+                try:
+                    n = os.listdir(self.kept)
+                except OSError:
+                    continue
+                if any(x.endswith(".text") for x in n) and not any(x.endswith(".info") for x in n):
+                    alone.append(n)
+        s = self.open_()
+        for _ in range(4):
+            done = threading.Event()
+            t = threading.Thread(target=look)
+            t.start()
+            try:
+                self.change(s)
+            finally:
+                done.set()
+                t.join()
+            s.send("\x1b")
+            s.until("odified")
+            s.send("n")
+            s.until(lambda: not self.kept.exists() and s.shows("F10", "make it.mk"))
+        self.assertEqual(alone, [])
 
     def test_later_and_trash(self):
         s = self.open_()
@@ -6620,6 +6689,18 @@ class TuiSeek(InTerminal, Seek):
         s = self.open_(SHIFT_F7, "Search everything", *words, name="plain")
         s.drain(0.5)
         return s
+
+    def test_words_before_the_folders_are_known(self):
+        """The list of folders came late, in the place of what was found, and Enter chose the first one"""
+        s = self.open_("", name="plain")
+        s.send(SHIFT_F7 + "harbour")
+        s.until("Search everything")
+        s.drain(2)
+        self.assertFalse(s.shows("Where dn looks"), str(s.screen))
+        self.assertIn("harbour", str(s.screen))
+        s.send("\r")
+        s.drain(0.5)
+        self.assertFalse(s.shows("[x]"), str(s.screen))
 
     def test_choose_a_folder_and_find(self):
         self.put("Reports/plan.md", "# Plan\n\n" + "nothing\n" * 60 + "The harbour opens in spring.\n")
