@@ -48,6 +48,7 @@ type
     LastX, LastY, LastClicks: Integer;
   protected
     procedure Push(const E: TEvent);
+    { Key 0: one that no command knows; it is reported, for the text that follows }
     procedure PushKey(Key: Word; Mods: Byte);
     procedure PushText(const S: AnsiString; Mods: Byte);
     procedure PushMouse(Kind: TEvKind; X, Y, Button, Delta: Integer; Mods: Byte);
@@ -334,7 +335,7 @@ begin
         if (Msg = WM_SYSKEYDOWN) and (WP = VK_F4) then Exit(False);
         if (Msg = WM_SYSKEYDOWN) and (WP = VK_SPACE) then Exit(False);
         K := VkToKey(WP, LP and (1 shl 24) <> 0);
-        if K <> 0 then PushKey(K, Mods);
+        PushKey(K, Mods);
       end;
     WM_KEYUP, WM_SYSKEYUP:
       if WP in [VK_SHIFT, VK_CONTROL, VK_MENU] then
@@ -456,6 +457,8 @@ begin
     MsgWaitForMultipleObjects(0, nil, False, DWORD(TimeoutMs), $04FF);
   while (QN = 0) and PeekMessageW(M, 0, 0, 0, PM_REMOVE) do
   begin
+    { one that is not fetched below belongs to no key: an input method sent it }
+    if M.message = WM_CHAR then PushKey(0, 0);
     TranslateMessage(M);
     DispatchMessageW(M);
     { the character belonging to this key press is already queued: fetch it now

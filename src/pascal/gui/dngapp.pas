@@ -2564,9 +2564,10 @@ begin
   case E.Kind of
     evKey:
       begin
+        Swallow := False;
+        if E.Key = 0 then Exit;    { no key for a command, but what it types is not the last one's }
         AltTap := False; MouseUsed := False;
         Mods := E.Mods;
-        Swallow := False;
         { AltGr arrives as Ctrl+Alt and only composes characters, unless the user gave such a key to a command }
         if E.Mods and (kmCtrl or kmAlt) <> (kmCtrl or kmAlt) then Swallow := Key(E.Key, E.Mods)
         else if Ov = ovNone then Swallow := OwnByKey(E.Key, E.Mods);

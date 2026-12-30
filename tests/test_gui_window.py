@@ -69,15 +69,24 @@ def linux(dn, left, right, home, out):
             b, o, w_, h_, bpl = frame()
             return b[o:o + bpl * h_]
 
+        x11, xtst = c.CDLL("libX11.so.6"), c.CDLL("libXtst.so.6")
+        x11.XOpenDisplay.restype = c.c_void_p
+        x11.XStringToKeysym.restype = c.c_ulong
+        d = c.c_void_p(x11.XOpenDisplay(display.encode()))
+        # a letter as on German keyboards, which no shortcut knows, on a key code that has none
+        low, high, per = c.c_int(), c.c_int(), c.c_int()
+        x11.XDisplayKeycodes(d, c.byref(low), c.byref(high))
+        x11.XGetKeyboardMapping.restype = c.POINTER(c.c_ulong)
+        spare = next(k for k in range(high.value, low.value, -1)
+                     if not x11.XGetKeyboardMapping(d, c.c_ubyte(k), 1, c.byref(per))[0])
+        x11.XChangeKeyboardMapping(d, spare, 1, c.byref(c.c_ulong(0xF6)), 1)
+        x11.XSync(d, 0)
+
         blank = picture()
         app = subprocess.Popen([dn, "--gui", str(left), str(right)], env=env, stderr=subprocess.PIPE)
         check(until(lambda: picture() != blank or app.poll() is not None) and app.poll() is None,
               "a window was drawn")
         time.sleep(0.7)
-        x11, xtst = c.CDLL("libX11.so.6"), c.CDLL("libXtst.so.6")
-        x11.XOpenDisplay.restype = c.c_void_p
-        x11.XStringToKeysym.restype = c.c_ulong
-        d = c.c_void_p(x11.XOpenDisplay(display.encode()))
 
         def key(combo):
             codes = [x11.XKeysymToKeycode(d, c.c_ulong(x11.XStringToKeysym(k.encode()))) for k in combo.split("+")]
@@ -95,6 +104,10 @@ def linux(dn, left, right, home, out):
             key(k)
         key("Return")
         check(until((left / "new").is_dir), "typed text arrives: F7 made a folder")
+        for k in ("F7", "odiaeresis", "l", "Return"):
+            key(k)
+        check(until((left / "\u00f6l").is_dir), "so does a first letter that is no shortcut: "
+              + ", ".join(sorted(ascii(f.name) for f in left.iterdir())))
         if out:
             b, o, w_, h_, bpl = frame()
             rows = []
@@ -159,6 +172,14 @@ def windows(dn, left, right, home, out):
             u.PostMessageW(h, 0x101, vk, 0xC0000001)
             time.sleep(0.15)
         check(until(lambda: list(right.iterdir())), "keys arrive: space, F5, Enter copied a file")
+        # the decimal key is a point or a comma and no shortcut; 0xE7 is what the emoji panel and the touch keyboard
+        # send; a character without a key comes from an input method
+        for i, first in enumerate((((0x100, 0x6E, 0x530001),), ((0x100, 0xE7, 1), (0x102, 0xF6, 1)), ((0x102, 0xF6, 1),))):
+            for m, wp, lp in ((0x100, 0x76, 1), *first, (0x100, 0x30 + i, 1), (0x100, 0x0D, 1)):       # F7 ... Enter
+                u.PostMessageW(h, m, wp, lp)
+                time.sleep(0.15)
+            check(until(lambda: [f for f in left.iterdir() if len(f.name) == 2 and f.name[1] == str(i)], 5),
+                  "so does a first character that is no shortcut: " + ", ".join(sorted(ascii(f.name) for f in left.iterdir())))
     finally:
         u.PostMessageW(h, 0x10, 0, 0)
     check(until(lambda: not u.IsWindow(h), 5), "the window closes normally")
