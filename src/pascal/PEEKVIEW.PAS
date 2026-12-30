@@ -29,7 +29,9 @@ type
     Kind: TPeekKind;
     Path: AnsiString;                    { what is shown; UTF-8 }
     Of_: ShortString;                    { the same, as the panel names it }
-    E: TEntry;
+    { one, but not in here: the fields of a view are packed, and an ARM processor ends a program that
+      stores a time at an odd address }
+    E: array of TEntry;
     Since: QWord;                        { it has been chosen since then, and is not read yet; 0: it is }
     Files: TEntries;
     Text: TStrings_;                     { the lines, as wide as RowsW }
@@ -104,6 +106,7 @@ begin
   Kind := pkNothing; Path := ''; Of_ := ''; Since := 0; PicId := 0; RowsW := 0; Cols := 1;
   Files := nil; Text := nil; Doc := nil; Pic := nil; Pages := nil;
   EventMask := 0;
+  E := nil; SetLength(E, 1);
   SetLength(All, Length(All) + 1); All[High(All)] := @Self;
 end;
 
@@ -113,7 +116,7 @@ var
 begin
   for I := High(All) downto 0 do if All[I] = @Self then System.Delete(All, I, 1);
   Drop;
-  Path := '';
+  Path := ''; E := nil;
   inherited Done;
 end;
 
@@ -151,14 +154,14 @@ procedure TPeekView.Read_;
 begin
   Since := 0;
   Kind := pkNotHere;
-  if InSpot(Path) or not Stat(Path, E, True) then Exit;
-  if E.IsDir then
+  if InSpot(Path) or not Stat(Path, E[0], True) then Exit;
+  if E[0].IsDir then
   begin
     if ListDir(Path, Files) then Kind := pkFolder else Kind := pkUnread;
     Exit;
   end;
   if OnlyAway(Path) then begin Kind := pkAway; Exit end;
-  if E.Size = 0 then begin Kind := pkEmpty; Exit end;
+  if E[0].Size = 0 then begin Kind := pkEmpty; Exit end;
   if PdfHere and IsPicture(Path) then
   begin
     Kind := pkPicture;
@@ -202,7 +205,7 @@ begin
       { the size and the date are known at once, the rest when the cursor stays }
       Path := FullPath(FromPanel(S), '');
       Since := NowMs;
-      if InSpot(Path) or not Stat(Path, E, True) then Read_;
+      if InSpot(Path) or not Stat(Path, E[0], True) then Read_;
     end;
     New_ := True;
   end
@@ -376,10 +379,10 @@ begin
               for I := 0 to High(Files) do if Files[I].IsDir then Inc(Nd) else Inc(N);
               S := FromDos(Many(Nd, 'folder', 'folders', #175#160#175#174#170)) + ', ' + FromDos(Many(N, 'file', 'files', #228#160#169#171#174#162));
             end
-            else if Kind <> pkNotHere then S := HumanSize(E.Size);
+            else if Kind <> pkNotHere then S := HumanSize(E[0].Size);
             if (Kind = pkPicture) and (Pic <> nil) and Pic.Ready then S := S + ', ' + Pic.About;
             if (Kind = pkPages) and (Pages <> nil) and (Pages.Pages > 0) then S := S + ', ' + FromDos(Many(Pages.Pages, 'page', 'pages', #225#226#224#160#173#168#230));
-            if (Kind <> pkNotHere) and (E.Time > 0) then S := S + ', ' + DateNear(E.Time) + ' ' + ClockText(E.Time);
+            if (Kind <> pkNotHere) and (E[0].Time > 0) then S := S + ', ' + DateNear(E[0].Time) + ' ' + ClockText(E[0].Time);
             Say8(B, 1, Size.X - 2, S, GetColor(1));
           end;
         2: MoveChar(B, #196, GetColor(1), Size.X);
