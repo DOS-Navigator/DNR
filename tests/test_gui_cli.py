@@ -2451,6 +2451,10 @@ class TuiUnsaved(Tui):
         self.assertEqual(len(self.names(self.kept)), 2)
 
     def test_it_is_there_again(self):
+        # the helper of the text that is left ends before it has really begun, above all when dn has one processor
+        if hasattr(os, "sched_setaffinity"):
+            self.addCleanup(os.sched_setaffinity, 0, os.sched_getaffinity(0))
+            os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
         for window in (False, True):
             with self.subTest(window):
                 self.f.write_bytes(b"all: a\n\techo \xc3\xa4\n")
@@ -4765,6 +4769,10 @@ class TuiSongs(InTerminal, Songs):
         s = self.open_(F3, "Music - 3 of 3", "The Tests, Tones", "In order", name="3")
         s.send(" ")
         s.until(lambda: "= Three" in str(s.screen))
+        # after three seconds the way back leads to the beginning of the same song first, and a slow computer gets there
+        if int(re.search(r"0:(\d\d) \S+ +0:20 \u2502", str(s.screen)).group(1)) >= 3:
+            s.send("\x1b[1;5D")
+            s.until(lambda: re.search(r"0:00 \S+ +0:20 \u2502", str(s.screen)))
         s.send("\x1b[1;5D")
         s.until("Music - 2 of 3")
         s.send("\x1b[H\r")
