@@ -57,6 +57,7 @@ mod places;
 #[cfg(target_os = "linux")]
 mod pulse;
 mod screen;
+mod seek;
 mod sheets;
 mod song;
 mod sync;
@@ -67,6 +68,7 @@ mod text;
 mod tools;
 mod wasi;
 mod web;
+mod words;
 
 use std::cell::UnsafeCell;
 

@@ -16,7 +16,11 @@ unit DayView;
 
 interface
 
+uses dngday;
+
 procedure CM_Day;
+{ One thing of it, found by SEEKVIEW.PAS. When_ is for the calendar }
+procedure CM_DayShow(Part: TDayPart; When_: TDateTime; const Id: AnsiString);
 { Enter on a file of a calendar or an address book. False: it is none, or this dn has no calendar }
 function  CM_DayFile(const Name: ShortString): Boolean;
 { Whenever dn has nothing to do. DayDue: it wants to be called now }
@@ -27,7 +31,7 @@ implementation
 
 uses
   { the views come last: both worlds have a TEvent and a TRect }
-  SysUtils, DateUtils, Math, dngfs, dngwin, dngtext, dngtool, dngspot, dngday, Objects, Advance, DnHelp, Drivers, Views, Dialogs,
+  SysUtils, DateUtils, Math, dngfs, dngwin, dngtext, dngtool, dngspot, Objects, Advance, DnHelp, Drivers, Views, Dialogs,
   DnApp, DnMessages, Commands, DnPlat, TagMeta, ToolWin, MailView;
 
 const
@@ -1554,6 +1558,23 @@ begin
     W^.Select;
     W^.View^.DrawView;
   end;
+end;
+
+procedure CM_DayShow(Part: TDayPart; When_: TDateTime; const Id: AnsiString);
+var
+  W: PDayDlg;
+begin
+  CM_Day;
+  W := PDayDlg(ToolOf(TypeOf(TDayDlg)));
+  if W = nil then Exit;
+  U8On;
+  Agd.Go(Part);
+  if When_ > 0 then Agd.GoDate(When_);
+  Agd.Goto_(Id);
+  W^.View^.Side := Ord(Part = dpMonth);
+  W^.View^.Title_;
+  U8Off;
+  W^.View^.DrawView;
 end;
 
 function CM_DayFile(const Name: ShortString): Boolean;

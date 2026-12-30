@@ -24,7 +24,7 @@ interface
 uses dngfs;
 
 type
-  TTool = (tlTmsu, tlExif, tlFd, tlWeb, tlMail, tlSpot, tlDay);   { the last two are for dngspot and dngday }
+  TTool = (tlTmsu, tlExif, tlFd, tlWeb, tlMail, tlSpot, tlDay, tlSeek);   { the last three are for dngspot, dngday and dngseek }
 
   { A child process with separate output and error text, polled without blocking }
   TProc = class
@@ -69,7 +69,7 @@ type
   TMetaFiles = array of TMetaFile;
 
 const
-  ToolName: array[TTool] of AnsiString = ('TMSU', 'ExifTool', 'fd', 'ELinks', 'Himalaya', 'dn', 'dn');
+  ToolName: array[TTool] of AnsiString = ('TMSU', 'ExifTool', 'fd', 'ELinks', 'Himalaya', 'dn', 'dn', 'dn');
 
 { Full path of the program, which is this one, or '' when there is none. A build without them looks elsewhere;
   DNR_TMSU, DNR_EXIFTOOL, DNR_FD, DNR_ELINKS and DNR_HIMALAYA name another one. }
@@ -949,8 +949,8 @@ end;
 
 function ToolPath(T: TTool): AnsiString;
 const
-  Base: array[TTool] of AnsiString = ('tmsu', 'exiftool', 'fd', 'elinks', 'himalaya', 'places', 'day');
-  Env: array[TTool] of AnsiString = ('DNR_TMSU', 'DNR_EXIFTOOL', 'DNR_FD', 'DNR_ELINKS', 'DNR_HIMALAYA', 'DNR_PLACES', 'DNR_DAYTOOL');
+  Base: array[TTool] of AnsiString = ('tmsu', 'exiftool', 'fd', 'elinks', 'himalaya', 'places', 'day', 'seek');
+  Env: array[TTool] of AnsiString = ('DNR_TMSU', 'DNR_EXIFTOOL', 'DNR_FD', 'DNR_ELINKS', 'DNR_HIMALAYA', 'DNR_PLACES', 'DNR_DAYTOOL', 'DNR_DAYTOOL');
 var
   L, D: AnsiString;
   I: Integer;
@@ -983,6 +983,7 @@ begin
   begin
     { an explicit choice is final, so "" can also switch a tool off by naming nothing real }
     if IsProgram(D) then Paths[T] := D;
+    if T = tlSeek then Lead[T] := Lst_([Base[T]]);
     Exit(Paths[T]);
   end;
   if PdfHere then
@@ -992,7 +993,7 @@ begin
     Exit(Paths[T]);
   end;
   { these are nowhere but in dn }
-  if T in [tlSpot, tlDay] then Exit('');
+  if T in [tlSpot, tlDay, tlSeek] then Exit('');
   if Try_(ParentOf(ExePath)) then Exit(Paths[T]);
   L := EnvStr('PATH');
 {$IFDEF MSWINDOWS}
@@ -1021,6 +1022,7 @@ begin
   else if T = tlMail then Result := 'Mail needs Himalaya, which is not installed. Get it at github.com/pimalaya/himalaya'
   else if T = tlSpot then Result := 'This build of dn has no archives and no SFTP'
   else if T = tlDay then Result := 'This build of dn has no calendar'
+  else if T = tlSeek then Result := 'This build of dn has no search'
   else if T = tlTmsu then Result := 'Tags need TMSU, which is not installed. Get it at tmsu.org'
   else Result := 'Metadata needs ExifTool, which is not installed. Get it at exiftool.org';
 end;

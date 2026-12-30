@@ -157,6 +157,50 @@ fn kind_of(l: &Line) -> String {
     all.join(",")
 }
 
+/// An item as seek.rs looks for it: its ID here, its name, everything it says, and its time in seconds since 1970
+pub struct Said {
+    pub id: String,
+    pub kind: &'static str,
+    pub title: String,
+    pub text: String,
+    pub time: i64,
+}
+
+pub fn everything(home: &Path) -> Vec<Said> {
+    let mut d = Day::open(home.into());
+    d.scan();
+    let mut all = Vec::new();
+    let say = |b: &Block, names: &[&str]| b.lines.iter().filter(|l| names.contains(&&*l.name)).map(|l| l.text().trim_start_matches("mailto:").replace(';', " ").trim().to_string()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
+    for name in ["VEVENT", "VTODO"] {
+        for (h, c, uid, m, _) in d.items(name) {
+            let Some(m) = m else { continue };
+            let z = zones(c);
+            let when = ["DTSTART", "DUE"].iter().find_map(|n| When::read(m.get(n)?, &z));
+            // of what comes again the next time matters
+            let next = when.and_then(|w| if m.get("RRULE").is_some() { ical::next(m, &w, &z, &When::typed(&Local::now().format("%Y-%m-%dT%H:%M").to_string(), None)?) } else { None }).or(when);
+            all.push(Said {
+                id: format!("{}#{uid}", h.name),
+                kind: if name == "VEVENT" { "event" } else { "task" },
+                title: m.text("SUMMARY"),
+                text: say(m, &["LOCATION", "DESCRIPTION", "COMMENT", "ORGANIZER", "ATTENDEE", "CATEGORIES", "URL"]),
+                time: next.map_or(0, |w| w.utc().timestamp()),
+            })
+        }
+    }
+    for h in d.files.values() {
+        for c in h.blocks.iter().filter(|b| b.name == "VCARD") {
+            all.push(Said {
+                id: format!("{}#{}", h.name, uid_of(c)),
+                kind: "person",
+                title: full_name(c),
+                text: say(c, &["ORG", "TITLE", "EMAIL", "TEL", "ADR", "NOTE", "NICKNAME", "CATEGORIES", "URL", "BDAY"]),
+                time: h.stamp.1.and_then(|t| crate::places::seconds(Ok(t))).unwrap_or(0),
+            })
+        }
+    }
+    all
+}
+
 impl Day {
     pub fn open(home: PathBuf) -> Day {
         Day { home, files: BTreeMap::new(), undo: Vec::new() }

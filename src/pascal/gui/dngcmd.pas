@@ -19,7 +19,7 @@ type
     cmMark, cmMarkAll, cmMarkNone, cmMarkInvert, cmMarkMask, cmUnmarkMask, cmCompare, cmDirSize,
     cmSwitch, cmUp, cmBack, cmForward, cmRoot, cmHome, cmPlacesL, cmPlacesR, cmGoto, cmConnect, cmBookmark,
     cmSwap, cmMirror,
-    cmPalette, cmFind, cmByTag, cmTags, cmMeta, cmWeb, cmMail, cmMailTo, cmDay, cmMusic, cmMusPlay, cmMusNext, cmShell, cmOutput, cmRefresh,
+    cmPalette, cmFind, cmSeek, cmByTag, cmTags, cmMeta, cmWeb, cmMail, cmMailTo, cmDay, cmMusic, cmMusPlay, cmMusNext, cmShell, cmOutput, cmRefresh,
     cmBrief, cmHidden, cmFilter, cmSortName, cmSortExt, cmSortSize, cmSortTime,
     cmTheme, cmBigger, cmSmaller, cmNormalSize,
     cmPages, cmNextPage, cmPrevPage, cmBeside, cmTerm, cmNewTerm);
@@ -94,6 +94,7 @@ const
 
     (Title: 'Search commands'; Bar: 'Commands'; Key: Ord('P'); Mods: kmCtrl; Key2: Ord('K'); Mods2: kmCtrl; Words: 'palette actions'),
     (Title: 'Find files'; Bar: 'Find files'; Key: kkF7; Mods: kmAlt; Key2: Ord('F'); Mods2: kmCtrl; Words: 'search locate'),
+    (Title: 'Search everything'; Bar: 'Search'; Key: kkF7; Mods: kmShift; Key2: Ord('F'); Mods2: kmCtrl + kmShift; Words: 'find words contents text full index documents pdf word excel mail notes everything'),
     (Title: 'Find by tag'; Bar: 'By tag'; Key: kkF12; Mods: kmAlt; Key2: kkF6; Mods2: kmAlt; Words: 'tmsu search label query'),
     (Title: 'Edit tags'; Bar: 'Tags'; Key: kkF12; Mods: 0; Key2: kkF5; Mods2: kmAlt; Words: 'tmsu label add remove'),
     (Title: 'Show or change metadata'; Bar: 'Metadata'; Key: kkF12; Mods: kmShift; Key2: kkF3; Mods2: kmAlt; Words: 'exiftool exif iptc xmp info photo keywords author gps'),
@@ -136,8 +137,8 @@ const
                           cmRoot, cmHome, cmNone, cmSwitch, cmSwap, cmMirror, cmNone, cmNone, cmNone, cmNone, cmNone, cmNone); Count: 15),
     (Title: 'View'; Items: (cmPreview, cmBrief, cmHidden, cmFilter, cmNone, cmSortName, cmSortExt, cmSortSize,
                             cmSortTime, cmNone, cmTheme, cmBigger, cmSmaller, cmNormalSize, cmNone, cmPages, cmBeside, cmNone, cmNone, cmNone, cmNone); Count: 17),
-    (Title: 'Tools'; Items: (cmPalette, cmFind, cmNone, cmMail, cmMailTo, cmDay, cmWeb, cmMusic, cmTags, cmByTag, cmMeta, cmNone, cmTerm, cmDirSize,
-                             cmShell, cmOutput, cmRefresh, cmNone, cmHelp, cmNone, cmNone); Count: 19)
+    (Title: 'Tools'; Items: (cmPalette, cmSeek, cmFind, cmNone, cmMail, cmMailTo, cmDay, cmWeb, cmMusic, cmTags, cmByTag, cmMeta, cmNone, cmTerm, cmDirSize,
+                             cmShell, cmOutput, cmRefresh, cmNone, cmHelp, cmNone); Count: 20)
   );
 
 function FindCmd(Key: Word; Mods: Byte): TCmd;

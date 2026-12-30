@@ -7,6 +7,7 @@ a script, so this suite works on any OS, over ssh and in CI without a display.
 
   python tests/test_gui_cli.py [path/to/dn] [-v] [-k NAME]
 """
+import sqlite3
 import array
 import atexit
 import codecs
@@ -67,6 +68,7 @@ CONFIG = "APPDATA" if WIN else "HOME" if MAC else "XDG_CONFIG_HOME"
 os.environ[CONFIG] = os.path.join(CACHE, "config")
 # nor are appointments
 os.environ["DNR_DAY"] = os.path.join(CACHE, "Day")
+os.environ["DNR_SEEK"] = os.path.join(CACHE, "Seek")
 # a zone with summer time, for dn and for the tests; Windows has only the one of the computer
 if not WIN:
     os.environ["TZ"] = "Europe/Amsterdam"
@@ -2227,7 +2229,7 @@ class Terminal:
 F12, SHIFT_F12, ALT_F12, ALT_F6 = "\x1b[24~", "\x1b[24;2~", "\x1b[24;3~", "\x1b[17;3~"
 CTRL_F12 = "\x1b[24;5~"
 F6, CTRL_Z, SHIFT_F1 = "\x1b[17~", "\x1a", "\x1b[1;2P"
-SHIFT_F2, SHIFT_F4 = "\x1b[1;2Q", "\x1b[1;2S"
+SHIFT_F2, SHIFT_F4, SHIFT_F7 = "\x1b[1;2Q", "\x1b[1;2S", "\x1b[18;2~"
 F2, F3, F4, F5, F7 = "\x1bOQ", "\x1bOR", "\x1bOS", "\x1b[15~", "\x1b[18~"
 F8, F9, F11, CTRL_RIGHT, ALT_F1 = "\x1b[19~", "\x1b[20~", "\x1b[23~", "\x1b[1;5C", "\x1b[1;3P"
 F10 = "\x1b[21~"
@@ -4810,15 +4812,21 @@ class DayTool:
 
     CODES = (("%09", "\t"), ("%0A", "\n"), ("%0D", "\r"), ("%25", "%"))
 
+    TOOL = "day"
+
     class No(Exception):
         pass
+
+    @staticmethod
+    def args(home):
+        return [home]
 
     def __init__(self, home, answer=lambda kind, text: ""):
         self.answer = answer
         # another program may stand in for it while it is being made
         own = os.environ.get("DNR_DAYTOOL")
         self.p = subprocess.Popen(
-            [own, "day", str(home)] if own else [str(DN), "--tool", "day", str(home)],
+            [own, self.TOOL, *map(str, self.args(home))] if own else [str(DN), "--tool", self.TOOL, *map(str, self.args(home))],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
         )
@@ -6261,6 +6269,437 @@ class TuiAccounts(InTerminal, Accounts):
         s.send(self.server.PASSWORD + "\r")
         s.until(lambda: s.shows("Gliding", "Synchronised: 1 received"))
         s.send("\x1b")
+
+
+class SeekTool(DayTool):
+    """The search of dn: home is (index, day)"""
+
+    TOOL = "seek"
+
+    @staticmethod
+    def args(home):
+        return home
+
+
+class Seek(Case):
+    """Files with words in them, in a folder that is looked through"""
+
+    def setUp(self):
+        super().setUp()
+        said = subprocess.run([str(DN), "--licenses"], capture_output=True, timeout=60).stdout.decode("utf-8", "replace").lower()
+        if "unicode-normalization" not in said and not os.environ.get("DNR_DAYTOOL"):
+            self.assertFalse(os.environ.get("DNR_REQUIRE_TOOLS"), "this dn has no search")
+            self.skipTest("this dn was built without its search")
+        self.home, self.day, self.f = self.tmp / "Seek", self.tmp / "Day", self.l
+        for k, v in (("DNR_SEEK", self.home), ("DNR_DAY", self.day)):
+            self.addCleanup(os.environ.__setitem__, k, os.environ[k])
+            os.environ[k] = str(v)
+
+    def tool(self):
+        t = SeekTool((self.home / "index.db", self.day))
+        self.addCleanup(t.close)
+        return t
+
+    def put(self, name, what):
+        p = self.f / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(what if isinstance(what, bytes) else what.encode())
+        return p
+
+    def ready(self):
+        """The index of the folder, up to date"""
+        t = self.tool()
+        t.raw("folder", str(self.f))
+        t.raw("update")
+        return t
+
+    @staticmethod
+    def names(t, text, kind="", most="100"):
+        return [r[3] for r in t("find", kind, text, most)[1:]]
+
+
+class SeekEngine(Seek):
+    def test_words_in_old_and_new_alphabets(self):
+        self.put("new.txt", "Stra\u00dfencaf\u00e9 M\u00fcller\n\u041f\u0440\u0438\u0432\u0435\u0442 \u043c\u0438\u0440")
+        self.put("windows.txt", "\u041a\u043e\u0440\u0430\u0431\u043b\u044c \u0432 \u0433\u0430\u0432\u0430\u043d\u0438 \u0441\u0442\u043e\u0438\u0442".encode("cp1251"))
+        self.put("dos.txt", "\u041f\u0430\u0440\u043e\u0445\u043e\u0434 \u0443\u0448\u0451\u043b \u0432\u0447\u0435\u0440\u0430 \u0432\u0435\u0447\u0435\u0440\u043e\u043c".encode("cp866"))
+        self.put("west.txt", "Das gr\u00f6\u00dfte Boot f\u00e4hrt \u2013 heute".encode("cp1252"))
+        self.put("wide.txt", b"\xff\xfe" + "lighthouse keeper".encode("utf-16-le"))
+        self.put("tokyo.txt", "\u6771\u4eac\u90fd\u306e\u5929\u6c17\u306f\u6674\u308c\u3067\u3059")
+        t = self.ready()
+        for text, name in (
+            ("muller", "new.txt"), ("CAF\u00c9 stra\u00dfen", ""), ("\u043f\u0440\u0438\u0432", "new.txt"), ("\u0433\u0430\u0432\u0430\u043d", "windows.txt"),
+            ("\u043f\u0430\u0440\u043e\u0445\u043e\u0434", "dos.txt"), ("grosste", ""), ("f\u00e4hrt", "west.txt"), ("fahrt boot", "west.txt"), ("lighth", "wide.txt"),
+            ("\u5929\u6c17", "tokyo.txt"), ("\u6771\u4eac", "tokyo.txt"), ("\u4eac\u6771", ""),
+        ):  # fmt: skip
+            with self.subTest(text=text):
+                self.assertEqual(self.names(t, text), [name] if name else [])
+        i = t("find", "", "fahrt", "9")[1][7]
+        self.assertEqual(t("about", i, "fahrt"), [["1", "Das gr\u00f6\u00dfte Boot \x01f\u00e4hrt\x02 \u2013 heute"]])
+
+    def test_what_is_typed(self):
+        self.put("Reports/AnnualReport2026.txt", "ships and harbours")
+        self.put("Reports/draft_plan.md", "harbours without ships")
+        self.put("letters/x.txt", "ships only\n" + "line\n" * 50 + "annual fee\n")
+        self.put("big.bin", b"\0" * 3000)
+        t = self.ready()
+        n = lambda text, kind="": sorted(self.names(t, text, kind))
+        self.assertEqual(n("ships harbours"), ["AnnualReport2026.txt", "draft_plan.md"])
+        self.assertEqual(n('"ships and harb"'), [])
+        self.assertEqual(n('"ships and harbours"'), ["AnnualReport2026.txt"])
+        self.assertEqual(n('"ships and harb'), ["AnnualReport2026.txt"], "it is still being typed")
+        self.assertEqual(n("ships -harbours"), ["x.txt"])
+        self.assertEqual(n("ships in:letters"), ["x.txt"])
+        self.assertEqual(n("ships type:md,pdf"), ["draft_plan.md"])
+        self.assertEqual(n("ships newer:1d older:2099-01-01"), ["AnnualReport2026.txt", "draft_plan.md", "x.txt"])
+        self.assertEqual(n("ships older:3d"), [])
+        self.assertEqual(n("size:+2k"), ["big.bin"])
+        self.assertEqual(self.names(t, "annual")[0], "AnnualReport2026.txt", "a name counts more")
+        self.assertEqual(n("2026"), ["AnnualReport2026.txt"])
+        self.assertEqual(n("ualRep"), ["AnnualReport2026.txt"], "in the middle of a name")
+        self.assertEqual(n("report", "folder"), ["Reports"])
+        self.assertEqual(n("plan", "code"), [])
+        self.assertEqual(n("ships nowhere:else"), [])
+        for odd in ('"', "-", "*", "' OR 1", 'a"b', "(", "NEAR(", "ships AND", "\u00e9:", "type:", "%", "-x"):
+            t("find", "", odd, "9")
+        self.assertEqual(len(self.names(t, "")), 4, "without words the latest, and no folders")
+        i = next(r for r in t("find", "", "annual", "9")[1:] if r[3] == "x.txt")[7]
+        self.assertEqual(t("about", i, "annual"), [["52", "line " * 16 + "line \x01annual\x02 fee"]])
+
+    def test_what_changes_is_read_again(self):
+        p, q = self.put("a.txt", "sailing"), self.put("sub/b.txt", "rowing")
+        self.put(".hidden/c.txt", "sailing")
+        self.put("node_modules/d.js", "sailing")
+        t = self.ready()
+        self.assertEqual(self.names(t, "sailing"), ["a.txt"])
+        p.write_text("cycling now")
+        q.unlink()
+        self.assertEqual(t("update"), [["0", "1", "1"]])
+        self.assertEqual((self.names(t, "sailing"), self.names(t, "cycling"), self.names(t, "rowing")), ([], ["a.txt"], []))
+        self.assertEqual(t("update"), [["0", "0", "0"]], "what is known is left alone")
+        old = self.f.rename(self.tmp / "away")
+        t("update")
+        self.assertEqual(self.names(t, "cycling"), ["a.txt"], "the disk may only be away")
+        old.rename(self.f)
+        self.assertEqual([r[1:] for r in t("folders")], [["1", "1"]])
+        t.raw("drop", str(self.f))
+        self.assertEqual((t("folders"), self.names(t, "cycling"), t("state")[0][0]), ([], [], "0"))
+        self.assertNotIn(b"cycling", b"".join(x.read_bytes() for x in self.home.iterdir()), "nothing is left of it")
+
+    def test_folders_in_folders(self):
+        self.put("one/two/x.txt", "sailing")
+        t = self.tool()
+        for d in (self.f, self.f / "one" / "two", self.f / "one"):
+            t.raw("folder", str(d) + os.sep)
+        t("update")
+        self.assertEqual(self.names(t, "sailing"), ["x.txt"])
+        t.raw("drop", str(self.f / "one"))
+        t("update")
+        self.assertEqual(self.names(t, "sailing"), ["x.txt"])
+        with self.assertRaises(SeekTool.No):
+            t("folder", str(self.f / "nowhere"))
+
+    def test_documents(self):
+        def packed(files):
+            b = io.BytesIO()
+            with zipfile.ZipFile(b, "w") as z:
+                for n, x in files.items():
+                    z.writestr(n, x)
+            return b.getvalue()
+
+        self.put("w.docx", offices.docx(png()))
+        self.put("x.xlsx", offices.xlsx())
+        self.put("p.pptx", offices.pptx())
+        self.put("d.doc", offices.doc(["Harbour report", "All caf\u00e9s were open."]))
+        self.put("o.odt", packed({"content.xml": "<office:text><text:p>Windmill &amp; <text:span>wat</text:span>er</text:p><text:p>next</text:p></office:text>"}))
+        self.put("e.epub", packed({"a/1.xhtml": "<html><head><style>p{x:zebra}</style></head><body><p>Moby</p><p>whale</p></body></html>"}))
+        self.put("r.rtf", rb"{\rtf1\ansi{\fonttbl{\f0 Arial;}}{\*\generator secret;}\b Tul\b0 ip f\'fcr \u1055?\u1088? dich\par end}")
+        self.put("page.html", "<title>Dune</title><script>var schmuggel=1</script><p>sand&nbsp;hill&#33;</p>")
+        self.put("old.docx", b"PK\3\4 not really")
+        t = self.ready()
+        for text, name in (
+            ("container ships", "w.docx"), ("cafes", "d.doc"), ("windmill water", "o.odt"), ("moby whale", "e.epub"), ("zebra", ""), ("tulip", "r.rtf"),
+            ("fur \u041f\u0440", "r.rtf"), ("generator", ""), ("arial", ""), ("sand hill", "page.html"), ("schmuggel", ""), ("old", "old.docx"),
+        ):  # fmt: skip
+            with self.subTest(text=text):
+                self.assertEqual(self.names(t, text), [name] if name else [])
+        self.assertEqual(sorted(self.names(t, "february")), ["w.docx", "x.xlsx"])
+        self.assertIn("p.pptx", self.names(t, "deeper channel"))
+        i = t("find", "", "windmill", "9")[1][7]
+        self.assertEqual(t("about", i, "windmill"), [["2", "\x01Windmill\x02 & water next"]])
+
+    def test_pdf_and_songs(self):
+        if os.environ.get("DNR_DAYTOOL"):
+            self.skipTest("only the whole dn reads these")
+        self.put("r.pdf", pdfs.report())
+        self.put("s.flac", songs.flac(songs.tones(1, 8000), 8000, title="Low tide", artist="The Tests", album="Tones", date="2026"))
+        self.put("bad.pdf", b"%PDF-1.4 nothing")
+        t = self.ready()
+        self.assertEqual(self.names(t, "harbour february"), ["r.pdf"])
+        self.assertEqual(self.names(t, "tide tests", "music"), ["The Tests - Low tide"])
+        self.assertEqual(self.names(t, "s.flac"), ["The Tests - Low tide"])
+
+    def test_letters(self):
+        self.put(
+            "a.eml",
+            b"From: =?utf-8?Q?J=C3=BCrgen_Klein?= <jk@example.org>\r\nSubject: =?utf-8?B?U29tbWVyZmVzdCDDnGJlcg==?=\r\n =?utf-8?Q?sicht?=\r\nDate: Mon, 1 Mar 2027 10:00:00 +0100\r\n"
+            b"Content-Type: multipart/mixed; boundary=\"xx\"\r\n\r\npreamble\r\n--xx\r\nContent-Type: multipart/alternative; boundary=yy\r\n\r\n--yy\r\nContent-Type: text/plain; charset=iso-8859-1\r\n"
+            b"Content-Transfer-Encoding: quoted-printable\r\n\r\nWir gr=FC=DFen aus dem Gar=\r\nten\r\n--yy\r\nContent-Type: text/html\r\n\r\n<p>doppelt</p>\r\n--yy--\r\n--xx\r\n"
+            b"Content-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"Einladung.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\nAAAA\r\n--xx--\r\n",
+        )
+        for d in ("cur", "new", "tmp"):
+            (self.f / "Mail" / d).mkdir(parents=True)
+        self.put("Mail/new/1700000000.M1P1.host", b"Subject: Ferry times\r\nFrom: b@example.org\r\n\r\nThe last one leaves at ten.\r\n")
+        t = self.ready()
+        for text in ("sommerfest", "uber", "jurgen", "garten", "einladung"):
+            self.assertEqual(self.names(t, text, "mail"), ["Sommerfest \u00dcbersicht"], text)
+        self.assertEqual(self.names(t, "doppelt"), [])
+        self.assertEqual(self.names(t, "last ten", "mail"), ["Ferry times"])
+
+    def test_the_day(self):
+        d = DayTool(self.day)
+        self.addCleanup(d.close)
+        d.raw("new", "e", "", "2027-03-02", "Rowing 9:00-10:00 @Boathouse")
+        d.raw("new", "t", "", "", "Buy varnish")
+        d.raw("person", "", "", "name", "", "Anna Jansen", "mail", "", "anna@example.org")
+        Path(d.raw("note", "Garden ideas")).write_text("# Garden ideas\n\nplant a pear tree")
+        t = self.tool()
+        t("update")
+        n = lambda x: [(r[0], r[3]) for r in t("find", "day", x, "9")[1:]]
+        self.assertEqual(n("boathouse"), [("event", "Rowing")])
+        self.assertEqual(n("varnish"), [("task", "Buy varnish")])
+        self.assertEqual(n("anna@example"), [("person", "Anna Jansen")])
+        self.assertEqual(n("pear"), [("note", "Garden ideas")])
+        r = t("find", "", "rowing", "9")[1]
+        self.assertEqual(datetime.datetime.fromtimestamp(int(r[5])).isoformat(), "2027-03-02T09:00:00")
+        self.assertTrue(r[2].startswith("calendar/Personal/") and "#" in r[2], r)
+        d.raw("remove", r[2], "")
+        t("update")
+        self.assertEqual(n("boathouse"), [])
+
+    def test_one_that_ends_the_reader(self):
+        self.put("a.txt", "sailing")
+        self.put("b.odt", b"sailing")
+        t = self.ready()
+        db = sqlite3.connect(self.home / "index.db")
+        db.execute("UPDATE item SET state = 2 WHERE title = 'b.odt'")
+        db.commit()
+        self.assertEqual(t("update")[0][2], "0", "it is not tried again")
+        self.assertEqual(db.execute("SELECT state FROM item WHERE title = 'b.odt'").fetchone(), (3,))
+        db.close()
+
+    def test_a_damaged_index_is_made_again(self):
+        self.put("a.txt", "sailing")
+        self.home.mkdir()
+        (self.home / "index.db").write_bytes(b"this is no database, but it is long enough to look like one" * 50)
+        self.assertEqual(self.names(self.ready(), "sailing"), ["a.txt"])
+
+    def test_many(self):
+        for i in range(4000):
+            self.put("d%d/file%d.txt" % (i % 40, i), "number %d and common words, %s" % (i, "x" * (i % 7)))
+        t0 = time.time()
+        t = self.ready()
+        t1 = time.time()
+        for w in ("common", "co", "number 77", "nowhere", "file399"):
+            t("find", "", w, "100")
+        t2 = time.time()
+        self.assertEqual(t("find", "", "common", "100")[0], ["4000"])
+        self.assertEqual(self.names(t, "number 77")[0], "file77.txt")
+        self.assertLess(t2 - t1, 3, "it answers while one types")
+        self.assertEqual(t("update"), [["0", "0", "0"]])
+        self.assertLess(t1 - t0, 60)
+
+
+class GuiSeek(Seek):
+    def fill(self):
+        self.put("Reports/plan.md", "# Plan\n\n" + "nothing\n" * 30 + "The harbour opens in spring.\n")
+        self.put("letters/old.txt", "We went sailing.\n")
+        self.put("w.docx", offices.docx(png()))
+
+    def seek(self, *steps, **more):
+        s = self.gui("shift+f7", "wait", *steps, **more)
+        s["name_"] = [r.partition(" | ")[0] for r in s.get("row", [])]
+        return s
+
+    def test_first_time_asks_where(self):
+        self.fill()
+        s = self.seek("dump", "esc", "dump")
+        self.assertEqual((s["screen"][:2], s["part"]), (["search", "panels"], ["Where"]))
+        self.assertTrue(s["row"] and all(r.startswith("[ ]") for r in s["row"]), s["row"])
+        self.assertEqual(self.tool()("folders"), [], "nothing is read that was not chosen")
+
+    def test_folder_find_open(self):
+        self.fill()
+        s = self.seek("ctrl+n", "expect:overlay=prompt", "ctrl+a", "text:" + str(self.f), "enter", "wait", "wait", "dump", "text:opens harbour", "wait", "dump")
+        self.assertIn("[x]", s["row"][0])
+        self.assertEqual((s["part"], s["typed"][-1]), (["Where", "All", "All"], "opens harbour"))
+        self.assertIn("plan.md", s["name_"])
+        self.assertIn("The <harbour> <opens> in spring.", " ".join(s["said"]))
+        s = self.seek("text:spring harbour", "wait", "enter", "wait", "dump", "esc", "dump")
+        self.assertEqual(s["screen"], ["view", "search", "search"])
+        self.assertIn("33", " ".join(s.get("caret", []) + s.get("line", []) + s.get("top", [])), s)
+
+    def test_parts_and_keys(self):
+        self.fill()
+        self.ready()
+        s = self.seek("text:sail", "wait", "dump", "tab", "wait", "dump", "tab", "wait", "dump", "esc", "wait", "dump", "esc", "dump")
+        self.assertEqual(s["part"], ["All", "Documents", "Day", "Day"])
+        self.assertEqual(s["find"][:4], ["sail", "sail", "sail", ""])
+        self.assertEqual(s["screen"][-1], "panels")
+        s = self.seek("text:old", "wait", "f9", "wait")
+        self.assertEqual((s["screen"], Path(s["path0"][0]).name, s["cursor0"]), (["panels"], "letters", ["old.txt"]))
+        s = self.seek("text:old", "wait", "f4", "wait", "text:Today ", "ctrl+s", "wait")
+        self.assertEqual(s["screen"], ["edit"])
+        self.assertEqual((self.f / "letters/old.txt").read_text(), "Today We went sailing.\n")
+        s = self.seek("alt+f1", "wait", "dump", "space", "wait", "dump")
+        self.assertTrue(s["row"][0].startswith("[x]") and all(r.startswith("[ ]") for r in s["row"][len(s["row"]) // 2 :]), s["row"])
+
+    def test_wrong_folder(self):
+        s = self.seek("ctrl+n", "ctrl+a", "text:nowhere at all", "enter")
+        self.assertEqual((s["overlay"], s["error"]), (["prompt"], ["There is no such folder."]))
+
+    def test_the_day(self):
+        d = DayTool(self.day)
+        self.addCleanup(d.close)
+        d.raw("new", "e", "", "2027-03-02", "Rowing 9:00-10:00 @Boathouse")
+        d.raw("person", "", "", "name", "", "Anna Jansen", "mail", "", "anna@example.org")
+        Path(d.raw("note", "Garden ideas")).write_text("# Garden ideas\n\nplant a pear tree")
+        self.ready()
+        s = self.seek("text:boathouse", "wait", "enter", "wait")
+        self.assertEqual((s["screen"], s["part"], s["date"]), (["day"], ["Calendar"], ["2027-03-02"]))
+        self.assertIn("Rowing", " ".join(s["row"]))
+        s = self.seek("text:anna@ex", "wait", "enter", "wait")
+        self.assertEqual((s["screen"], s["part"]), (["day"], ["People"]))
+        s = self.seek("text:pear", "wait", "enter", "wait")
+        self.assertEqual(s["screen"], ["edit"])
+
+
+class TuiSeek(InTerminal, Seek):
+    def setUp(self):
+        super().setUp()
+        (self.l / "plain.txt").write_text("words")
+        self.f = self.tmp / "Files"
+        self.f.mkdir()
+
+    def seek(self, *words):
+        s = self.open_(SHIFT_F7, "Search everything", *words, name="plain")
+        s.drain(0.5)
+        return s
+
+    def test_choose_a_folder_and_find(self):
+        self.put("Reports/plan.md", "# Plan\n\n" + "nothing\n" * 60 + "The harbour opens in spring.\n")
+        s = self.seek("Where dn looks", "[ ]")
+        s.send("\x0e")
+        s.until("Look in another folder")
+        s.send(str(self.f) + "\r")
+        s.until(lambda: s.shows("[x]", "1 file"))
+        s.send("harbour")
+        s.until(lambda: s.shows("plan.md", "harbour opens in spring", "1"))
+        s.send("\r")
+        s.until(lambda: s.shows("The harbour opens in spring.") and not s.shows("Search everything"))
+        s.send("\x1b")
+        s.until(lambda: s.shows("Search everything", "plan.md"))
+        s.send(F4)
+        s.until(lambda: s.shows("The harbour opens in spring.") and not s.shows("Search everything"))
+        s.send("\x1b")
+        s.until(lambda: s.shows("Search everything", "plan.md"))
+        s.send(F9)
+        s.until(lambda: s.shows("F10", "plan.md") and not s.shows("Search everything"))
+        self.assertIn("Reports", str(s.screen))
+        self.assertTrue(s.close())
+
+    def test_parts_and_leaving(self):
+        self.put("letters/old.txt", "We went sailing.")
+        self.put("tide.py", "sailing = 1")
+        self.ready()
+        s = self.seek("changed last", "tide.py")
+        s.send("sailing")
+        s.until(lambda: s.shows("old.txt", "tide.py"))
+        s.send("\x1b[Z" * 3)
+        s.until(lambda: s.shows("tide.py") and not s.shows("old.txt"))
+        s.send("\x1b")
+        s.until("changed last")
+        s.send("nowhere")
+        s.until("Nothing has nowhere")
+        s.send("\x1b")
+        s.until("changed last")
+        s.send("\x1b")
+        s.until(lambda: s.shows("F10", "plain") and not s.shows("Search everything"))
+        self.assertTrue(s.close())
+
+    def test_the_day(self):
+        d = DayTool(self.day)
+        self.addCleanup(d.close)
+        d.raw("new", "e", "", "2027-03-02", "Rowing 9:00-10:00 @Boathouse")
+        Path(d.raw("note", "Garden ideas")).write_text("# Garden ideas\n\nplant a pear tree")
+        self.ready()
+        s = self.seek("changed last")
+        s.send("boathouse")
+        s.until("Rowing")
+        s.send("\r")
+        s.until(lambda: s.shows("Your day - Calendar", "March 2027", "Rowing"))
+        s.send("\x1b")
+        s.drain(0.4)
+        s.send("\x1b")
+        s.until("Search everything")
+
+    def test_it_is_there_after_a_restart(self):
+        self.ready()
+        s = self.seek("changed last")
+        self.assertTrue(s.close())
+        s = Terminal(self.exe, self.l)
+        self.addCleanup(s.close)
+        s.until("Search everything")
+
+
+class TuiSeekMail(InTerminal, Mail):
+    def open_(self, *a, **k):
+        return InTerminal.open_(self, *a, **k) if a else Mail.open_(self)
+
+    def test_letters(self):
+        (self.l / "plain.txt").write_text("words")
+        self.set("DNR_SEEK", str(self.tmp / "Seek"))
+        self.set("DNR_DAY", str(self.tmp / "Day"))
+        s = self.open_(F11, "assword", name="plain")
+        s.send(self.PW + "\r")
+        s.until("Berth for the weekend")
+        s.drain(0.5)
+        s.send("\x1b")
+        s.until(lambda: s.shows("F10", "plain"))
+        s.send(SHIFT_F7)
+        s.until("Search everything")
+        s.send("berth weekend")
+        s.until(lambda: s.shows("Berth for the weekend", "This letter is on the server"))
+        s.send("\r")
+        s.until("Berth 14 on the north pier")
+
+
+class GuiSeekMail(Mail):
+    """Letters are looked for where they are"""
+
+    def setUp(self):
+        super().setUp()
+        self.set("DNR_SEEK", str(self.tmp / "Seek"))
+        self.set("DNR_DAY", str(self.tmp / "Day"))
+
+    def words(self):
+        return next(x["Subject"] for x in mailserver.letters() if x["Subject"].isascii() and len(x["Subject"].split()) > 1)
+
+    def test_letters(self):
+        w = self.words()
+        s = self.gui("f11", "wait", "text:" + self.PW, "enter", "wait", "esc", "shift+f7", "wait", "text:" + w, "wait", "dump", "enter", "wait", "wait")
+        self.assertIn(w, " ".join(s["row"]))
+        self.assertEqual((s["screen"], s["overlay"]), (["search", "mail"], ["none", "none"]))
+        self.assertIn(w, " ".join(s.get("subject", []) + s.get("head", []) + s.get("mail", [])))
+
+
+@unittest.skipUnless(mailserver.Imap.program, "needs Dovecot")
+class GuiSeekImap(GuiSeekMail):
+    open_ = GuiImap.open_
+
+    def test_nobody_is_asked_for_a_password(self):
+        s = self.gui("shift+f7", "wait", "text:" + self.words(), "wait")
+        self.assertEqual((s["screen"], s["overlay"]), (["search"], ["none"]))
 
 
 class Code(Case):

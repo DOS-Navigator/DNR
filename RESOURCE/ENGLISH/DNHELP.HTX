@@ -3368,6 +3368,47 @@ has a registration of its own there, it needs one that you make:
 write google=ID SECRET or microsoft=ID in the file signin.ini in
 the folder with the settings of dn.
 
+.topic Seek=48095
+.title Search everything
+
+ Shift-F7 opens it. Type words, or a part of a name: it finds the
+files that have them, documents, letters, your appointments, tasks,
+people and notes. The words may stand anywhere in the text, and
+capitals and accents do not matter.
+
+  "two words"      exactly these together
+  -word            without this one
+  type:pdf         only these files; type:doc,docx is both
+  in:letters       only in folders with this name
+  newer:7d         changed in the last 7 days
+  older:2026-01-31 changed before that day
+  size:+2M         bigger than that; size:-10k is smaller
+
+  Tab, Shift-Tab   All, documents, day, mail, pictures, music,
+                   programs, folders
+  Up, Down         Choose. On the right are the places with
+                   the words
+  Enter            Open it, at the words
+  F3, F4           View, edit
+  F9               Show it in its folder, in the panel
+  Alt-F1           The folders that are looked through
+  Ctrl-R           Read what has changed now
+  Esc              Empty the line; close
+
+ The first time, choose the folders with Space; Ctrl-N adds any other
+one. dn reads the files in them once: text, programs, Word, Excel,
+PowerPoint, OpenDocument, RTF, EPUB, web pages, letters, PDF and the
+names of songs. It keeps an index of their words, and later reads
+only what has changed. The index stays on this computer, and a
+folder that you take off is forgotten in it, too.
+
+ Hidden files are left out, and what git ignores. Of files that are
+only in the cloud, and of very big ones, the name is found. A page
+that was scanned is a picture, and its words are not read.
+
+ Letters are looked for on the server of your accounts in dn, when
+dn knows the password. Your day needs no folder: it is always found.
+
 .topic Music=48089
 .title Music
 

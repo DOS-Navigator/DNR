@@ -20,6 +20,8 @@ uses
   Objects, Drivers, Views, Dialogs, Scroller, dngfs, dngtool;
 
 procedure CM_Tags(AFP: Pointer);
+{ A file in this panel, named as there }
+procedure ShowInPanel(AFP: Pointer; const Path: ShortString);
 procedure CM_FindTag(AFP: Pointer);
 procedure CM_Metadata(AFP: Pointer);
 procedure CM_WebPage(AFP: Pointer);
@@ -735,6 +737,11 @@ begin
       P^.Owner^.Redraw;
       Exit;
     end;
+end;
+
+procedure ShowInPanel(AFP: Pointer; const Path: ShortString);
+begin
+  GoTo_(PFilePanelRoot(AFP), Path, NameOf(Path));
 end;
 
 procedure CM_FindTag(AFP: Pointer);

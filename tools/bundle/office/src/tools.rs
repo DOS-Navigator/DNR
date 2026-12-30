@@ -22,6 +22,7 @@ unsafe extern "C" {
     static dnr_exiftool_size: u32;
     static dnr_elinks_data: u8;
     static dnr_elinks_size: u32;
+    fn dnr_pdf_words(data: *const u8, size: usize, give: extern "C" fn(*mut Vec<u16>, *const u16, c_int), to: *mut Vec<u16>) -> c_int;
     fn dnr_perl_run(count: c_int, values: *mut *mut c_char, data: *const u8, size: usize) -> c_int;
 }
 
@@ -80,6 +81,10 @@ pub extern "C" fn dnr_tool_run() -> i32 {
         }
         "tmsu" => exit(crate::tags::main(args)),
         "places" => exit(crate::places::main()),
+        "seek" => {
+            let args: Vec<String> = args.iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+            exit(crate::seek::main(&args))
+        }
         "day" => {
             let args: Vec<String> = args.iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
             exit(crate::day::main(&args))
@@ -90,6 +95,33 @@ pub extern "C" fn dnr_tool_run() -> i32 {
         }
     }
     exit(0)
+}
+
+/// All text of a PDF, by PDFium, see dnrpdf.cc
+pub fn pdf_text(b: &[u8]) -> Option<String> {
+    extern "C" fn give(to: *mut Vec<u16>, text: *const u16, n: c_int) {
+        let (to, text) = unsafe { (&mut *to, std::slice::from_raw_parts(text, n.max(0) as usize)) };
+        // enough of it
+        if to.len() < crate::words::MOST {
+            to.extend_from_slice(text);
+            to.push(10)
+        }
+    }
+    let mut all = Vec::new();
+    let good = unsafe { dnr_pdf_words(b.as_ptr(), b.len(), give, &mut all) };
+    (good != 0).then(|| String::from_utf16_lossy(&all))
+}
+
+pub fn office_text(p: &std::path::Path) -> Option<String> {
+    office_oxide::Document::open(p).ok().map(|d| d.plain_text())
+}
+
+/// ARTIST - TITLE, and all that is written about it
+pub fn song_text(p: &std::path::Path) -> Option<(String, String)> {
+    let l = crate::song::Song::open(p.to_str()?).ok()?.look;
+    let name: Vec<&str> = [&*l.artist, &*l.title].into_iter().filter(|s| !s.is_empty()).collect();
+    let name = if l.title.is_empty() { String::new() } else { name.join(" - ") };
+    Some((name, [&*l.title, &*l.artist, &*l.album, &*l.year, &*l.genre].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n")))
 }
 
 /// What the main function of Himalaya does, apart from a word of welcome
