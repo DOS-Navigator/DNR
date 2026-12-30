@@ -55,7 +55,7 @@ UNIT
 INTERFACE
 
 USES
-  Advance, Objects, Views, Drivers, Dos, FilesCol, HideView, Drives;
+  Advance, Objects, Views, Drivers, Dos {$IFNDEF CPUI8086}, DnTime {$ENDIF}, FilesCol, HideView, Drives;
 
 TYPE
   PFilePanelRoot = ^TFilePanelRoot;

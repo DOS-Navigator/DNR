@@ -55,7 +55,7 @@ uses Objects;
  function  ValidErase(Files: PCollection): Boolean;
 
 implementation
-uses Dos, FilesCol, Commands, Advance, Startup, DiskTool, DnMessages, xTime,
+uses Dos {$IFNDEF CPUI8086}, DnTime {$ENDIF}, FilesCol, Commands, Advance, Startup, DiskTool, DnMessages, xTime,
      Drivers, Tree, Memory, DNApp, Gauge, Views, RStrings, Dialogs, Drives,
      FileCopy {$IFNDEF CPUI8086}, FileJob {$ENDIF};
 

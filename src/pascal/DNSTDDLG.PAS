@@ -49,7 +49,7 @@ unit DNStdDlg;
 
 interface
 
-uses Objects, Drivers, Views, Dialogs, Dos, Memory, DnMessages, DNApp, ObjType;
+uses Objects, Drivers, Views, Dialogs, Dos {$IFNDEF CPUI8086}, DnTime {$ENDIF}, Memory, DnMessages, DNApp, ObjType;
 
 const
 

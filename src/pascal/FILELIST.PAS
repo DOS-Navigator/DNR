@@ -48,7 +48,7 @@ unit FileList;
 {$V-} { relaxed var-string checks: DN 1.51's original build setting, lost with its TURBO.CFG; see TOOLCHAIN.md }
 
 interface
-  uses Drives, Drivers, Views, Objects, FilesCol, DOS, Advance, RStrings;
+  uses Drives, Drivers, Views, Objects, FilesCol, DOS {$IFNDEF CPUI8086}, DnTime {$ENDIF}, Advance, RStrings;
 
   const DIZFilter: String = 'files.bbs;*.diz';
 

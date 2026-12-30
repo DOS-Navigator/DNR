@@ -3293,6 +3293,50 @@ class InTerminal:
         return s
 
 
+class TuiTimes(InTerminal, Case):
+    """A file has the time that it had when it was made, in summer and in winter"""
+
+    WHEN = ((2026, 1, 15, 12, 30), (2026, 7, 1, 12, 0), (2026, 7, 1, 0, 10), (2026, 12, 1, 23, 58))
+
+    def check(self):
+        for i, w in enumerate(self.WHEN):
+            f = self.l / f"f{i}.txt"
+            f.write_text("x")
+            os.utime(f, (time.mktime((*w, 0, 0, 0, -1)),) * 2)
+        s = Terminal(self.exe, self.l, str(self.l), str(self.r))
+        self.addCleanup(s.close)
+        s.until(lambda: s.shows("F10", "f3"))
+        s.drain(0.5)
+        for i, w in enumerate(self.WHEN):
+            s.send(HOME + DOWN * (i + 1))
+            s.drain(0.3)
+            want = "{2:2}-{1:02}-{0} {3:2}:{4:02}".format(w[0] % 100, *w[1:])
+            s.until(lambda: re.search(r"f%d\.txt +1 " % i + want, str(s.screen)))
+            s.send(F5)
+            s.until("Copy file")
+            s.send("\r")
+            s.until(lambda: (self.r / f"f{i}.txt").exists() and "Copy file" not in str(s.screen))
+            s.drain(0.4)
+            self.assertLessEqual(abs((self.r / f"f{i}.txt").stat().st_mtime - (self.l / f"f{i}.txt").stat().st_mtime), 2)
+        self.assertTrue(s.close())
+
+    def test_the_zone_of_the_computer(self):
+        self.check()
+
+    @unittest.skipIf(WIN, "Windows has only the zone of the computer")
+    def test_other_zones(self):
+        for i, tz in enumerate(("America/New_York", "Australia/Sydney", "Asia/Kolkata")):
+            with self.subTest(tz), mock.patch.dict(os.environ, TZ=tz):
+                time.tzset()
+                try:
+                    for f in (*self.l.iterdir(), *self.r.iterdir()):
+                        f.unlink()
+                    self.check()
+                finally:
+                    os.environ["TZ"] = "Europe/Amsterdam"
+                    time.tzset()
+
+
 class TuiPdf(InTerminal, Pdf):
     def test_read(self):
         s = self.open_(F3, "Harbour report", "See the tides", "Page 1 of 4")

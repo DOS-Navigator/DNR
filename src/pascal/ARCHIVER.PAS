@@ -47,7 +47,7 @@
 unit Archiver;
 {$V-} { relaxed var-string checks: DN 1.51's original build setting, lost with its TURBO.CFG; see TOOLCHAIN.md }
 
-interface uses Views, Objects, DOS, ObjType;
+interface uses Views, Objects, DOS {$IFNDEF CPUI8086}, DnTime {$ENDIF}, ObjType;
 
 type
      TStr4 = String[4];
