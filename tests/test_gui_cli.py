@@ -2444,7 +2444,8 @@ class TuiUnsaved(Tui):
         s.send(HOME + DOWN + F4)
         s.until("Edit - ")
         s.send(DOWN + END + "\u0444 new")
-        s.until("new")
+        # not the word alone: the folder of a test can have it in its name
+        s.until(lambda: s.shows("\u0444 new"))
         end = time.time() + 10
         while time.time() < end and not any(b"new" in x.read_bytes() for x in self.kept.glob("*.text")):
             s.drain(0.1)
