@@ -64,7 +64,7 @@ const
        Store: @TXFileEditor.Store);
 
 implementation
-uses Advance, DOS, Dialogs, DNApp, RStrings, SBlocks, Memory, Gauge,
+uses Advance, DOS {$IFNDEF CPUI8086}, DnTime {$ENDIF}, Dialogs, DNApp, RStrings, SBlocks, Memory, Gauge,
      Startup, WinClp, DnMessages, Commands, Macro, xTime{$IFNDEF CPUI8086}, CodeView{$ENDIF};
 
 type

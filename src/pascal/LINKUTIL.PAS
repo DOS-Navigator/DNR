@@ -50,7 +50,7 @@ unit LinkUtil;
 {$A+}
 
 {$I LINK.INC} interface uses
-         {$IFDEF DN}  Advance, DnMessages, Dos,{$ENDIF}
+         {$IFDEF DN}  Advance, DnMessages, Dos, DnTime,{$ENDIF}
          {$IFDEF OS2} ObjOS2 {$ELSE} Objects {$ENDIF},
                      LinkTyp
           ;

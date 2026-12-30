@@ -48,7 +48,7 @@ unit NavyLink;
 {$V-} { relaxed var-string checks: DN 1.51's original build setting, lost with its TURBO.CFG; see TOOLCHAIN.md }
 
 {$I LINK.INC} interface uses
-  Advance, Dos, Objects, Views, Drives, Drivers,
+  Advance, Dos {$IFNDEF CPUI8086}, DnTime {$ENDIF}, Objects, Views, Drives, Drivers,
   xTime, Gauge, DiskInfo, FilesCol, ObjType;
 
 type

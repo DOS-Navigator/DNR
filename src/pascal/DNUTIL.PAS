@@ -52,7 +52,7 @@ unit DNUtil;
 
 interface
 uses
-     Dos,
+     Dos {$IFNDEF CPUI8086}, DnTime {$ENDIF},
      Drivers,
      Objects,
      Views,

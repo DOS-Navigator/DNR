@@ -63,7 +63,7 @@ interface
 
 implementation
 
-uses Dos
+uses Dos {$IFNDEF CPUI8086}, DnTime {$ENDIF}
 {$IFDEF DN}
      ,Objects, Advance, Views, StartUp, Dialogs, xTime,
      DNApp, Drivers, Gauge, DnMessages, Commands, RStrings, FileCopy,
