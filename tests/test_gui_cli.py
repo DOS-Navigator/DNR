@@ -4374,10 +4374,10 @@ class GuiPictures(Pictures):
 
     def test_moving(self):
         self.put("a.gif", pictures.gif([RED, GREEN, BLUE], 5))
-        s = self.gui("text:a", "f3", "wait", "dump", "pause:60", "wait", "dump", "enter", "pause:80", "wait", "dump", "pause:80", "wait")
+        # each frame by its number: after a pause, a slow computer may be at the first one again
+        s = self.gui("text:a", "f3", "wait", "dump", "await:frame=1", "await:frame=2", "await:frame=0", "enter", "pause:80", "wait", "dump", "pause:80", "wait")
         self.assertIn("3 frames", s["about"][0])
-        self.assertNotEqual(s["frame"][0], s["frame"][1])
-        self.assertEqual(s["frame"][2], s["frame"][3], "it did not stop")
+        self.assertEqual(s["frame"][1], s["frame"][2], "it did not stop")
 
     def test_not_a_picture(self):
         self.put("a.png", b"nothing of the kind")
