@@ -4,6 +4,9 @@
   which says where it belongs. The program holds the second one locked, so another dn that runs at the same time
   does not take the copy for a lost one. Saving or closing the text removes both.
 
+  On Unix a program that dn was just starting when it ended can hold that lock a while longer, or for good when it
+  hangs. So a locked copy is a lost one too when the dn that made it, on this computer, does not run any more.
+
   Used by both interfaces. No unit of the terminal interface or the window is needed here. }
 unit dngsafe;
 {$MODE OBJFPC}{$H+}
@@ -60,7 +63,7 @@ function  LostSays(const L: TLost): AnsiString;
 implementation
 
 uses
-  {$IFDEF UNIX} BaseUnix, {$ENDIF} SysUtils;
+  {$IFDEF UNIX} BaseUnix, Unix, {$ENDIF} SysUtils;
 
 const
   Largest = 64 * 1024 * 1024;
@@ -79,6 +82,16 @@ begin
 {$ELSE}
   if New_ then Result := FileCreate(UTF8Decode(P), fmShareExclusive, 0)
   else Result := FileOpen(UTF8Decode(P), fmOpenReadWrite or fmShareExclusive);
+{$ENDIF}
+end;
+
+{ The computer, for the last line of NAME.info }
+function Computer: AnsiString;
+begin
+{$IFDEF UNIX}
+  Result := GetHostName;
+{$ELSE}
+  Result := '';
 {$ENDIF}
 end;
 
@@ -129,7 +142,7 @@ begin
     if Hold <> NoFile then FileClose(Hold);
     Hold := Lock_(Name + '.info', True);
     if Hold = NoFile then begin RemoveFile(Name + '.text'); Exit end;
-    S := 'dn unsaved text 1' + #10 + What + #10 + Path + #10;
+    S := 'dn unsaved text 1' + #10 + What + #10 + Path + #10 + Computer + #10;
     FileWrite(Hold, S[1], Length(S));
   end;
   Was := Text;
@@ -175,6 +188,25 @@ var
     Delete(S, 1, P);
   end;
 
+{$IFDEF UNIX}
+  { The copy is locked, but the dn that made it has ended. Its number is the third part of the name }
+  function Orphan: Boolean;
+  var
+    N: AnsiString;
+    P: Integer;
+  begin
+    Result := False;
+    if not LoadBytes(X.Name + '.info', 8192, S) then Exit;
+    Line; Line; Line;
+    N := Line;
+    if (N = '') or (N <> Computer) then Exit;
+    N := NameOf(X.Name);
+    for P := 1 to 2 do Delete(N, 1, Pos('-', N));
+    P := StrToIntDef(Copy(N, 1, Pos('-', N) - 1), 0);
+    Result := (P > 1) and (fpKill(P, 0) <> 0) and (fpGetErrno = ESysESRCH);
+  end;
+{$ENDIF}
+
 begin
   Result := nil;
   if (SafeDir = '') or not DirExists_(SafeDir) or not ListDir(SafeDir, L) then Exit;
@@ -184,12 +216,18 @@ begin
     X := Default(TLost);
     X.Name := JoinPath(SafeDir, Copy(L[I].Name, 1, Length(L[I].Name) - 5));
     H := Lock_(X.Name + '.info', False);
-    if H = NoFile then Continue;                   { another dn is at it }
-    SetLength(S, 8192);
-    K := FileRead(H, S[1], Length(S));
-    if K < 0 then K := 0;
-    SetLength(S, K);
-    FileClose(H);
+    if H = NoFile then
+    begin
+      { another dn is at it }
+      {$IFDEF UNIX} if not Orphan or not LoadBytes(X.Name + '.info', 8192, S) then {$ENDIF} Continue;
+    end
+    else begin
+      SetLength(S, 8192);
+      K := FileRead(H, S[1], Length(S));
+      if K < 0 then K := 0;
+      SetLength(S, K);
+      FileClose(H);
+    end;
     if Line <> 'dn unsaved text 1' then Continue;
     X.What := Line;
     X.Path := Line;

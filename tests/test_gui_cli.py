@@ -2523,6 +2523,28 @@ class TuiUnsaved(Tui):
                 self.assertFalse(self.kept.exists())
                 self.assertTrue(s.close())
 
+    @unittest.skipIf(WIN, "there a lock ends with its program")
+    def test_a_program_that_is_left_holds_the_lock(self):
+        """One that dn was just starting when it ended shares the lock of the copy"""
+        import fcntl
+        s = self.open_()
+        self.change(s)
+        s.kill()
+        with open(next(self.kept.glob("*.info")), "r+") as f:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            s = self.open_("Not saved", "make it.mk, ")
+            s.send("\r")
+            s.until(lambda: s.shows("Edit - ", "\u0444 new"))
+            # what is open here is not offered to another dn, though the first one has ended
+            other = self.open_()
+            self.assertFalse(other.shows("Not saved"))
+            self.assertTrue(other.close())
+        s.send(F2)
+        new = "all: a\n\techo \u00e4\u0444 new\n".encode()
+        self.assertEqual(s.file(self.f, new), new)
+        s.until(lambda: not self.kept.exists())
+        self.assertTrue(s.close())
+
     def test_later_and_trash(self):
         s = self.open_()
         self.change(s)
