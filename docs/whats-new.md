@@ -33,5 +33,7 @@
 
 - The terminal interface copies names of any length and alphabet and files above 4 GB, shows names on Windows that it replaced with question marks before, and edits UTF-8 as UTF-8.
 - Leaving a folder that is gone no longer ends the terminal interface.
+- Files made in summer time show their right time in winter, and the other way round. The terminal interface was an hour off, and so was the window outside Windows.
+- On Linux, macOS and FreeBSD the clock follows `TZ`.
 
 Known limits: Google and Microsoft want `dn` to be registered with them before it can use their calendars; until that is done, the README tells how to use a registration of your own. The words on scanned pages are not found. RAR archives need a program that is installed. Terminals need Windows 10 from October 2018 or later. Rebasing and submodules are left to the program `git`, and hooks, signed commits and large files (LFS) need it to be installed.
