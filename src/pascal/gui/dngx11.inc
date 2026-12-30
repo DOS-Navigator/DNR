@@ -445,40 +445,40 @@ var
   A, B: PLongWord;
 begin
   if Fd < 0 then Exit;
-  Full := (PW <> C.W) or (PH <> C.H) or not Mapped;
+  Full := (PW <> C.FW) or (PH <> C.FH) or not Mapped;
   if not Mapped then
   begin
     Req(8, 0); P32(Win); Send;
     Mapped := True;
   end;
   if Length(Prev) <> Length(C.Pix) then SetLength(Prev, Length(C.Pix));
-  PW := C.W; PH := C.H;
+  PW := C.FW; PH := C.FH;
   Y := 0;
-  while Y < C.H do
+  while Y < C.FH do
   begin
-    A := @C.Pix[Y * C.W]; B := @Prev[Y * C.W];
-    if not Full and (CompareDWord(A^, B^, C.W) = 0) then begin Inc(Y); Continue end;
-    Y0 := Y; X0 := C.W; X1 := 0;
+    A := @C.Pix[Y * C.FW]; B := @Prev[Y * C.FW];
+    if not Full and (CompareDWord(A^, B^, C.FW) = 0) then begin Inc(Y); Continue end;
+    Y0 := Y; X0 := C.FW; X1 := 0;
     repeat
-      if Full then begin X0 := 0; X1 := C.W end
+      if Full then begin X0 := 0; X1 := C.FW end
       else begin
-        L := 0; while (L < C.W) and (A[L] = B[L]) do Inc(L);
-        if L = C.W then Break;
-        R := C.W; while A[R - 1] = B[R - 1] do Dec(R);
+        L := 0; while (L < C.FW) and (A[L] = B[L]) do Inc(L);
+        if L = C.FW then Break;
+        R := C.FW; while A[R - 1] = B[R - 1] do Dec(R);
         if L < X0 then X0 := L;
         if R > X1 then X1 := R;
       end;
       Inc(Y);
       Rows := Y - Y0;
-      if Y < C.H then begin A := @C.Pix[Y * C.W]; B := @Prev[Y * C.W] end;
-    until (Y >= C.H) or ((Rows + 1) * C.W * 4 + 24 > MaxReq);
+      if Y < C.FH then begin A := @C.Pix[Y * C.FW]; B := @Prev[Y * C.FW] end;
+    until (Y >= C.FH) or ((Rows + 1) * C.FW * 4 + 24 > MaxReq);
     Rows := Y - Y0;
     N := X1 - X0;
     Req(72, 2); P32(Win); P32(Gc); P16(N); P16(Rows); P16(X0); P16(Y0); P8(0); P8(Depth); P16(0);
     O := Length(Out_);
     SetLength(Out_, O + Rows * N * 4);
     for J := 0 to Rows - 1 do
-      Move(C.Pix[(Y0 + J) * C.W + X0], Out_[O + J * N * 4], N * 4);
+      Move(C.Pix[(Y0 + J) * C.FW + X0], Out_[O + J * N * 4], N * 4);
     if SwapPix then
       for I := 0 to Rows * N - 1 do
         PLongWord(@Out_[O + I * 4])^ := SwapEndian(PLongWord(@Out_[O + I * 4])^);

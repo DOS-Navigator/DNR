@@ -29,7 +29,7 @@ implementation
 uses
   { the views come last: both worlds have a TEvent and a TRect }
   SysUtils, Math, dngfs, dngwin, dngtext, dngtool, dngpdf, dngpic, dngmus, dngmail, Objects, Advance, DnHelp, Drivers, Views, Dialogs, DnApp,
-  DnMessages, Commands, Menus, FlPanelX, FilesCol, DnPlat, DnUtil, TagMeta, MailView;
+  DnMessages, Commands, Menus, FlPanelX, FilesCol, DnPlat, DnUtil, TagMeta, ToolWin, MailView;
 
 const
   BarRows = 3;
@@ -46,6 +46,7 @@ type
     CoverOf: AnsiString;                 { the song that Cover is of }
     Cover, Fresh: TPicture;              { and the one that is being read }
     Seen: TPixels;
+    PicId: Integer;
     Fall: array[0..MusBands - 1] of Integer;
     Drawn: QWord;
     constructor Init(var R: TRect);
@@ -67,10 +68,11 @@ type
   end;
 
   PMusDlg = ^TMusDlg;
-  TMusDlg = object(TDialog)
+  TMusDlg = object(TToolWin)
     View: PMusView;
-    constructor Init;
-    procedure GetEvent(var Event: TEvent); virtual;
+    procedure Make; virtual;
+    procedure Poll; virtual;
+    procedure Bye; virtual;
   end;
 
   { at the end of the bottom line }
@@ -205,7 +207,7 @@ begin
   U8Off;
   if (Small <> nil) and (Small^.Text = S) and (Application^.First = PView(Small)) then Exit;
   X := Application^.Size.X; Y := StatusLine^.Origin.Y;
-  R.Assign(X - Length(S), Y, X, Y + 1);
+  R.Assign(X - StrCells(S), Y, X, Y + 1);
   if Small = nil then
   begin
     Small := New(PSongView, Init(R));
@@ -216,7 +218,7 @@ begin
   end
   else begin
     Small^.Text := S;
-    if (Small^.Size.X <> Length(S)) or (Small^.Origin.X <> R.A.X) or (Small^.Origin.Y <> Y) then Small^.Locate(R);
+    if (Small^.Size.X <> StrCells(S)) or (Small^.Origin.X <> R.A.X) or (Small^.Origin.Y <> Y) then Small^.Locate(R);
     { a window that was opened is over it }
     if Application^.First <> PView(Small) then Small^.MakeFirst;
     Small^.DrawView;
@@ -241,36 +243,34 @@ procedure MusicIdle;
 var
   W: Integer;
 begin
-  if not MusicDue or Open_ then Exit;
+  { its window does this itself, unless a question is open }
+  if not MusicDue or Open_ and (TheTopView = nil) then Exit;
   U8On;
   Mu.Tick;
   W := Mu.Wait;
   if W < 0 then W := 500;
   Next_ := NowMs + LongWord(W);
   U8Off;
+  if Open_ then Exit;
   if Mu.Ended or not Mu.Playing and (Mu.Problem <> '') then EndMusic else SmallShow;
 end;
 
 { ---- the window ---- }
 
-constructor TMusDlg.Init;
+procedure TMusDlg.Make;
 var
   R: TRect;
 begin
-  R.Assign(0, 0, Desktop^.Size.X, Desktop^.Size.Y);
-  inherited Init(R, '');
   R.Assign(1, 1, Size.X - 1, Size.Y - 1);
   View := New(PMusView, Init(R));
   Insert(View);
+  View^.GrowMode := gfGrowHiX or gfGrowHiY;
   View^.Select;
 end;
 
-procedure TMusDlg.GetEvent(var Event: TEvent);
+procedure TMusDlg.Poll;
 begin
-  inherited GetEvent(Event);
-  { Alt-X was answered with Yes: this window ends first, see Poll }
-  if (Event.What = evCommand) and (Event.Command = cmQuit) then begin Application^.EndModal(cmQuit); ClearEvent(Event) end;
-  if Event.What = evNothing then View^.Poll;
+  View^.Poll;
 end;
 
 constructor TMusView.Init(var R: TRect);
@@ -279,14 +279,14 @@ begin
   Options := Options or ofSelectable or ofFirstClick;
   HelpCtx := hcMusic;
   Line := ''; Bad := False; Told := ''; CoverOf := '';
-  Cover := nil; Fresh := nil; Seen := nil;
+  Cover := nil; Fresh := nil; Seen := nil; PicId := 0;
   Cur := Mu.At_; At_ := Cur; Top := Cur - 3; Drawn := 0;
   FillChar(Fall, SizeOf(Fall), 0);
 end;
 
 destructor TMusView.Done;
 begin
-  PlatSetPicture(0, 0, 0, 0, nil);
+  PlatPictureEnd(PicId);
   FreeAndNil(Cover); FreeAndNil(Fresh);
   Line := ''; Told := ''; CoverOf := ''; Seen := nil;
   inherited Done;
@@ -309,11 +309,8 @@ procedure TMusView.Title_;
 var
   S: ShortString;
 begin
-  S := Tr(' Music - ', ' Музыка - ') + Num(Mu.At_ + 1) + Tr(' of ', ' из ') + Num(Length(Mu.Songs)) + ' ';
-  if (PMusDlg(Owner)^.Title <> nil) and (PMusDlg(Owner)^.Title^ = S) then Exit;
-  DisposeStr(PMusDlg(Owner)^.Title);
-  PMusDlg(Owner)^.Title := NewStr(S);
-  PMusDlg(Owner)^.Frame^.DrawView;
+  S := Tr('Music - ', 'Музыка - ') + Num(Mu.At_ + 1) + Tr(' of ', ' из ') + Num(Length(Mu.Songs));
+  PMusDlg(Owner)^.Named(S);
 end;
 
 function TMusView.Left_: Integer;
@@ -468,9 +465,15 @@ procedure TMusView.Draw;
 var
   B: TDrawBuffer;
   X, Y, LW, H, Side, SX, SY, N: Integer;
-  G, Z: TPoint;
+  First: LongWord;
   S: AnsiString;
   C: Byte;
+  { the cell of the picture that belongs here }
+  function Dot(X: Integer): LongWord;
+  begin
+    if First = 0 then Result := GetColor(5) shl 8 or 32 else Result := (First + LongWord(Y * LW + X)) shl 16 or PlatPicAttr shl 8;
+  end;
+
 begin
   if Mu = nil then begin inherited Draw; Exit end;
   HideCursor;
@@ -485,16 +488,14 @@ begin
   U8On;
   Pixels(LW, H, Side, SX, SY);
   U8Off;
-  Z.X := 0; Z.Y := 0;
-  MakeGlobal(Z, G);
-  PlatSetPicture(G.X, G.Y, LW, H, @Seen[0]);
+  First := PlatPicture(PicId, LW, H, @Seen[0]);
   for Y := 0 to H - 1 do
   begin
     MoveChar(B, ' ', GetColor(5), Size.X);
     N := Y - (H - LowRows);
     if (Side > 0) and (Y * 2 >= SY) and (Y * 2 < SY + Side) then
-      for X := SX to SX + Side - 1 do B[X] := PlatPicAttr shl 8;
-    if (N >= 4) and (N < 4 + BarRows) then for X := 1 to LW - 2 do B[X] := PlatPicAttr shl 8;
+      for X := SX to SX + Side - 1 do B[X] := Dot(X);
+    if (N >= 4) and (N < 4 + BarRows) then for X := 1 to LW - 2 do B[X] := Dot(X);
     MoveChar(B[LW], #179, GetColor(5), 1);
     U8On;
     if N >= 0 then Low_(N, B, LW);
@@ -603,7 +604,7 @@ begin
         U8On;
         K := KeyOf(E, M, Ch);
         { help and leaving dn belong to the program }
-        if (E.KeyCode = kbAltX) or (E.KeyCode = kbF1) or ((K = 0) and (Ch = '') and not KeyHalf) then begin U8Off; Exit end;
+        if (E.KeyCode = kbAltX) or (E.KeyCode = kbF1) or ((K = 0) and (Ch = '')) then begin U8Off; Exit end;
         ClearEvent(Event);
         if (Ch = '+') or (Ch = '=') then K := kkPlus else if Ch = '-' then K := kkMinus else if Ch = ' ' then K := kkSpace;
         if K <> 0 then Key(K, M);
@@ -649,7 +650,6 @@ var
 begin
   if Mu = nil then Exit;
   U8On;
-  if Application^.EndState <> 0 then begin Leave; U8Off; Exit end;
   New_ := Mu.Tick;
   Title_;
   { the choice goes along when it was on the song that ended }
@@ -676,42 +676,33 @@ begin
   if New_ and (NowMs - Drawn >= 70) then DrawView;
 end;
 
+procedure TMusDlg.Bye;
+var
+  F: AnsiString;
+begin
+  Open_ := False;
+  Mu.Watched := False;
+  Next_ := 0;
+  { the panel goes to the song that is heard, when it has it }
+  F := Mu.Songs[Mu.At_].Path;
+  PanelGo(Panel, F);
+  U8On; KeepSet; U8Off;
+  { one that stands still is put away }
+  if not Mu.Playing then EndMusic;
+end;
+
 procedure Player(AFP: Pointer);
 var
   W: PMusDlg;
-  FP: PFilePanelRoot absolute AFP;
-  F: AnsiString;
-  R: PFileRec;
-  I: Integer;
 begin
+  W := PMusDlg(ToolOf(TypeOf(TMusDlg)));
+  if W <> nil then begin W^.Select; Exit end;
   SmallOff;
   Open_ := True;
   Mu.Watched := True;
   W := New(PMusDlg, Init);
   U8On; W^.View^.Title_; U8Off;
-  Desktop^.ExecView(W);
-  Dispose(W, Done);
-  Open_ := False;
-  Mu.Watched := False;
-  Next_ := 0;
-  { the panel goes to the song that is heard, when it has it }
-  if FP <> nil then
-  begin
-    U8On; F := Mu.Songs[Mu.At_].Path; U8Off;
-    for I := 0 to FP^.Files^.Count - 1 do
-    begin
-      R := FP^.Files^.At(I);
-      if (R^.Attr and faDirectory <> 0) or (R^.Owner = nil) then Continue;
-      U8On;
-      if FullPath(FromPanel(MakeNormName(R^.Owner^, FileRecName(R))), '') <> F then begin U8Off; Continue end;
-      U8Off;
-      if I <> FP^.ScrollBar^.Value then FP^.ScrollBar^.SetValue(I);
-      Break;
-    end;
-  end;
-  U8On; KeepSet; U8Off;
-  { one that stands still is put away }
-  if not Mu.Playing then EndMusic;
+  ShowTool(W, AFP);
 end;
 
 { Inside U8On }
@@ -782,7 +773,6 @@ var
   First: Integer;
   Here: Boolean;
 begin
-  if Open_ then Exit;
   U8On; Here := PdfHere; U8Off;
   if not Here then begin Fail_(Tr('This dn was built without its music player.', 'Эта программа собрана без проигрывателя.')); Exit end;
   if Mu = nil then

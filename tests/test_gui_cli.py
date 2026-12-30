@@ -26,9 +26,11 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import unittest
 import zlib
 from pathlib import Path
+from unittest import mock
 
 try:
     import sqlite3
@@ -61,6 +63,46 @@ atexit.register(shutil.rmtree, CACHE, ignore_errors=True)
 def settings(base):
     """Where dn keeps its settings when CONFIG is this folder"""
     return Path(base) / ("DNR" if WIN else "Library/Application Support/DNR" if MAC else "dnr")
+
+
+def alive(pid):
+    """Whether a program still runs. One that is ending gets a moment"""
+    for _ in range(30):
+        if WIN:
+            out = subprocess.run(["tasklist", "/fi", "pid eq %d" % pid, "/fo", "csv", "/nh"], capture_output=True).stdout
+            there = b'"%d"' % pid in out
+        else:
+            try:
+                os.kill(pid, 0)
+                there = True
+            except ProcessLookupError:
+                there = False
+        if not there:
+            return False
+        time.sleep(0.1)
+    return True
+
+
+def read_png(name):
+    """Width and lines of RGB bytes of a picture that dn made"""
+    b, at, data = Path(name).read_bytes(), 8, b""
+    while at < len(b):
+        n, kind = struct.unpack(">I4s", b[at:at + 8])
+        if kind == b"IHDR":
+            w, h, bits, colour = struct.unpack(">IIBB", b[at + 8:at + 18])
+        if kind == b"IDAT":
+            data += b[at + 8:at + 8 + n]
+        at += n + 12
+    assert (bits, colour) == (8, 2), (bits, colour)
+    data, rows = zlib.decompress(data), []
+    for y in range(h):
+        row = bytearray(data[y * (w * 3 + 1) + 1:(y + 1) * (w * 3 + 1)])
+        how = data[y * (w * 3 + 1)]
+        assert how in (0, 1, 2), how
+        for i in range(len(row)):
+            row[i] = (row[i] + (0 if how == 0 else rows[-1][i] if how == 2 and rows else row[i - 3] if how == 1 and i >= 3 else 0)) & 255
+        rows.append(bytes(row))
+    return w, rows
 
 
 def find_binary():
@@ -800,6 +842,235 @@ class Editor(Case):
         self.assertEqual(real.stat().st_mode & 0o777, 0o750)
 
 
+class Workspace(Case):
+    """Several things are open at the same time, alone or two side by side"""
+
+    def setUp(self):
+        super().setUp()
+        for n in ("one", "two", "three"):
+            (self.l / (n + ".txt")).write_bytes("".join("%s %d\n" % (n, i) for i in range(1, 201)).encode())
+
+    def test_a_file_stays_open(self):
+        d = self.gui("text:one", "f4", "text:Changed ", "ctrl+tab", "text:two", "f3", "pgdn")
+        self.assertEqual(d["opened"], ["Files", "one.txt [changed]", "two.txt [here]"])
+        d = self.gui("text:one", "f4", "text:Changed ", "ctrl+tab", "text:two", "f3", "ctrl+shift+tab", "ctrl+s")
+        self.assertEqual((d["screen"], d["modified"], d["column"]), (["edit"], ["0"], ["9"]))
+        self.assertTrue((self.l / "one.txt").read_text().startswith("Changed one 1\n"))
+
+    def test_closing_leads_back(self):
+        """Esc goes to what was used before, and the panels are always there"""
+        d = self.gui("text:one", "f3", "ctrl+tab", "text:two", "f3", "ctrl+shift+tab", "ctrl+tab", "esc")
+        self.assertEqual((d["screen"], d["opened"]), (["view"], ["Files", "one.txt [here]"]))
+        # one Ctrl+W too many does not end the program
+        d = self.gui("text:one", "f3", "ctrl+tab", "text:two", "f3", "ctrl+w", "ctrl+w")
+        self.assertEqual((d["screen"], d["opened"]), (["panels"], ["Files [here]", "one.txt"]))
+        self.assertIn("Alt+X quits", d["message"][0].replace("Opt", "Alt"))
+
+    def test_an_open_file_is_not_opened_twice(self):
+        d = self.gui("text:one", "f4", "text:X", "ctrl+tab", "text:one", "f4")
+        self.assertEqual((d["opened"], d["modified"]), (["Files", "one.txt [changed] [here]"], ["1"]))
+        # looked at first, then edited
+        d = self.gui("text:one", "f3", "ctrl+tab", "text:one", "f4")
+        self.assertEqual((d["opened"], d["screen"]), (["Files", "one.txt [here]"], ["edit"]))
+
+    def test_side_by_side(self):
+        d = self.gui("text:one", "f3", "alt+z")
+        self.assertEqual((d["panes"], d["opened"]), (["2"], ["Files [beside]", "one.txt [here]"]))
+        # what is opened from the panels appears beside them
+        d = self.gui("text:one", "f3", "alt+z", "ctrl+shift+tab", "text:two", "f3")
+        self.assertEqual(d["opened"], ["Files [beside]", "one.txt", "two.txt [here]"])
+        # one of them is closed: the other one keeps its place
+        d = self.gui("text:one", "f3", "alt+z", "ctrl+shift+tab", "text:two", "f3", "esc")
+        self.assertEqual((d["panes"], d["opened"]), (["2"], ["Files [beside]", "one.txt [here]"]))
+        d = self.gui("text:one", "f3", "alt+z", "esc")
+        self.assertEqual((d["panes"], d["opened"]), (["1"], ["Files [here]"]))
+        d = self.gui("alt+z")
+        self.assertEqual(d["panes"], ["1"])
+        self.assertIn("Open something first", d["message"][0])
+
+    def test_the_mouse_goes_to_the_other_part(self):
+        two = ("text:one", "f3", "ctrl+tab", "text:two", "f3", "alt+0", "up", "alt+z")
+        d = self.gui(*two)
+        self.assertEqual(d["opened"], ["Files", "one.txt [beside]", "two.txt [here]"])
+        # one is on the left, and a click is meant for the text it hits
+        d = self.gui(*two, "click:200:400")
+        self.assertEqual((d["opened"], d["file"]), (["Files", "one.txt [here]", "two.txt [beside]"], [str(self.l / "one.txt")]))
+        d = self.gui(*two, "click:60:18")
+        self.assertEqual((d["screen"], d["opened"][0]), (["panels"], "Files [here]"))
+
+    def test_the_list(self):
+        d = self.gui("text:one", "f3", "ctrl+tab", "text:two", "f3", "alt+0", "up")
+        self.assertEqual((d["overlay"], d["opened"]), (["pages"], ["Files", "one.txt [chosen]", "two.txt [here]"]))
+        d = self.gui("text:one", "f3", "ctrl+tab", "text:two", "f3", "alt+0", "up", "f8")
+        self.assertEqual((d["overlay"], d["opened"]), (["pages"], ["Files", "two.txt [here] [chosen]"]))
+        d = self.gui("text:one", "f3", "ctrl+tab", "text:two", "f3", "alt+0", "home", "up", "enter")
+        self.assertEqual(d["overlay"], ["none"])
+
+    def leave(self, *steps):
+        """The program ends before the state can be written, or asks something"""
+        return subprocess.run([str(DN), "--gui", "--headless", "1280x800", str(self.l), str(self.r), "--script", *steps, "dump"],
+                              capture_output=True, cwd=self.tmp, timeout=90).stdout.decode("utf-8", "replace")
+
+    def test_nothing_unsaved_is_lost(self):
+        start = ("text:one", "f4", "text:A", "ctrl+tab", "text:two", "f4", "text:B", "ctrl+tab", "ctrl+tab")
+        out = self.leave("ctrl+tab", *start, "ctrl+tab", "ctrl+tab", "alt+x")
+        self.assertIn("asks=Save changes to two.txt?", out)
+        # one after the other, and then it ends
+        self.assertEqual(self.leave("text:one", "f4", "text:A", "ctrl+tab", "text:two", "f4", "text:B", "ctrl+tab", "alt+x", "enter", "enter"), "")
+        self.assertTrue((self.l / "one.txt").read_text().startswith("Aone"))
+        self.assertTrue((self.l / "two.txt").read_text().startswith("Btwo"))
+        # Cancel keeps everything as it is
+        out = self.leave("text:three", "f4", "text:C", "ctrl+tab", "alt+x", "esc")
+        self.assertIn("opened=three.txt [changed] [here]", out)
+        self.assertIn("overlay=none", out)
+
+    def test_it_opens_where_one_left_off(self):
+        ini = str(self.tmp / "gui.ini")
+        run = lambda *a: subprocess.run([str(DN), "--gui", "--headless", "1280x800", "--settings", ini, *a], capture_output=True, cwd=self.tmp,
+                                        timeout=90).stdout.decode("utf-8", "replace")
+        run(str(self.l), str(self.r), "--script", "text:one", "f3", "pgdn", "ctrl+tab", "text:two", "f4", "down", "down", "ctrl+tab", "ctrl+tab")
+        (self.l / "three.txt").unlink()
+        out = run("--script", "dump")
+        self.assertIn("opened=Files\nopened=one.txt [here]\nopened=two.txt\n", out.replace("\r", ""))
+        self.assertNotIn("\ntop=1\n", out.replace("\r", ""))
+        # a file that is gone is left out, and folders on the command line begin afresh
+        (self.l / "one.txt").unlink()
+        self.assertIn("opened=Files [here]\nopened=two.txt\n", run("--script", "dump").replace("\r", ""))
+        self.assertNotIn("two.txt", run(str(self.r), "--script", "dump"))
+
+    def test_every_size_and_theme(self):
+        """Two of everything fit in small and high windows as well"""
+        for size in ("700x500", "600x1000", "2560x1440"):
+            d = self.gui("text:one", "f4", "alt+z", "ctrl+f9", "ctrl+tab", "ctrl+f9", "alt+0", "esc", "f10", "esc", size=size)
+            self.assertEqual((d["panes"], len(d["opened"])), (["2"], 2))
+
+class GuiTerminal(Case):
+    """A shell in the window. tests/terminal.py plays it, so that every system says the same"""
+
+    def setUp(self):
+        super().setUp()
+        os.environ.pop("NO_COLOR", None)
+
+    def term(self, what, *steps, **kw):
+        with mock.patch.dict(os.environ, {"DNR_SHELL": '"%s" "%s" %s' % (sys.executable, ROOT / "tests" / "terminal.py", what)}):
+            return self.gui(*steps, **kw)
+
+    def lines(self, d):
+        return [x.rstrip() for x in d["line"]]
+
+    def test_the_shell_of_the_system(self):
+        self.addCleanup(os.environ.__setitem__, "PATH", os.environ["PATH"])
+        with mock.patch.dict(os.environ, {"DNR_SHELL": "cmd.exe" if WIN else "/bin/sh", "PS1": "ready:", "PROMPT": "ready:"}):
+            (self.l / "here.txt").write_bytes(b"1")
+            d = self.gui("alt+j", "await:line=ready:", "text:echo one$((1+1))two" if not WIN else "text:echo one2two", "enter", "await:line=one2two",
+                         "text:" + ("dir /b" if WIN else "ls"), "enter", "await:line=here.txt")
+            self.assertEqual((d["screen"], d["folder"]), (["terminal"], [str(self.l)]))
+            # leaving the shell leads back to the panels, which show what it did
+            d = self.gui("alt+j", "await:line=ready:", "text:echo 1 > made.txt", "enter", "text:exit", "enter", "await:screen=panels", "text:made")
+            self.assertEqual((d["opened"], d["cursor0"]), (["Files [here]"], ["made.txt"]))
+        with mock.patch.dict(os.environ, {"DNR_SHELL": str(self.tmp / "no" / "such")}):
+            d = self.gui("alt+j")
+            self.assertEqual(d["screen"], ["panels"])
+            self.assertTrue(d["message"][0].startswith("No terminal: "), d["message"])
+
+    def test_what_programs_write(self):
+        d = self.term("show", "alt+j", "await:line=ready", "shot:" + str(self.tmp / "a.png"))
+        n = self.lines(d)
+        self.assertEqual(d["title"], ["A title"])
+        self.assertEqual(n[:3], ["plain", "red       |", "\u6f22\u5b57 \u20ac e\u0301 \u2502"])
+        self.assertEqual((n[7], n[9]), ("    at 5,8", "abgone"))
+        # a line that is too long goes on in the next one
+        w = int(d["size"][0].split("x")[0])
+        self.assertEqual((n[11], n[12]), ("x" * w, "xxx"))
+        # any colour, exactly
+        cols, rows = read_png(self.tmp / "a.png")
+        self.assertGreater(sum(r.count(bytes((1, 200, 3))) for r in rows), 300)
+        # programs like editors have a screen of their own, and what was there comes back
+        d = self.term("show", "alt+j", "await:line=ready", "enter", "await:line=second")
+        self.assertEqual((d["alt"], self.lines(d)[0]), (["1"], "other screen"))
+        self.assertNotIn("plain", self.lines(d))
+        d = self.term("show", "alt+j", "await:line=ready", "enter", "await:line=second", "enter", "await:line=ready")
+        self.assertEqual((d["alt"], self.lines(d)[0]), (["0"], "plain"))
+
+    def test_looking_back(self):
+        go = ("alt+j", "await:line=ask>", "text:count 100", "enter", "await:line=row 100")
+        d = self.term("ask", *go)
+        rows = int(d["size"][0].split("x")[1])
+        self.assertGreaterEqual(int(d["history"][0]), 100 - rows)
+        self.assertEqual(d["back"], ["0"])
+        d = self.term("ask", *go, "shift+pgup")
+        self.assertEqual(d["back"], [str(rows - 1)])
+        d = self.term("ask", *go, "shift+home")
+        self.assertIn("row 1", self.lines(d))
+        # the wheel does it as well, and typing leads to the end again
+        d = self.term("ask", *go, "wheel:3:600:400")
+        self.assertEqual(d["back"], ["3"])
+        d = self.term("ask", *go, "shift+home", "text:now", "enter", "await:line=got [now]")
+        self.assertEqual(d["back"], ["0"])
+
+    def test_the_size_follows_the_window(self):
+        go = ("alt+j", "await:line=ask>", "text:size", "enter", "await:line=size")
+        for more in ((), ("alt+z",)):
+            d = self.term("ask", "alt+j", "await:line=ask>", *more, "wait", "text:size", "enter", "await:line=size")
+            self.assertIn("size " + d["size"][0].replace("x", " x "), self.lines(d))
+        d = self.term("ask", *go, size="600x400")
+        self.assertIn("size " + d["size"][0].replace("x", " x "), self.lines(d))
+
+    def test_copy_and_paste(self):
+        go = ("alt+j", "await:line=ask>", "text:first second", "enter", "await:line=got [first second]")
+        # two clicks take a word: the third letter of line two
+        d = self.term("ask", *go, "dblclick:%d:%d" % (80, 113))
+        self.assertEqual(d["picked"], ["first"])
+        d = self.term("ask", *go, "dblclick:%d:%d" % (80, 113), "ctrl+shift+c", "ctrl+shift+v", "enter", "await:line=got [first]")
+        self.assertEqual(d["picked"], [""])
+
+    def test_stopping_a_program(self):
+        d = self.term("ask", "alt+j", "await:line=ask>", "text:abc", "ctrl+c", "await:line=stopped", "pause:300", "text:x", "enter", "await:line=got [x]")
+        self.assertEqual(d["screen"], ["terminal"])
+
+    @unittest.skipIf(WIN, "Windows gives programs keys and not bytes")
+    def test_keys(self):
+        """What xterm sends. The keys that dn keeps do not arrive"""
+        want = {"up": "1b5b41", "home": "1b5b48", "del": "1b5b337e", "f1": "1b4f50", "f5": "1b5b31357e", "ctrl+w": "17", "ctrl+left": "1b5b313b3544",
+                "alt+x": "1b78", "tab": "09", "shift+tab": "1b5b5a", "esc": "1b", "back": "7f", "enter": "0d", "ctrl+c": "03", "text:\u00e9": "c3a9"}
+        steps = []
+        for i, (k, v) in enumerate(want.items(), 1):
+            steps += [k, "await:line=%d %s" % (i, v)]
+        d = self.term("keys", "alt+j", "await:line=keys", *steps, "alt+0", "esc", "alt+z", "alt+z", "alt+j", "alt+j")
+        self.assertEqual(self.lines(d)[len(want)], "%d %s" % (len(want), "c3a9"))
+        self.assertEqual(self.lines(d)[len(want) + 1], "")
+
+    def test_it_goes_on_behind_other_things(self):
+        d = self.term("ask", "alt+j", "await:line=ask>", "text:later job", "enter", "alt+j", "await:screen=panels", "pause:900", "alt+j")
+        self.assertEqual(d["opened"][0], "Files")
+        self.assertIn("done job", self.lines(d))
+        # Alt+J leads to the one there is, with Shift there is another one
+        d = self.term("ask", "alt+j", "alt+j", "alt+j", "alt+shift+j", "await:line=ask>")
+        self.assertEqual(len(d["opened"]), 3)
+
+    def test_ending_it(self):
+        pid = self.tmp / "pid"
+        go = ("alt+j", "await:line=ask>", "pause:1200", "alt+0", "f8")
+        # nothing runs in it: it just goes
+        self.assertEqual(self.term("ask", *go)["opened"], ["Files [here]"])
+        d = self.term('child "%s"' % pid, *go)
+        self.assertIn("End what runs in this terminal?", d["asks"][0])
+        if WIN:
+            self.assertIn("python is still running.", d["detail"][0])
+        self.assertTrue(pid.exists())
+        # dn has ended, and with it everything that was started there
+        self.assertFalse(alive(int(pid.read_text())))
+        pid.unlink()
+        self.assertEqual(self.term('child "%s"' % pid, *go, "tab", "enter", "pause:300")["opened"], ["Files [here]"])
+        self.assertFalse(alive(int(pid.read_text())))
+
+    def test_one_that_does_not_start(self):
+        d = self.term("fail", "alt+j", "await:over=1")
+        self.assertIn("no luck", self.lines(d))
+        self.assertEqual(self.term("fail", "alt+j", "await:over=1", "esc")["screen"], ["panels"])
+        self.assertEqual(self.term("fail", "alt+j", "await:over=1", "enter", "await:over=1")["screen"], ["terminal"])
+
+
 class Rendering(Case):
     def shot(self, *steps, **kw):
         f = self.tmp / "s.png"
@@ -1447,6 +1718,79 @@ class GuiPdf(Pdf):
         self.assertIn("plain bytes", s["message"][-1])
 
 
+class GuiLetters(Pdf):
+    """Lines in every alphabet. A cell of the editor is 8 wide here, a line 20 high, and the text begins at 64, 86."""
+
+    def setUp(self):
+        super().setUp()
+        self.f.unlink()
+
+    def edit(self, text, *steps):
+        (self.l / "f.txt").write_text(text, encoding="utf-8", newline="")
+        s = self.gui("down", "f4", *steps)
+        return (self.l / "f.txt").read_text(encoding="utf-8"), s
+
+    @staticmethod
+    def at(cell, line=0):
+        return "%d:%d" % (64 + 8 * cell, 96 + 20 * line)
+
+    def looks(self, *lines):
+        """What the lines look like in the editor, as rows of colours"""
+        self.edit("\n" + "\n".join(lines), "shot:" + str(self.tmp / "s.png"))
+        w, rows = read_png(self.tmp / "s.png")
+        return [[r[60 * 3:700 * 3] for r in rows[106 + 20 * i:126 + 20 * i]] for i in range(len(lines))]
+
+    def test_right_to_left_is_drawn_that_way(self):
+        a, b, c, d = self.looks("ab \u05e9\u05dc\u05d5\u05dd cd", "ab \u202d\u05dd\u05d5\u05dc\u05e9\u202c cd",
+                                "ab \u05e9\u05dc\u05d5 45 cd", "ab \u202d45 \u05d5\u05dc\u05e9\u202c cd")
+        self.assertEqual(a, b)
+        self.assertEqual(c, d)
+        self.assertNotEqual(a, c)
+
+    def test_caret_and_keys_go_by_the_text(self):
+        text = "ab \u05e9\u05dc\u05d5\u05dd cd"
+        t, s = self.edit(text, *["right"] * 4, "text:X", "f2")
+        self.assertEqual(t, "ab \u05e9X\u05dc\u05d5\u05dd cd")
+        t, s = self.edit(text, "end", *["left"] * 3, "back", "f2")
+        self.assertEqual(t, "ab \u05e9\u05dc\u05d5 cd")
+
+    def test_clicks_find_the_letter(self):
+        text = "ab \u05e9\u05dc\u05d5\u05dd cd"
+        for cell, want in ((1.1, "aXb \u05e9\u05dc\u05d5\u05dd cd"), (6.8, "ab X\u05e9\u05dc\u05d5\u05dd cd"),
+                           (6.1, "ab \u05e9X\u05dc\u05d5\u05dd cd"), (4.9, "ab \u05e9\u05dcX\u05d5\u05dd cd"),
+                           (8.1, "ab \u05e9\u05dc\u05d5\u05dd Xcd")):
+            with self.subTest(cell):
+                t, _ = self.edit(text, "click:" + self.at(cell), "text:X", "f2")
+                self.assertEqual(t, want)
+
+    def test_dragging_marks_letters(self):
+        _, s = self.edit("ab \u05e9\u05dc\u05d5\u05dd cd", "click:" + self.at(6.9), "drag:" + self.at(5.1))
+        self.assertEqual(s["picked"], ["\u05e9\u05dc"])
+
+    def test_a_mark_stays_with_its_letter(self):
+        text = "\u0e17\u0e35\u0e48\u0e19\u0e35\u0e48."
+        t, _ = self.edit(text, "right", "text:X", "f2")
+        self.assertEqual(t, "\u0e17\u0e35\u0e48X\u0e19\u0e35\u0e48.")
+        t, _ = self.edit(text, "right", "del", "f2")
+        self.assertEqual(t, "\u0e17\u0e35\u0e48.")
+
+    @unittest.skipUnless(WIN or sys.platform == "darwin", "the fonts for it may be missing")
+    def test_letters_join(self):
+        a, b, c = self.looks("\u0633\u0644\u0627\u0645", "\u0633\u200c\u0644\u200c\u0627\u200c\u0645", "\u0645\u0627\u0644\u0633")
+        self.assertNotEqual(a, b)
+        self.assertNotEqual(a, c)
+        a, b = self.looks("\u0915\u094d\u0937", "\u0915\u094d\u200c\u0937")
+        self.assertNotEqual(a, b)
+
+    def test_names_everywhere(self):
+        name = "\u0633\u0644\u0627\u0645 \u05e9\u05dc\u05d5\u05dd \u0939\u093f\u0928\u094d\u0926\u0940.txt"
+        (self.l / name).write_text("x")
+        s = self.gui("down", "f5", "enter", "wait", "await:screen=panels")
+        self.assertEqual(self.names(self.r), [name])
+        s = self.gui("down", "f2", "end", "text:\u06a9", "enter", "wait")
+        self.assertEqual(self.names(self.l), [name + "\u06a9"])
+
+
 class Office(Case):
     """The same few things in Word, Excel and PowerPoint files, made by offices.py."""
 
@@ -1612,12 +1956,28 @@ class Screen:
             else:
                 self.y += 1
         elif ch >= " ":
-            if self.x >= self.cols:
+            row = self.cells[self.y]
+            if unicodedata.category(ch) in ("Mn", "Me", "Cf"):      # it stands on the one before
+                x = self.x - 1
+                while x > 0 and row[x] == "":
+                    x -= 1
+                if x >= 0:
+                    row[x] += ch
+                return
+            wide = unicodedata.east_asian_width(ch) in "WF"
+            if self.x + wide >= self.cols:
                 self.x = 0
                 self.put("\n")
-            self.cells[self.y][self.x] = ch
-            self.pens[self.y, self.x] = self.pen
-            self.x += 1
+                row = self.cells[self.y]
+            for x in range(self.x, self.x + 1 + wide):
+                if row[x] == "" and x == self.x > 0:
+                    row[x - 1] = " "                                # the left half of one that is gone
+                if x + 1 < self.cols and row[x + 1] == "":
+                    row[x + 1] = " "
+                row[x] = ""
+                self.pens[self.y, x] = self.pen
+            row[self.x] = ch
+            self.x += 1 + wide
 
     def code(self, kind, n):
         first = n[0] or 1
@@ -1843,6 +2203,31 @@ class TuiTags(Tui):
         self.assertTrue(s.close())
 
 
+class TuiTagLetters(Tui):
+    """The windows of the tools show and take every alphabet."""
+
+    TOOL = "tmsu"
+
+    def test_tag_and_find(self):
+        sea, isle = "\u03b8\u03ac\u03bb\u03b1\u03c3\u03c3\u03b1", "\u5cf6 \u0627\u0628"
+        s = self.start()
+        s.send(F12)
+        s.until("no tags")
+        s.send("\r")
+        s.until("Tags of")
+        for x in (sea, isle):
+            s.send(x + "\r")
+        s.until(lambda: s.shows(sea, "\u5cf6"))
+        s.send("\r")
+        s.until(lambda: self.tags("plain.png") == sorted([sea, isle]))
+        s.send(ALT_F12)
+        s.until("Find by tag")
+        s.send(sea + "\r")
+        s.until("1 found")
+        s.send("\r")
+        self.assertTrue(s.close())
+
+
 class TuiStart(Tui):
     def test_folders_with_a_long_path(self):
         for n in (81, 130, 230):
@@ -2051,6 +2436,308 @@ class TuiSpaces(Tui):
         self.assertTrue(s.close())
 
 
+class TuiLetters(Tui):
+    """Names, texts and keys in alphabets that no code page of DOS has together."""
+
+    UP, LEFT, RIGHT, UNDO = "\x1b[A", "\x1b[D", "\x1b[C", "\x1b\x7f"
+
+    def setUp(self):
+        super().setUp()
+        (self.t / "plain.png").unlink()
+
+    def start(self, *names, text="x\n"):
+        for n in names:
+            (self.t / n).write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
+        s = Terminal(self.exe, self.t)
+        self.addCleanup(s.close)
+        s.until(lambda: s.shows("F10", *(n[0] for n in names)))
+        s.drain(0.5)
+        return s
+
+    def names(self):
+        return sorted(p.name for p in self.t.iterdir() if not p.name.endswith((".bak", ".BAK")))
+
+    def edit(self, text, name="zeta.txt"):
+        s = self.start(name, text=text)
+        s.send(END + F4)
+        s.until("F2 Save")
+        s.drain(0.4)
+        return s
+
+    def saved(self, s, name="zeta.txt"):
+        s.send(F2)
+        s.drain(0.6)
+        return (self.t / name).read_bytes().decode("utf-8").replace("\r", "")
+
+    def row(self, s, words):
+        return next((l for l in str(s.screen).splitlines() if words in l), "")
+
+    def test_names(self):
+        s = self.start("\u0395\u03bb\u03bb\u03ac\u03b4\u03b1.txt", "\u0420\u0443\u0441\u0441\u043a\u0438\u0439.txt", "caf\u00e9.txt", "\u6f22\u5b57.txt")
+        # the column of the names ends where it does for others
+        ends = {l.index("txt") for l in str(s.screen).splitlines() if "txt" in l and "\u6f22" not in l}
+        self.assertEqual(ends, {10}, s.screen)
+        s.send(F7)
+        s.until("irectory")
+        s.send("\u0633\u0644\u0627\u0645 \u0938\u0915\r")
+        s.until(lambda: (self.t / "\u0633\u0644\u0627\u0645 \u0938\u0915").is_dir())
+        self.assertTrue(s.close())
+
+    def test_copy_and_delete(self):
+        s = self.start("\u0416\u0443\u043a \u03a9.txt", text="abc")
+        s.send(END + F5)
+        s.until("opy")
+        s.drain(0.5)
+        s.send(HOME + "\x19")
+        s.send("z\u00fc\u5317.txt\r")
+        s.until(lambda: (self.t / "z\u00fc\u5317.txt").exists())
+        self.assertEqual((self.t / "z\u00fc\u5317.txt").read_text(), "abc")
+        self.assertTrue(s.close())
+        self.assertEqual(self.names(), sorted(["\u0416\u0443\u043a \u03a9.txt", "z\u00fc\u5317.txt"]))
+
+    def test_input_line(self):
+        """The keys go over whole letters."""
+        s = self.start("a.txt")
+        s.send(F7)
+        s.until("irectory")
+        s.send("\u0436\u6f22\u03b1\u0628x")
+        s.send(self.LEFT * 2 + "\x7f")           # the alpha goes
+        s.send(self.LEFT + DEL)                  # the wide one goes
+        s.send("\u00f1" + END + "\u05d0" + HOME + "1\r")
+        s.until(lambda: (self.t / "1\u0436\u00f1\u0628x\u05d0").is_dir() or len(self.names()) > 1)
+        self.assertEqual(self.names(), sorted(["a.txt", "1\u0436\u00f1\u0628x\u05d0"]))
+        self.assertTrue(s.close())
+
+    def test_command_line(self):
+        s = self.start("a.txt")
+        s.send("\u0436\u03b1\u05d0")
+        s.until(lambda: s.shows("\u0436\u03b1\u05d0"))
+        s.send("\x7f")
+        s.until(lambda: s.shows("\u0436\u03b1") and not s.shows("\u05d0"))
+        s.send("\x1b")
+        self.assertTrue(s.close())
+
+    def test_edit(self):
+        s = self.edit("\u041f\u0440\u0438\u0432\u0435\u0442, \u03ba\u03cc\u03c3\u03bc\u03b5\nabcdefgh\n\u6f22\u5b57 kana\n")
+        s.until(lambda: s.shows("\u041f\u0440\u0438\u0432\u0435\u0442, \u03ba\u03cc\u03c3\u03bc\u03b5", "abcdefgh"))
+        s.send(self.RIGHT * 3)
+        s.until("1:4 [")
+        s.send(DOWN)                              # the same column in cells
+        s.until("2:4 [")
+        s.send(DOWN)
+        s.until("3:3 [")                          # not into a wide letter
+        s.send(self.UP)
+        s.until("2:4 [")
+        s.send(self.UP + "\x7f" + DEL + "\u0628\u00e9")
+        self.assertEqual(self.saved(s), "\u041f\u0440\u0628\u00e9\u0435\u0442, \u03ba\u03cc\u03c3\u03bc\u03b5\nabcdefgh\n\u6f22\u5b57 kana\n")
+
+    def test_undo(self):
+        was = "\u041f\u0440\u0438\u0432\u0435\u0442\nabc\n"
+        s = self.edit(was)
+        s.send(self.RIGHT * 2 + "\u05d0\u05d1" + DEL + "\x7f")
+        self.assertEqual(self.saved(s), "\u041f\u0440\u05d0\u0432\u0435\u0442\nabc\n")
+        for _ in range(8):
+            s.send(self.UNDO)
+        self.assertEqual(self.saved(s), was)
+
+    def test_old_code_page(self):
+        """A file that is not UTF-8 stays that way."""
+        s = self.edit("caf\u00e9 na\u00efve\n".encode("cp437"))
+        s.until(lambda: s.shows("caf\u00e9 na\u00efve"))
+        s.send(END + "\u00fc\u05d0")
+        s.send(F2)
+        s.drain(0.6)
+        self.assertEqual((self.t / "zeta.txt").read_bytes().replace(b"\r", b""), "caf\u00e9 na\u00efve\u00fc?\n".encode("cp437"))
+
+    def test_find_without_case(self):
+        s = self.edit("one\n\u043f\u0440\u0438\u0432\u0435\u0442 \u03ba\u03cc\u03c3\u03bc\u03bf\u03c2\n")
+        s.send(F7)
+        s.until("ind")
+        s.drain(0.4)
+        s.send("\u039a\u038c\u03a3\r")
+        s.until("2:11 [")
+
+    def view(self, text, *words):
+        s = self.start("zeta.txt", text=text)
+        s.send(END + F3)
+        s.until(lambda: s.shows(*words))
+        return s
+
+    def test_viewer(self):
+        """Long lines go on where the window ends, between two letters."""
+        s = self.view("\u0436" * 150 + "\n" + "one \u03b1\u03b2\u03b3\tx\n" + "\u6f22" * 70 + "\nlast \u05d0\n", "last \u05d0")
+        s.send(F2)
+        s.until(lambda: str(s.screen).count("\u6f22") == 70)
+        rows = [l.strip("\u2551\u2502 \u2592\u25b2\u25bc\u25a0") for l in str(s.screen).splitlines()]
+        n = [r.count("\u0436") for r in rows if "\u0436" in r]
+        self.assertEqual(sum(n), 150, s.screen)
+        self.assertGreater(n[0], 90, s.screen)
+        self.assertEqual(sum(r.count("\u6f22") for r in rows), 70, s.screen)
+        self.assertTrue(s.shows("one \u03b1\u03b2\u03b3 x"), s.screen)
+
+    def test_viewer_up_and_down(self):
+        text = "".join("%03d %s\n" % (i, "\u0436\u03b1 " * 60) for i in range(60)) + "end\n"
+        s = self.view(text, "000 \u0436")
+        s.send(F2)
+        s.drain(0.8)
+        first = str(s.screen)
+        s.send(DOWN * 9)
+        s.until(lambda: not s.shows("000 "))
+        s.send(self.UP * 9)
+        s.until(lambda: s.shows("000 "))
+        s.drain(0.5)
+        cut = lambda x: [l[:90] for l in x.splitlines()[1:-3]]
+        self.assertEqual(cut(str(s.screen)), cut(first))
+
+    def test_many_different_letters(self):
+        """More than the table of them holds: the oldest are forgotten, and nothing shows the wrong one."""
+        os.environ["DNR_LOOKS"] = "500"
+        self.addCleanup(os.environ.pop, "DNR_LOOKS", None)
+        marks = [chr(c) for c in range(0x300, 0x334)]
+        every = [chr(b) + m for m in marks for b in range(0x3b1, 0x3c5)]
+        lines = ["".join(every[i:i + 10]) for i in range(0, len(every), 10)]
+        s = self.view("\n".join(lines) + "\nlast \u05d0\u6f22\n", lines[0])
+        for i in (0, 25, 50):
+            s.until(lambda: s.shows(lines[i + 5]) and s.shows(lines[i + 20]))
+            s.send("\x1b[6~")
+        s.send("\x1b[1;5H")
+        s.until(lambda: s.shows(lines[0]) and s.shows(lines[20]))
+
+    def test_viewer_find(self):
+        s = self.view("one\n" * 80 + "\u043f\u0440\u0438\u0432\u0435\u0442 \u03ba\u03cc\u03c3\u03bc\u03bf\u03c2\n", "one")
+        s.send(F7)
+        s.until("ind")
+        s.drain(0.4)
+        s.send("\u041f\u0420\u0418\u0412\r")
+        s.until(lambda: s.shows("\u043f\u0440\u0438\u0432\u0435\u0442 \u03ba\u03cc\u03c3\u03bc\u03bf\u03c2"))
+
+
+class TuiTerminal(Tui):
+    """A shell in a window of the terminal interface. tests/terminal.py plays it"""
+
+    J = "\x1bj"
+
+    def shell(self, what):
+        p = mock.patch.dict(os.environ, {"DNR_SHELL": '"%s" "%s" %s' % (sys.executable, ROOT / "tests" / "terminal.py", what)})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def term(self, what, *words):
+        self.shell(what)
+        s = self.start()
+        s.send(self.J)
+        s.until(lambda: s.shows(*words))
+        return s
+
+    def test_there_and_back(self):
+        s = self.term("ask", "ask>")
+        s.send("later job\r")
+        s.send(self.J)
+        s.until(lambda: s.shows("F10", "plain") and not s.shows("ask>"))
+        s.drain(1.2, 3)
+        s.send(self.J)
+        s.until(lambda: s.shows("done job"))
+        s.send("\x1b0")
+        s.until(lambda: s.shows("Window", "File Manager"))
+        s.send("\x1b")
+        s.send(self.J)
+        s.until(lambda: s.shows("F10", "plain"))
+        self.assertTrue(s.close(), "Alt-X does not lead out")
+        # it is there again the next time, as a new shell
+        s = Terminal(self.exe, self.t)
+        self.addCleanup(s.close)
+        s.until(lambda: s.shows("F10", "plain"))
+        s.send(self.J)
+        s.until(lambda: s.shows("ask>") and not s.shows("done job"))
+        s.send(self.J)
+
+    def test_leaving_the_shell(self):
+        with mock.patch.dict(os.environ, {"DNR_SHELL": "cmd.exe" if WIN else "/bin/sh"}):
+            s = self.start()
+            s.send(self.J)
+            s.until(lambda: s.shows("Alt-J", "Panels", "t>" if WIN else "$") or not WIN and s.shows("#"))
+            s.send("echo 1 > made.txt\r")
+            s.drain(0.6)
+            s.send("exit\r")
+            s.until(lambda: s.shows("F10", "plain", "made"))
+
+    def test_what_programs_write(self):
+        os.environ["COLORTERM"] = "truecolor"
+        self.addCleanup(os.environ.pop, "COLORTERM", None)
+        s = self.term("show", "ready", "red       |", "\u6f22\u5b57 \u20ac", "    at 5,8", "A title")
+        self.assertIn("38;2;1;200;3", s.raw.replace("48;", "38;"))
+        s.send("\r")
+        s.until(lambda: s.shows("other screen", "second") and not s.shows("ready"))
+        s.send("\r")
+        s.until(lambda: s.shows("ready", "plain"))
+        s.send(self.J)
+
+    def test_looking_back(self):
+        s = self.term("ask", "ask>")
+        s.send("count 100\r")
+        s.until(lambda: s.shows("row 100"))
+        s.send("\x1b[5;2~")
+        s.until(lambda: s.shows("row 60") and not s.shows("row 100"))
+        s.send("now\r")
+        s.until(lambda: s.shows("row 100", "got [now]"))
+        s.send(self.J)
+
+    def test_the_size_follows_the_window(self):
+        s = self.term("ask", "ask>")
+        s.send("size\r")
+        s.until(lambda: s.shows("size 98 x 26"))
+        s.send("\x1bz")
+        s.until(lambda: s.shows("ask>", "plain"))
+        s.send("size\r")
+        s.until(lambda: re.search(r"size 7\d x 2\d", str(s.screen)))
+        s.send(self.J)
+
+    def test_ending_it(self):
+        pid = self.tmp / "pid"
+        s = self.term('child "%s"' % pid, "ask>")
+        s.drain(1.2, 3)
+        s.send("\x1b[1;5S")
+        s.until("End it?")
+        s.send("n")
+        s.until(lambda: s.shows("ask>") and not s.shows("End it?"))
+        self.assertTrue(alive(int(pid.read_text())))
+        s.send("\x1b[1;5S")
+        s.until("End it?")
+        s.send("y")
+        s.until(lambda: s.shows("F10", "plain") and not s.shows("ask>"))
+        s.drain(0.5)
+        self.assertFalse(alive(int(pid.read_text())))
+
+    def test_one_that_does_not_start(self):
+        s = self.term("fail", "no luck", "Ended with code")
+        s.send("\r")
+        s.drain(1)
+        s.until(lambda: s.shows("no luck", "Ended with code"))
+        s.send("\x1b")
+        s.until(lambda: s.shows("F10", "plain") and not s.shows("no luck"))
+
+    @unittest.skipIf(WIN, "Windows gives programs keys and not bytes, and the clipboard belongs to the user")
+    def test_keys_mouse_and_clipboard(self):
+        s = self.term("keys", "keys")
+        want = {"\x1b[A": "1b5b41", "\x1b[3~": "1b5b337e", "\x1bOP": "1b4f50", "\x1b[15~": "1b5b31357e", "\x17": "17", "\t": "09",
+                "\x1b[1;5D": "1b5b313b3544", "\x1bx": "1b78", "\x7f": "7f", "\r": "0d", "\x03": "03", "\u00e9": "c3a9", "\u0634": "d8b4"}
+        for i, (k, v) in enumerate(want.items(), 1):
+            s.send(k)
+            s.until(lambda: s.shows("%d %s" % (i, v)))
+        s.send(self.J)
+        s.until(lambda: s.shows("F10", "plain"))
+        s.close()
+        s = self.term("ask", "ask>")
+        s.send("first second\r")
+        s.until(lambda: s.shows("got [first second]"))
+        s.send("\x1b[<0;9;2M\x1b[<0;9;2m\x1b[<0;9;2M\x1b[<0;9;2m")
+        s.send("\x1b[2;5~")
+        s.send("\x1b[2;2~\r")
+        s.until(lambda: s.shows("got [first]"))
+        self.assertIn("]52;c;Zmlyc3Q=", s.raw)
+        s.send(self.J)
+
+
 class TuiFind(Tui):
     TOOL = "fd"
 
@@ -2228,6 +2915,8 @@ class InTerminal:
         shutil.copy2(DN, self.exe)
 
     def open_(self, key, *words, name="report"):
+        for f in self.exe.parent.glob("*.DSK"):     # an empty desktop
+            f.unlink()
         s = self.s = Terminal(self.exe, self.l)
         self.addCleanup(s.close)
         s.until(lambda: s.shows("F10", name))
@@ -2310,6 +2999,41 @@ class TuiPdf(InTerminal, Pdf):
         s.until("password is wrong")
         s.send("sesame\r")
         s.until("Harbour report")
+
+
+class TuiWindows(InTerminal, Pdf):
+    """Documents, pictures and the like are windows of the desktop: several at a time, and there again the next time."""
+
+    def names_in(self, s, *names):
+        """The list of windows has all these"""
+        s.send("\x1b0")
+        s.until(lambda: s.shows("Window", *names))
+
+    def test_several(self):
+        (self.l / "tide.png").write_bytes(png())
+        s = self.open_(F3, "PNG", name="tide")
+        self.names_in(s, "tide.png", "File Manager")
+        s.send(DOWN + "\r")
+        s.until(lambda: s.shows("tide", "F10") and not s.shows("PNG"))
+        s.send(HOME + DOWN)
+        s.send(F3)
+        s.until(lambda: s.shows("Harbour report"))
+        self.names_in(s, "tide.png", "report.pdf", "File Manager")
+        s.send("\x1b")
+        s.drain(0.6)
+        self.assertTrue(s.close(), "Alt-X does not lead out")
+        s = Terminal(self.exe, self.l)
+        self.addCleanup(s.close)
+        s.until(lambda: s.shows("Harbour report"))
+        self.names_in(s, "tide.png", "report.pdf", "File Manager")
+
+    def test_side_by_side(self):
+        (self.l / "tide.png").write_bytes(png())
+        s = self.open_(F3, "PNG", name="tide")
+        s.send("\x1bz")
+        s.until(lambda: s.shows("PNG", "report  "))
+        s.send("\x1bz")
+        s.until(lambda: s.shows("PNG") and not s.shows("report  "))
 
 
 class TuiOffice(InTerminal, Office):
@@ -3307,6 +4031,12 @@ class TuiKeeps(InTerminal, Code):
         s.send(F2)
         s.drain(0.6)
         self.assertIn(b"$^y\n\tz\n\t@echo x\n" + self.LONG + b"\n \t mixed\r\n\n\nend", p.read_bytes())
+
+    @unittest.skipIf(WIN, "would use the real clipboard")
+    def test_cut_and_paste(self):
+        # Shift-End, Shift-Del, down, Shift-Ins twice
+        s, p = self.edit(b"one\ntwo\n", "\x1b[1;2F", "\x1b[3;2~", "\x1b[B", "\x1b[2;2~", "\x1b[2;2~")
+        self.assertEqual(p.read_bytes(), b"\noneonetwo\n")
 
     def test_ends(self):
         for data, end in ((b"a\r\nb\r\n", b"\r\n"), (b"a\nb\n", b"\n"), (b"a\rb", b"\r")):

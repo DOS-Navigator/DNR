@@ -169,7 +169,7 @@ CONST
 
   StartupData: TStartupData =
     ( Load: osuRestoreScrMode + osuOverlayXMS + osuOverlayEMS;
-      Unload: 0;
+      Unload: {$IFDEF CPUI8086} 0 {$ELSE} osuAutosave {$ENDIF};
       Slice: 0;
       OvrSize: 95
     );

@@ -373,7 +373,7 @@ begin
   if UserScreen = nil
     then WriteLine(0, 0, Size.X, Size.Y, B)
     else begin
-      H := (UserScreenSize div (UserScreenWidth*2));
+      H := (UserScreenSize div (UserScreenWidth * SizeOf(TCell)));
       Src := 0;
       If (InterfaceData.Options and ouiHideMenu = 0) and (Size.Y <> Application^.Size.Y) then
       begin
@@ -382,7 +382,7 @@ begin
       end;
       For I := 0 to H-1 do begin
         B1 := B;
-        Move( PWordArray( UserScreen )^[ Src ], B1, UserScreenWidth * 2 );
+        Move( PCellArray( UserScreen )^[ Src ], B1, UserScreenWidth * SizeOf(TCell) );
         WriteLine( 0, I, Size.X, 1, B1 );
         Inc( Src, UserScreenWidth );
       end;
@@ -842,6 +842,15 @@ procedure TProgram.Idle;
      R: TRect;
  label 1;
 begin
+{$IFNDEF CPUI8086}
+  { more different characters than the table of them can hold }
+  if PlatLooksFull then
+  begin
+    PlatForgetLooks;
+    Message(@Self, evBroadcast, cmForgetCells, nil);
+    ReDraw;
+  end;
+{$ENDIF}
 {$IFNDEF CPUI8086}
   CheckScreenResize;
   if ConsumeScreenResize then

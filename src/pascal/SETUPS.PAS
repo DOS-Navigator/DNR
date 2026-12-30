@@ -920,13 +920,13 @@ begin
   C := GetColor(1);
   MoveChar(B, ' ', C, Size.X);
   for I := 0 to Size.X - 1 do
-      WordRec(B[I]).Lo := I + Delta + 128;
-  WordRec(B[CurrentChar - Delta]).Hi := GetColor(3);
+      CellRec(B[I]).Lo := I + Delta + 128;
+  CellRec(B[CurrentChar - Delta]).Hi := GetColor(3);
   WriteLine(0,0,Size.X,1,B);
   MoveChar(B, ' ', C, Size.X);
   for I := 0 to Size.X - 1 do
-      WordRec(B[I]).Lo := Byte(Table[I + Delta]);
-  WordRec(B[CurrentChar - Delta]).Hi := GetColor(3);
+      CellRec(B[I]).Lo := Byte(Table[I + Delta]);
+  CellRec(B[CurrentChar - Delta]).Hi := GetColor(3);
   WriteLine(0,1,Size.X,1,B);
   ShowCursor; SetCursor(CurrentChar - Delta, 1); NormalCursor;
 end;

@@ -166,9 +166,9 @@ var
 begin
  for I := 0 to Size.Y - 1 do
   begin
-   MoveChar(B, ' ', 07, SizeOf(B) div 2);
-   if I + Delta.Y < UserScreenSize div (UserScreenWidth * 2)
-     then Move( PWordArray(UserScreen)^[ ( I + Delta.Y ) * UserScreenWidth ], B, UserScreenWidth * 2 );
+   MoveChar(B, ' ', 07, SizeOf(B) div SizeOf(TCell));
+   if I + Delta.Y < UserScreenSize div (UserScreenWidth * SizeOf(TCell))
+     then Move( PCellArray(UserScreen)^[ ( I + Delta.Y ) * UserScreenWidth ], B, UserScreenWidth * SizeOf(TCell) );
    WriteLine(0,I,Size.X,1,B[Delta.X]);
   end;
 end;
@@ -521,7 +521,7 @@ type
      PGrabber = ^TGrabber;
      TGrabber = object(TView)
        ModalEnd: Boolean;
-       Screen: PWordArray;
+       Screen: PCellArray;
        R: TRect;
        BufSize: Word;
        constructor Init;
@@ -562,7 +562,7 @@ begin
   Application^.GetExtent(BB);
   inherited Init(BB);
   R.A := Top; R.B := Bot;
-  BufSize := Application^.Size.X*2*Application^.Size.Y;
+  BufSize := Application^.Size.X*SizeOf(TCell)*Application^.Size.Y;
   Screen := memAlloc(BufSize);
   if Screen = nil then Fail;
   HideMouse;
@@ -589,12 +589,12 @@ procedure TGrabber.Draw;
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
       procedure Invert(var B; K: integer);
       var
-        Buf: PWordArray;
+        Buf: PCellArray;
         J: Integer;
         W: Word;
         Attr: Byte;
       begin
-        Buf := PWordArray(@B);
+        Buf := PCellArray(@B);
         for J := 0 to K - 1 do
         begin
           W := Buf^[J];
@@ -633,7 +633,7 @@ begin
   Top := R.A; Bot := R.B;
   for I := 0 to Size.Y-1 do
    begin
-     Move(Screen^[Size.X*I], B, Size.X*2);
+     Move(Screen^[Size.X*I], B, Size.X*SizeOf(TCell));
      if (I >= R.A.Y) and (I < R.B.Y) and (R.A.X < R.B.X) then
           Invert(B[R.A.X], R.B.X - R.A.X);
      WriteLine(0,I,Size.X,1,B);
@@ -667,7 +667,7 @@ procedure TGrabber.HandleEvent;
     for I := R.A.Y to R.B.Y-1 do
      begin
        S := '';
-       for J := R.A.X to R.B.X-1 do S := S+Char(WordRec(Screen^[I*Size.X+J]).Lo);
+       for J := R.A.X to R.B.X-1 do S := S+Char(CellRec(Screen^[I*Size.X+J]).Lo);
        Clipboard^.Insert(NewStr(S));
      end;
     if SystemData.Options and ossUseSysClip <> 0 then SyncClipIn;

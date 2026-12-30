@@ -333,9 +333,9 @@ begin
              else MoveChar(B[ J*3 ], #219, C , 3);
         if C = Byte(Color) then
          begin
-          WordRec(B[ J*3+1 ]).Lo := 8 ;
-          if C = 0 then WordRec(B[ J*3+1 ]).Hi := $70
-                   else if a then WordRec(B[ J*3+1 ]).Hi := C ;
+          CellRec(B[ J*3+1 ]).Lo := 8 ;
+          if C = 0 then CellRec(B[ J*3+1 ]).Hi := $70
+                   else if a then CellRec(B[ J*3+1 ]).Hi := C ;
          end;
       end;
     WriteLine(0, I, Size.X, 1, B);

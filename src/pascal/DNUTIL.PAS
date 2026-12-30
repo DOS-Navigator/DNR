@@ -262,7 +262,7 @@ const
 implementation
 
 uses
-  DNPlat, HelpKernel,
+  DNPlat, HelpKernel, {$IFNDEF CPUI8086} ToolWin, {$ENDIF}
   DNHelp,
   {$ifdef modem}
   modemio,
@@ -1230,7 +1230,7 @@ var
 
 procedure WriteView(P: PView); far;
 begin
-  if (P <> Desktop^.Last) and (P <> TrashCan)
+  if (P <> Desktop^.Last) and (P <> TrashCan) {$IFNDEF CPUI8086} and ToolKept(P) {$ENDIF}
      {and (P <> Lister)} then S.Put(P);
 end;
 

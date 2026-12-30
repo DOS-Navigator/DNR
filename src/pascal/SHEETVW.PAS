@@ -24,7 +24,7 @@ implementation
 uses
   { the views come last: both worlds have a TEvent and a TRect }
   SysUtils, dngfs, dngwin, dngtext, dngtool, dngmail, dngpdf, dngsheet, Objects, Advance, DnHelp, Drivers, Views, Dialogs, DnApp,
-  DnMessages, Commands, FlPanelX, DnPlat, DnUtil, TagMeta, MailView;
+  DnMessages, Commands, FlPanelX, DnPlat, DnUtil, TagMeta, ToolWin, MailView;
 
 const
   hsSheetGo = 157;
@@ -74,10 +74,13 @@ type
   end;
 
   PSheetDlg = ^TSheetDlg;
-  TSheetDlg = object(TDialog)
+  TSheetDlg = object(TToolWin)
     View: PSheetView;
-    constructor Init;
-    procedure GetEvent(var Event: TEvent); virtual;
+    procedure Make; virtual;
+    procedure Poll; virtual;
+    procedure Bye; virtual;
+    function  Doc: AnsiString; virtual;
+    procedure Again(const ADoc: AnsiString; APlace: LongInt); virtual;
   end;
 
 function T8(const En, Ru: ShortString): AnsiString;
@@ -92,28 +95,25 @@ end;
 
 { ---- the window ---- }
 
-constructor TSheetDlg.Init;
+procedure TSheetDlg.Make;
 var
   R: TRect;
   B: PScrollBar;
 begin
-  R.Assign(0, 0, Desktop^.Size.X, Desktop^.Size.Y);
-  inherited Init(R, '');
   R.Assign(Size.X - 2, 1, Size.X - 1, Size.Y - 2);
   B := New(PScrollBar, Init(R));
   Insert(B);
+  B^.GrowMode := gfGrowLoX or gfGrowHiX or gfGrowHiY;
   R.Assign(1, 1, Size.X - 2, Size.Y - 1);
   View := New(PSheetView, Init(R, B));
   Insert(View);
+  View^.GrowMode := gfGrowHiX or gfGrowHiY;
   View^.Select;
 end;
 
-procedure TSheetDlg.GetEvent(var Event: TEvent);
+procedure TSheetDlg.Poll;
 begin
-  inherited GetEvent(Event);
-  { Alt-X was answered with Yes: this window ends first, see Poll }
-  if (Event.What = evCommand) and (Event.Command = cmQuit) then begin Application^.EndModal(cmQuit); ClearEvent(Event) end;
-  if Event.What = evNothing then View^.Poll;
+  View^.Poll;
 end;
 
 constructor TSheetView.Init(var R: TRect; ABar: PScrollBar);
@@ -311,10 +311,10 @@ var
     else begin
       if Q^.Align = 'r' then Inc(X0, Len - N) else if Q^.Align = 'c' then Inc(X0, (Len - N) div 2);
       if X0 < NumW then begin T := Copy(T, 1 + AtCol(T, NumW - X0), MaxInt); X0 := NumW end;
-      S := ToDos(Copy(T, 1, 1000));
+      S := Cut(T, 250);
     end;
     Put(B, X0, W - X0, S, C2);
-    if Q^.Note and (X0 + Length(S) < W) then Put(B, X0 + Length(S), 1, '*', GetColor(7));
+    if Q^.Note and (X0 + StrCells(S) < W) then Put(B, X0 + StrCells(S), 1, '*', GetColor(7));
   end;
 
 begin
@@ -426,7 +426,7 @@ begin
     S := ' ' + Cut(Bk.S[I].Name, 22) + ' ';
     if I = Bk.Cur then Put(B, X, W - X, S, GetColor(6)) else Put(B, X, W - X, S, GetColor(5));
     SetLength(Tabs, Length(Tabs) + 1);
-    Tabs[High(Tabs)].N := I; Tabs[High(Tabs)].X := X; Tabs[High(Tabs)].W := Length(S);
+    Tabs[High(Tabs)].N := I; Tabs[High(Tabs)].X := X; Tabs[High(Tabs)].W := StrCells(S);
     Inc(X, Size_(I));
   end;
 end;
@@ -555,7 +555,7 @@ begin
     S := Cut(Bk.S[I].Name, 40);
     if Bk.S[I].Hidden then S := S + Tr(' (hidden)', ' (скрыт)');
     T := Many(Bk.S[I].Rows, 'row', 'rows', 'строк');
-    while Length(S) + Length(T) < 60 do S := S + ' ';
+    while StrCells(S) + Length(T) < 60 do S := S + ' ';
     Rows_[I] := S + T;
   end;
   U8Off;
@@ -569,7 +569,7 @@ begin
   W^.Button(Tr('Close', 'Закрыть'), cmCancel, bfNormal);
   W^.List^.Fill(Rows_, Bk.Cur);
   W^.List^.Select;
-  C := Exec_(W);
+  C := Desktop^.ExecView(W);
   I := W^.List^.Focused;
   W^.List^.Rows := nil;
   Dispose(W, Done);
@@ -728,7 +728,7 @@ begin
         U8On;
         K := KeyOf(E, M, Ch);
         { help and leaving dn belong to the program }
-        if (E.KeyCode = kbAltX) or (E.KeyCode = kbF1) or ((K = 0) and (Ch = '') and not KeyHalf) then begin U8Off; Exit end;
+        if (E.KeyCode = kbAltX) or (E.KeyCode = kbF1) or ((K = 0) and (Ch = '')) then begin U8Off; Exit end;
         ClearEvent(Event);
         if K <> 0 then Key(K, M);
         U8Off;
@@ -776,7 +776,6 @@ var
 begin
   if Pd = nil then Exit;
   U8On;
-  if Application^.EndState <> 0 then begin Leave; U8Off; Exit end;
   if Bk = nil then
   begin
     if Pd.Poll(What, Good, R) then
@@ -804,25 +803,56 @@ end;
 function CM_Sheet(AFP: Pointer; const Name: ShortString): Boolean;
 var
   W: PSheetDlg;
-  S, T: ShortString;
-  Opened: Boolean;
+  F: AnsiString;
 begin
+  Result := True;
+  U8On; F := FullPath(FromPanel(Name), ''); U8Off;
+  W := PSheetDlg(ToolWith(TypeOf(TSheetDlg), F));
+  if W <> nil then begin W^.Select; Exit end;
   W := New(PSheetDlg, Init);
-  U8On;
-  with W^.View^ do begin Pd := TPdfDoc.Create; Pd.Open(FullPath(FromPanel(Name), '')); T := ' ' + Cut(NameOf(Pd.Path), 60) + ' ' end;
-  U8Off;
-  DisposeStr(W^.Title);
-  W^.Title := NewStr(T);
-  Desktop^.ExecView(W);
-  U8On;
-  Opened := W^.View^.Bk <> nil;
-  S := ToDos(W^.View^.Problem);
-  U8Off;
-  Dispose(W, Done);
-  { its bytes can still be looked at }
-  Result := Opened or (S = '');
-  if S <> '' then
-    if Opened then Fail_(S) else Fail_(Tr('Shown as plain bytes: ', 'Показан как обычный файл: ') + S);
+  W^.Again(F, 0);
+  ShowTool(W, AFP);
 end;
 
+function TSheetDlg.Doc: AnsiString;
+begin
+  Result := '';
+  if View^.Pd <> nil then Result := View^.Pd.Path;
+end;
+
+procedure TSheetDlg.Again(const ADoc: AnsiString; APlace: LongInt);
+var
+  T: ShortString;
+begin
+  if not PdfHere or not Exists(ADoc) then begin Missing := True; Exit end;
+  U8On;
+  with View^ do begin Pd := TPdfDoc.Create; Pd.Open(ADoc); T := Cut(NameOf(Pd.Path), 60) end;
+  U8Off;
+  Named(T);
+end;
+
+procedure TSheetDlg.Bye;
+var
+  S, F: ShortString;
+begin
+  U8On;
+  S := ToDos(View^.Problem); F := ToPanel(Doc);
+  U8Off;
+  if S = '' then Exit;
+  if View^.Bk <> nil then begin Fail_(S); Exit end;
+  { its bytes can still be looked at }
+  Fail_(Tr('Shown as plain bytes: ', 'Показан как обычный файл: ') + S);
+  ShowPlain(F, False);
+end;
+
+const
+  RSheetDlg: TStreamRec = (
+    ObjType: 3391;
+    VmtLink: TypeOf(TSheetDlg);
+    Load:    @TSheetDlg.Load;
+    Store:   @TSheetDlg.Store
+  );
+
+initialization
+  RegisterType(RSheetDlg);
 end.

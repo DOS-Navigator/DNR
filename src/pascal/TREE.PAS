@@ -1751,7 +1751,7 @@ procedure TTreeView.Draw;
      I, J, K, CurPos, Idx: Integer;
      C: Char;
      S: String;
-     B: Array[0..511] of Word;
+     B: Array[0..511] of TCell;
      C1, C2, C3, C4, CC: Byte;
      P: PDirRec;
 begin

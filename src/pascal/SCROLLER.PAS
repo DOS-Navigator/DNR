@@ -136,7 +136,7 @@ CONST
 IMPLEMENTATION
 
 USES
-  Commands;
+  Commands, Advance;
 
 { TScroller }
 
@@ -354,13 +354,14 @@ begin
       MoveChar(B[CurCol], ' ', Color, ColWidth);
       if Item < Range then
       begin
-        Text := GetText(Item, ColWidth + Indent);
-        Text := Copy(Text,Indent,ColWidth);
+        Text := GetText(Item, 255);
+        if Indent > 1 then Delete(Text, 1, AtCell(Text, Indent - 1));
+        Text := CutCells(Text, ColWidth - 1);
         MoveStr(B[CurCol+1], Text, Color);
         if ShowMarkers then
         begin
-          WordRec(B[CurCol]).Lo := Byte(SpecialChars[SCOff]);
-          WordRec(B[CurCol+ColWidth-2]).Lo := Byte(SpecialChars[SCOff+1]);
+          CellRec(B[CurCol]).Lo := Byte(SpecialChars[SCOff]);
+          CellRec(B[CurCol+ColWidth-2]).Lo := Byte(SpecialChars[SCOff+1]);
         end;
       end;
       MoveChar(B[CurCol+ColWidth-1], #179, GetColor(5), 1);

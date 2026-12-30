@@ -631,11 +631,15 @@ end;
 function TProc.Read_(P: Pointer; Max, Ms: LongInt): LongInt;
 var
   N, G: DWORD;
+  I: Integer;
 begin
+  I := 0;
   repeat
     N := 0;
     if not PeekNamedPipe(HOut, nil, 0, nil, @N, nil) then Exit(-1);
     if (N > 0) or (Ms <= 0) then Break;
+    { a short answer is here before the shortest sleep of Windows is over }
+    if I < 300 then begin Inc(I); SysUtils.Sleep(0); Continue end;
     SysUtils.Sleep(1);
     Dec(Ms);
   until False;

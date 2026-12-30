@@ -859,17 +859,17 @@ begin
       then S := GetString( dlUpDir )
       else S := GetString( dlSubDir );
   MakeDate(DateMode, P^.Day, P^.Month, P^.Yr, P^.Hour, P^.Minute, S1);
-  MoveStr(TWordArray(B), P^.Name, C);
+  MoveStr(TCellArray(B), ShortName(P), C);
   if AFlags and psShowSize <> 0 then
    begin
-    MoveStr(TWordArray(B)[22-Length(S)+CountryInfo.TimeFmt], S, C);
+    MoveStr(TCellArray(B)[22-Length(S)+CountryInfo.TimeFmt], S, C);
     X := 23+CountryInfo.TimeFmt;
    end else X := 13;
   if AFlags and psShowPacked <> 0 then
    begin
     Inc(X, 11);
     if PosChar('<',S) = 0 then S := FStr(P^.PSize);
-    MoveStr(TWordArray(B)[X-Length(S)-1], S, C);
+    MoveStr(TCellArray(B)[X-Length(S)-1], S, C);
    end;
   if AFlags and psShowRatio <> 0 then
    begin
@@ -880,16 +880,16 @@ begin
                       else S := '100';
       S := PredSpace(S, 3);
      end else S := '';
-    MoveStr(TWordArray(B)[X-Length(S)-1], S, C);
+    MoveStr(TCellArray(B)[X-Length(S)-1], S, C);
    end;
   if AFlags and psShowDate <> 0 then
    begin
-    MoveStr(TWordArray(B)[X], Copy(S1,1,8), C);
+    MoveStr(TCellArray(B)[X], Copy(S1,1,8), C);
     Inc(X, 9);
    end;
   if AFlags and psShowTime <> 0 then
    begin
-    MoveStr(TWordArray(B)[X], Copy(S1,10,6), C);
+    MoveStr(TCellArray(B)[X], Copy(S1,10,6), C);
     Inc(X, 7+CountryInfo.TimeFmt);
    end;
 end;
@@ -901,30 +901,30 @@ begin
   C := C and $0FFF;
   if AFlags and psShowSize <> 0 then
    begin
-    TWordArray(B)[22+CountryInfo.TimeFmt] := (TWordArray(B)[23] and $F000) or C;
+    TCellArray(B)[22+CountryInfo.TimeFmt] := (TCellArray(B)[23] and $F000) or C;
     X := 23+CountryInfo.TimeFmt
    end else X := 13;
   if AFlags and psShowPacked <> 0 then
    begin
-    TWordArray(B)[X+10] := (TWordArray(B)[X+10] and $F000) or C;
+    TCellArray(B)[X+10] := (TCellArray(B)[X+10] and $F000) or C;
     Inc(X, 11);
    end;
   if AFlags and psShowRatio <> 0 then
    begin
-    TWordArray(B)[X+3] := (TWordArray(B)[X+3] and $F000) or C;
+    TCellArray(B)[X+3] := (TCellArray(B)[X+3] and $F000) or C;
     Inc(X, 4);
    end;
   if AFlags and psShowDate <> 0 then
    begin
-    TWordArray(B)[X+8] := (TWordArray(B)[X+8] and $F000) or C;
+    TCellArray(B)[X+8] := (TCellArray(B)[X+8] and $F000) or C;
     Inc(X, 9);
    end;
   if AFlags and psShowTime <> 0 then
    begin
-    TWordArray(B)[X+6-CountryInfo.TimeFmt] := (TWordArray(B)[X+5] and $F000) or C;
+    TCellArray(B)[X+6-CountryInfo.TimeFmt] := (TCellArray(B)[X+5] and $F000) or C;
     Inc(X, 7 - CountryInfo.TimeFmt);
    end;
-  TWordArray(B)[12] := (TWordArray(B)[12] and $F000) or C;
+  TCellArray(B)[12] := (TCellArray(B)[12] and $F000) or C;
 end;
 
 {procedure TArcDrive.GetDown;
@@ -944,8 +944,8 @@ begin
                              else S := GetString( dlSubDir );
     MakeDate(DateMode, FR.Day, FR.Month, FR.Year, FR.Hour, FR.Min, S1);
     MoveStr(B, FR.Name, C);
-    MoveStr(TWordArray(B)[23-Length(S)],S , C);
-    MoveStr(TWordArray(B)[14],S+' '+S1, C);
+    MoveStr(TCellArray(B)[23-Length(S)],S , C);
+    MoveStr(TCellArray(B)[14],S+' '+S1, C);
 end;}
 
 function TArcDrive.GetRealName;

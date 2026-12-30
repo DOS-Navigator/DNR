@@ -211,7 +211,7 @@ end;
 
 function CodePaint(H: Pointer; var B; Line: LongInt; X, Width: Integer; const Look: TCodeLook): Boolean;
 var
-  Cell: array[0..9999] of Word absolute B;
+  Cell: array[0..9999] of LongWord absolute B;
   S: TSpans;
   I, J: Integer;
 begin
@@ -219,7 +219,7 @@ begin
   if not Result then Exit;
   for I := 0 to High(S) do
     for J := S[I].P - 1 - X to S[I].P + S[I].L - 2 - X do
-      if (J >= 0) and (J < Width) then Cell[J] := Cell[J] and $FF or Look[Ord(S[I].T)] shl 8;
+      if (J >= 0) and (J < Width) then Cell[J] := Cell[J] and $FFFF00FF or Look[Ord(S[I].T)] shl 8;
 end;
 
 procedure CodeIdle;
@@ -385,7 +385,7 @@ begin
   W^.Typed := '';
   W^.Show_(Now_);
   W^.Line^.Select;
-  if Exec_(W) = tcGoto then
+  if Desktop^.ExecView(W) = tcGoto then
   begin
     I := W^.List^.Focused;
     if (I >= 0) and (I < W^.List^.Range) then Result := T.Code.List[W^.Which[I]].Line;

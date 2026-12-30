@@ -76,6 +76,7 @@ TYPE
    TotalInfo, FreeSpace: String[50];
    PanelFlags, ShowFlags: Word;
    SearchX: Integer;
+     SearchLong: String;                { typed for a name that has letters beyond ASCII }
    LastDriveFlags: Word;
    Drive: PDrive;
    ForceReading: Boolean;
@@ -1600,6 +1601,7 @@ begin
              end;
   evKeyDown: _CheckKB;
   evBroadcast: case Event.Command of
+                 cmPanelHere: if Event.InfoPtr = @Self then CE;
                  cmGetCurrentPosFiles: _GetCurrentPosFiles;
                  cmFindForced: if ForceReading then _FindForced;
                  cmInsertDrive: InsertDrive;

@@ -253,8 +253,8 @@ begin
        end;
     end;
   MoveCStr(B, S, GetColor($0301));
-  WordRec(B[0]).Hi := GetColor(2);
-  WordRec(B[Size.X-1]).Hi := GetColor(2);
+  CellRec(B[0]).Hi := GetColor(2);
+  CellRec(B[Size.X-1]).Hi := GetColor(2);
   WriteLine(0,0,Size.X,1,B);
 end;
 
@@ -337,8 +337,8 @@ end;
 
 var Idx, CurPos, I, J: Integer;
     C, C1, C2, C3, C4, C5, C6, C7: Byte;
-    B: Array[0..300] of Word;
-    B1: Array[0..200] of record C: Char; A: Byte; end absolute B;
+    B: Array[0..300] of TCell;
+    B1: Array[0..200] of record C: Char; A: Byte{$IFNDEF CPUI8086}; Ext: Word{$ENDIF} end absolute B;
 
 procedure TFilePanel.GetFull;
 begin
@@ -355,7 +355,7 @@ begin
  J := CStrLen(S);
  While I < Size.X do
   begin
-   MoveCStr(TWordArray(B)[I], S, C);
+   MoveCStr(TCellArray(B)[I], S, C);
    Inc(I, J);
   end;
 end;
@@ -540,13 +540,8 @@ asm
       end
 {$ELSE}
       begin
-        for _k := 1 to 12 do
-        begin
-          if _k <= Length(P^.Name) then
-            B[JJ + _k - 1] := (Word(C) shl 8) or Ord(P^.Name[_k])
-          else
-            B[JJ + _k - 1] := (Word(C) shl 8) or Ord(' ');
-        end;
+        MoveChar(B[JJ], ' ', C, 12);
+        MoveStr(B[JJ], ShortName(P), C);
       end
 {$ENDIF} else begin
         MoveChar(B[JJ], ' ', C, LineLength);
@@ -554,12 +549,12 @@ asm
       end;
       {
       if P^.Attr and Hidden <> 0 then
-         if P^.Attr and SysFile = 0 then WordRec(B[JJ+8]).Lo := Byte( '±' )
-                                    else WordRec(B[JJ+8]).Lo := Byte( '²' );
+         if P^.Attr and SysFile = 0 then CellRec(B[JJ+8]).Lo := Byte( '±' )
+                                    else CellRec(B[JJ+8]).Lo := Byte( '²' );
       }
       if (FMSetup.Show and fmsTagChar <> 0) and P^.Selected then begin
-        WordRec(B[JJ+8]).Lo := Byte( TagC );
-        PB := @WordRec(B[JJ+8]).Hi;
+        CellRec(B[JJ+8]).Lo := Byte( TagC );
+        PB := @CellRec(B[JJ+8]).Hi;
         If ( PB^ shr 4 ) <> ( CC and $0F )
           then PB^ := ( PB^ and $F0 ) + ( CC and $0F );
       end
@@ -655,7 +650,7 @@ begin
  if (FMSetup.Show and fmsColumnTitles <> 0) then
   begin
     DrawTop(B);
-    if WordRec(B[Size.X - 1]).Lo = 179 then WordRec(B[Size.X - 1]).Lo := 32;
+    if CellRec(B[Size.X - 1]).Lo = 179 then CellRec(B[Size.X - 1]).Lo := 32;
     WriteLine(0, 0, Size.X, 1, B[DeltaX]);
   end;
  for I := Byte(FMSetup.Show and fmsColumnTitles <> 0) to Size.Y - 1 do
@@ -795,8 +790,8 @@ end;
 
 procedure TInfoView.Draw;
  label 1;
- var B: Array [0..600] of Word;
-     B1: Array[0..127] of record C: Char; A: Byte; end absolute B;
+ var B: Array[0..600] of TCell;
+     B1: Array[0..127] of record C: Char; A: Byte{$IFNDEF CPUI8086}; Ext: Word{$ENDIF} end absolute B;
      I: Integer;
      C1, C2, C3: Word;
      PF, PPF: PFileRec;
@@ -982,26 +977,28 @@ end;
 procedure TTopView.Draw;
  var C: Word;
      B: TDrawBuffer;
-     I: Integer;
+     I, H: Integer;
      S: String;
      R: TRect;
 begin
  C := GetColor(1); if not Panel^.GetState(sfSelected) then C := GetColor(2);
  MoveChar(B, ' ', C, Size.X); S := Panel^.DirectoryName;
- if Length(S) > Panel^.Size.X - 10  then
+ if StrCells(S) > Panel^.Size.X - 10  then
   begin
-   Delete(S, PosChar(':', S) + 2, Length(S) - Panel^.Size.X + 13);
-   Insert('...', S, PosChar(':', S) + 2);
+   H := PosChar(':', S) + 1; I := H;
+   while (I < Length(S)) and (StrCells(S) - CellsTo(S, I) + H + 13 > Panel^.Size.X) do I := NextAt(S, I);
+   Delete(S, H + 1, I - H);
+   Insert('...', S, H + 1);
   end;
- if Length(S) + 2 <> Size.X then
-  if Length(S) < Panel^.Size.X - 2 then
+ if StrCells(S) + 2 <> Size.X then
+  if StrCells(S) < Panel^.Size.X - 2 then
   begin
    R.A := Panel^.Origin; R.B.Y := R.A.Y; Dec(R.A.Y);
-   Inc(R.A.X, (Panel^.Size.X - Length(S) - 2) div 2);
-   R.B.X := R.A.X + Length(S) + 2;
+   Inc(R.A.X, (Panel^.Size.X - StrCells(S) - 2) div 2);
+   R.B.X := R.A.X + StrCells(S) + 2;
    Locate(R); Exit;
   end else GrowTo(0, 1);
- if Length(S) > Size.X then I := 0 else I := (Size.X - Length(S)) div 2;
+ if StrCells(S) > Size.X then I := 0 else I := (Size.X - StrCells(S)) div 2;
  MoveStr(B[I], S, C);
  WriteLine(0, 0, Size.X, Size.Y, B);
 end;
@@ -1083,7 +1080,7 @@ begin
 end;
 
 procedure TSeparator.Draw;
- var B: Array[0..128] of record C: Char; B: Byte; end;
+ var B: Array[0..128] of record C: Char; B: Byte{$IFNDEF CPUI8086}; Ext: Word{$ENDIF} end;
      C: Word;
      Ch: Char;
 begin
@@ -1146,6 +1143,16 @@ var
   if InfoView <> nil then InfoView^.DrawView;
  end;
 
+ { What was typed is the beginning of this name }
+ function Suits(At: Integer): Boolean;
+ var
+   P: PFileRec;
+ begin
+   P := Files^.At(At);
+   if SearchLong = '' then Suits := InMask(P^.Name, SearchMask)
+   else Suits := UpText(Copy(FileRecName(P), 1, Length(SearchLong))) = UpText(SearchLong);
+ end;
+
  procedure MaskSearch(B: Byte);
  {
  var I, J: Integer;
@@ -1167,14 +1174,14 @@ var
  begin
    I := CurPos + B; If I >= Files^.Count then I := 0;
    repeat
-     If InMask( PFileRec( Files^.At( I ))^.Name, SearchMask ) then begin
+     If Suits( I ) then begin
        ScrollBar^.SetValue( I );
-       If SearchX = 8 then Inc( SearchX );
+       If (SearchX = 8) and (SearchLong = '') then Inc( SearchX );
        Exit;
      end;
      Inc( I ); If I >= Files^.Count then I := 0;
    until I = CurPos;
-   If not InMask( PFileRec( Files^.At( CurPos ))^.Name, SearchMask )
+   If not Suits( CurPos )
      then Message( @Self, evKeyDown, kbBack, NIL );
  end;
 
@@ -1312,7 +1319,7 @@ begin
                            and (InterfaceData.Options and ouiHideCmdLine <> 0))) then
                begin
                 CtrlWas := Off;
-                SearchMask := '????????.???';
+                SearchMask := '????????.???'; SearchLong := '';
                 QuickSearch := not QuickSearch;
                 SearchX := 0;
                 if (Event.CharCode >= #33) and (Event.CharCode <= #254) then
@@ -1328,6 +1335,7 @@ begin
                       ShiftState := ShiftState and kbCapsState;
                     end else ShiftState := ShiftState and $FC;
                    SearchMask[1] := Event.CharCode;
+                   if Length(TypedText(Event)) > 1 then SearchLong := TypedText(Event);
                    SearchX := 1;
                    if QuickSearch then
                     begin
@@ -1347,7 +1355,23 @@ begin
                     CtrlWas := Off;
                     if (Event.KeyCode = kbGrayPlus) or (Event.KeyCode = kbGrayMinus) or
                        (Event.KeyCode = kbGrayAst) or (Event.KeyCode = kbIns) then Goto GotoKb;
-                    case Event.CharCode of
+                    if (SearchLong <> '') and (Event.CharCode = #8) then
+                     begin
+                      SearchLong := Copy(SearchLong, 1, PrevAt(SearchLong, Length(SearchLong)));
+                      SearchX := Min(StrCells(SearchLong), 12);
+                      if SearchLong = '' then SearchMask := '????????.???';
+                     end
+                    else if (Event.CharCode > ' ') and (Event.CharCode <> '') and
+                       ((SearchLong <> '') or (Length(TypedText(Event)) > 1)) then
+                     begin
+                      if SearchLong = '' then
+                       for I := 1 to SearchX do
+                        if (I <> 9) and (SearchMask[I] <> '?') then SearchLong := SearchLong + SearchMask[I];
+                      SearchLong := SearchLong + TypedText(Event);
+                      SearchX := Min(StrCells(SearchLong), 12);
+                      MaskSearch(0);
+                     end
+                    else case Event.CharCode of
                      #27: begin QuickSearch := Off; CED; Exit end;
                      #8: If SearchX > 0 then repeat
                            If SearchX = 9 then Dec( SearchX );

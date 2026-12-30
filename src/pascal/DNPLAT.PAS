@@ -41,36 +41,69 @@ type
     X, Y: Integer;
   end;
 
-  PPlatWordArray = ^TPlatWordArray;
-  TPlatWordArray = array[0..65535] of Word;
+  PPlatCells = ^TPlatCells;
+  TPlatCells = array[0..$FFFFFF] of LongWord;      { as TCell in OBJECTS.PAS }
 
 var
   PlatUseCP866: Boolean = False;
-  { A terminal of Unix types UTF-8, byte by byte. When this is set a letter comes as
-    one key instead, in the code page of the screen, or as ? if it is not there.
-    The console of Windows always does that. }
-  PlatKeysToPage: Boolean = False;
+  { A key gives one byte in the code page of the screen, or ? if the letter is not there. For the
+    parts that know more than that, PlatLetter is what was really typed when that was beyond ASCII,
+    and 0 with every other key. PlatLetterKey is the code that this key has got }
+  PlatLetter: LongWord = 0;
+  PlatLetterKey: Word = 0;
+  PlatKeyShift: Byte = 0;               { what was held with the last key; PlatGetShiftState is about now }
 
 const
+  PlatWheel = $110001;                  { PlatLetter, when an arrow key was the wheel of the mouse }
   PlatPicAttr = $07;
+  PlatNoColour = $FFFFFFFF;             { those of the cell }
+  platBold = 1; platDim = 2; platItalic = 4; platUnder = 8; platStrike = 16;
+
+var
+  PlatLooksLost: Boolean = False;       { there were too many: forget them all, and draw everything again }
+
+{ A number for Ext of a cell: this character, with marks, and these colours, $RRGGBB. Wide: it takes
+  two cells, and the second one has the next number. 0: there is no more room, see PlatLooksLost }
+function  PlatLook(const Text: ShortString; Fg, Bg: LongWord; Style: Byte; Wide: Boolean): Word;
+procedure PlatForgetLooks;
+function  PlatLooksFull: Boolean;
+{ Bytes from 128 on at the beginning of P are UTF-8, and not of the code page. Bytes: how many }
+function  PlatIsUtf8(P: PChar; Len: LongInt; out Bytes: LongInt): Boolean;
+function  PlatPutUtf8(D: PPlatCells; P: PChar; Len, Room: LongInt; Attr: Byte): LongInt;
+{ Cells of a character: 0, 1 or 2 }
+function  PlatWidth(Cp: LongWord): Integer;
+{ The character of the code page that is this one, or #0 }
+function  PlatToPage(Cp: LongWord): Char;
+function  PlatUtf8(Cp: LongWord): ShortString;
+{ The capital of a Latin, Greek or Cyrillic letter, and anything else as it is }
+function  PlatUpper(Cp: LongWord): LongWord;
+function  PlatLower(Cp: LongWord): LongWord;
+{ The character at P: how many bytes, 0 when it is not UTF-8 }
+function  PlatChar(P: PChar; Left: LongInt; out Cp: LongWord): Integer;
 
 { Video / Screen }
 procedure PlatInitVideo(var W, H: Word);
 procedure PlatDoneVideo;
 procedure PlatGetScreenSize(var W, H: Word);
-procedure PlatFlushScreen(Buf: PPlatWordArray; W, H: Word;
+procedure PlatFlushScreen(Buf: PPlatCells; W, H: Word;
                           CurX, CurY: Integer; CurLines: Word;
                           ForceFull: Boolean);
 function  PlatCheckResize(var NewW, NewH: Word): Boolean;
 procedure PlatClearNativeScreen;
 
-{ A picture over some cells of the screen. Each has two pixels, one above the other. It is seen
-  where the character in the cell is #0, so that windows and menus stand before it; where the
-  colour is not PlatPicAttr there is a shadow. Pix: W x 2H of $RRGGBB, which have to stay until
-  the next call. nil: there is no picture any more }
-procedure PlatSetPicture(X, Y, W, H: Integer; Pix: Pointer);
+{ A picture of W x H cells. Each has two pixels, one above the other. The answer is a number for
+  Ext of its first cell; the others follow, row by row, and 0 means that there is no room. The
+  cells can stand anywhere, as those of a window that moves do; where the colour is not
+  PlatPicAttr there is a shadow. Pix: W x 2H of $RRGGBB, which have to stay until the next call.
+  Id is 0 before the first one }
+function  PlatPicture(var Id: Integer; W, H: Integer; Pix: Pointer): Word;
+procedure PlatPictureEnd(var Id: Integer);
 { How many colours a picture can have: 16, 256 or 16777216 }
 function  PlatColours: LongInt;
+
+{ Where the settings go: this folder, that of the program, when files can be written there, and
+  otherwise the one that the system has for settings. Both end with a slash }
+function  PlatSettingsDir(const Dir: ShortString): ShortString;
 
 { Events (separate key & mouse queues - never drops events) }
 procedure PlatInitEvents;
@@ -78,6 +111,7 @@ procedure PlatDoneEvents;
 function  PlatPollKey(var KeyCode: Word; var Shift: Byte): Boolean;
 { Puts back a key, ahead of those still waiting. Return the last one read first. }
 procedure PlatReturnKey(KeyCode: Word; Shift: Byte);
+procedure PlatReturnLetter(Letter: LongWord);
 function  PlatKeyPressed: Boolean;
 function  PlatPollMouse(var Ev: TPlatMouseEv): Boolean;
 function  PlatGetShiftState: Byte;
@@ -210,6 +244,7 @@ type
   TQueuedKey = record
     KeyCode: Word;
     Shift: Byte;
+    Letter: LongWord;                   { when it is one beyond ASCII }
   end;
 
 var
@@ -226,7 +261,7 @@ var
   CurMouseX, CurMouseY: Integer;
   CurShiftState: Byte;
 
-  ShadowBuf: PPlatWordArray;
+  ShadowBuf: PPlatCells;
   ShadowCells: LongInt;
   ShadowW, ShadowH: Word;
   ShadowCurX, ShadowCurY: Integer;
@@ -244,9 +279,20 @@ begin
   begin
     KeyQ[KeyTail].KeyCode := KeyCode;
     KeyQ[KeyTail].Shift := Shift;
+    KeyQ[KeyTail].Letter := 0;
     KeyTail := (KeyTail + 1) mod EventQueueCap;
     Inc(KeyCount);
   end;
+end;
+
+{ The wheel: arrow keys for the parts that know nothing else }
+procedure EnqueueWheel(Up: Boolean);
+var
+  N: Integer;
+begin
+  N := KeyCount;
+  if Up then EnqueueKey($4800, 0) else EnqueueKey($5000, 0);
+  if KeyCount > N then KeyQ[(KeyTail + EventQueueCap - 1) mod EventQueueCap].Letter := PlatWheel;
 end;
 
 procedure PlatReturnKey(KeyCode: Word; Shift: Byte);
@@ -255,7 +301,59 @@ begin
   KeyHead := (KeyHead + EventQueueCap - 1) mod EventQueueCap;
   KeyQ[KeyHead].KeyCode := KeyCode;
   KeyQ[KeyHead].Shift := Shift;
+  KeyQ[KeyHead].Letter := 0;
+  if (PlatLetter <> 0) and (KeyCode = PlatLetterKey) then KeyQ[KeyHead].Letter := PlatLetter;
   Inc(KeyCount);
+end;
+
+procedure PlatReturnLetter(Letter: LongWord);
+begin
+  PlatReturnKey(Ord('?'), 0);
+  if KeyCount > 0 then KeyQ[KeyHead].Letter := Letter;
+end;
+
+{ Takes the next key out of the queue. A terminal of Unix sends a letter as the bytes of UTF-8,
+  and they may come in parts }
+function NextKey(var KeyCode: Word; var Shift: Byte): Boolean;
+var
+  U: LongWord;
+  N: Integer;
+begin
+  PlatLetter := 0;
+  NextKey := KeyCount > 0;
+  if KeyCount = 0 then
+  begin
+    KeyCode := 0;
+    Shift := CurShiftState;
+    Exit;
+  end;
+  KeyCode := KeyQ[KeyHead].KeyCode;
+  Shift := KeyQ[KeyHead].Shift;
+    PlatKeyShift := Shift;
+  U := KeyQ[KeyHead].Letter;
+  KeyHead := (KeyHead + 1) mod EventQueueCap;
+  Dec(KeyCount);
+  if (U = 0) and (KeyCode >= $C2) and (KeyCode <= $F4) then
+  begin
+    if KeyCode >= $F0 then begin N := 3; U := KeyCode and 7 end
+    else if KeyCode >= $E0 then begin N := 2; U := KeyCode and 15 end
+    else begin N := 1; U := KeyCode and 31 end;
+    while N > 0 do
+    begin
+      if KeyCount = 0 then PlatWaitEvent(25);
+      if not PlatKeyPressed or (KeyQ[KeyHead].KeyCode < $80) or (KeyQ[KeyHead].KeyCode > $BF) then Break;
+      U := U shl 6 or KeyQ[KeyHead].KeyCode and $3F;
+      KeyHead := (KeyHead + 1) mod EventQueueCap;
+      Dec(KeyCount);
+      Dec(N);
+    end;
+    if N > 0 then U := $FFFD;
+  end;
+  if U = 0 then Exit;
+  KeyCode := Ord(PlatToPage(U));
+  if KeyCode = 0 then KeyCode := Ord('?');
+  PlatLetter := U;
+  PlatLetterKey := KeyCode;
 end;
 
 procedure EnqueueMouse(What: Word; Buttons: Byte; Dbl: Boolean; X, Y: Integer);
@@ -279,12 +377,12 @@ begin
   Need := LongInt(W) * LongInt(H);
   if (ShadowBuf = nil) or (ShadowCells <> Need) or (ShadowW <> W) or (ShadowH <> H) then
   begin
-    if ShadowBuf <> nil then FreeMem(ShadowBuf, ShadowCells * SizeOf(Word));
+    if ShadowBuf <> nil then FreeMem(ShadowBuf, ShadowCells * SizeOf(LongWord));
     ShadowCells := Need;
     if Need > 0 then
     begin
-      GetMem(ShadowBuf, Need * SizeOf(Word));
-      FillChar(ShadowBuf^, Need * SizeOf(Word), $FF); { Force initial draw }
+      GetMem(ShadowBuf, Need * SizeOf(LongWord));
+      FillChar(ShadowBuf^, Need * SizeOf(LongWord), $FF); { Force initial draw }
     end
     else
       ShadowBuf := nil;
@@ -313,19 +411,21 @@ const
   { which of 16 neighbours gets the next colour first }
   Order: array[0..3, 0..3] of ShortInt = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5));
 
+type
+  TOnePic = record
+    First, W, H: LongInt;                { the numbers of its cells, W = 0: nothing }
+    Pix: PPicPix;
+  end;
+
+const
+  FewLooks = 4096;                       { pictures leave this much to the letters }
+
 var
-  PicX, PicY, PicW, PicH: Integer;
-  PicPix: PPicPix = nil;
+  AllPics: array[1..12] of TOnePic;
+  PicsOpen: Integer = 0;
   PicFresh: Boolean = False;            { it has changed since the screen was written }
   PicSeen: PPicCells = nil;              { what is on the screen; nil until the first picture }
   PicCells: LongInt = 0;
-
-procedure PlatSetPicture(X, Y, W, H: Integer; Pix: Pointer);
-begin
-  PicX := X; PicY := Y; PicW := W; PicH := H;
-  PicPix := Pix;
-  PicFresh := True;
-end;
 
 function Close16(R, G, B: Integer): LongWord;
 var
@@ -390,25 +490,115 @@ begin
   Result := Close16(In_(R + D), In_(G + D), In_(B + D));
 end;
 
-{ What belongs in cell Idx of a screen W wide; False: its character }
-function PicHere(Idx, W: LongInt; Cell: Word; out Q: TPicCell): Boolean;
+{ The picture that this cell is part of, or 0 }
+function PicOf(Cell: LongWord): Integer;
 var
+  I: Integer;
+begin
+  Result := 0;
+  Cell := Cell shr 16;
+  if (PicsOpen = 0) or (Cell = 0) then Exit;
+  for I := 1 to High(AllPics) do
+    if AllPics[I].W > 0 then
+      if (LongInt(Cell) >= AllPics[I].First) and (LongInt(Cell) < AllPics[I].First + AllPics[I].W * AllPics[I].H) then Exit(I);
+end;
+
+{ What belongs in this cell; False: its character }
+function PicHere(Cell: LongWord; out Q: TPicCell): Boolean;
+var
+  I: Integer;
   X, Y, N: LongInt;
 begin
   Q.Up := NoPic; Q.Low := NoPic;
-  if (PicPix = nil) or (Lo(Cell) <> 0) then Exit(False);
-  X := Idx mod W - PicX; Y := Idx div W - PicY;
-  if (X < 0) or (Y < 0) or (X >= PicW) or (Y >= PicH) then Exit(False);
-  N := Y * 2 * PicW + X;
-  Q.Up := PicTone(PicPix^[N], Hi(Cell) <> PlatPicAttr, X, Y * 2);
-  Q.Low := PicTone(PicPix^[N + PicW], Hi(Cell) <> PlatPicAttr, X, Y * 2 + 1);
+  Result := False;
+  I := PicOf(Cell);
+  if I = 0 then Exit;
+  with AllPics[I] do
+  begin
+    N := LongInt(Cell shr 16) - First;
+    X := N mod W; Y := N div W;
+    N := Y * 2 * W + X;
+    Q.Up := PicTone(Pix^[N], Byte(Cell shr 8) <> PlatPicAttr, X, Y * 2);
+    Q.Low := PicTone(Pix^[N + W], Byte(Cell shr 8) <> PlatPicAttr, X, Y * 2 + 1);
+  end;
   Result := True;
 end;
 
-{ Before a screen of Need cells is written. False: there is no picture, and never was one }
+{$I DNLOOK.INC}
+
+procedure PicRoom;
+var
+  I: Integer;
+begin
+  PicsOpen := 0;
+  MostLooks := UsualLooks;
+  for I := 1 to High(AllPics) do
+    if AllPics[I].W > 0 then
+    begin
+      Inc(PicsOpen);
+      if AllPics[I].First - 2 < MostLooks then MostLooks := AllPics[I].First - 2;
+    end;
+  { letters have some of the numbers that a picture has got now }
+  if LookCount > MostLooks + 1 then begin PlatLooksLost := True; LookedLast := -10000 end;
+  PicFresh := True;
+end;
+
+function PlatPicture(var Id: Integer; W, H: Integer; Pix: Pointer): Word;
+var
+  I, Last: LongInt;
+  Free_: Boolean;
+begin
+  PlatPicture := 0;
+  if (W <= 0) or (H <= 0) or (Pix = nil) or (W * H > 65535 - FewLooks) then begin PlatPictureEnd(Id); Exit end;
+  { no with here: a picture has a W, an H and a Pix as well }
+  if Id > 0 then
+    if AllPics[Id].W * AllPics[Id].H = W * H then
+    begin
+      AllPics[Id].W := W; AllPics[Id].H := H; AllPics[Id].Pix := PPicPix(Pix);
+      PicFresh := True;
+      Exit(AllPics[Id].First);
+    end
+    else AllPics[Id].W := 0;
+  if Id = 0 then
+    for I := 1 to High(AllPics) do if AllPics[I].W = 0 then begin Id := I; Break end;
+  if Id = 0 then Exit;
+  { from the end, below what others have }
+  Last := 65535;
+  repeat
+    Free_ := True;
+    for I := 1 to High(AllPics) do
+      if (AllPics[I].W > 0) and (AllPics[I].First <= Last) and (AllPics[I].First + AllPics[I].W * AllPics[I].H > Last - W * H + 1) then
+      begin
+        Last := AllPics[I].First - 1;
+        Free_ := False;
+      end;
+  until Free_;
+  if Last - W * H + 1 < FewLooks then begin Id := 0; PicRoom; Exit end;
+  AllPics[Id].First := Last - W * H + 1; AllPics[Id].Pix := PPicPix(Pix);
+  AllPics[Id].W := W; AllPics[Id].H := H;
+  PicRoom;
+  PlatPicture := AllPics[Id].First;
+end;
+
+procedure PlatPictureEnd(var Id: Integer);
+begin
+  if Id = 0 then Exit;
+  AllPics[Id].W := 0; AllPics[Id].Pix := nil;
+  Id := 0;
+  PicRoom;
+end;
+
+function PlatChar(P: PChar; Left: LongInt; out Cp: LongWord): Integer;
+var
+  Cut: Boolean;
+begin
+  PlatChar := OneChar(PByte(P), Left, Cp, Cut);
+end;
+
+{ Before a screen of Need cells is written. False: there is nothing but characters of a PC, and never was }
 function PicReady(Need: LongInt): Boolean;
 begin
-  if PicPix = nil then if PicSeen = nil then Exit(False);
+  if (PicsOpen = 0) and (LookCount = 1) then if PicSeen = nil then Exit(False);
   if (PicSeen = nil) or (PicCells <> Need) then
   begin
     if PicSeen <> nil then FreeMem(PicSeen);
@@ -476,6 +666,35 @@ begin
     else if IsCtrl then MakeFKey := Word($89 + Num - 11) shl 8
     else if IsShift then MakeFKey := Word($87 + Num - 11) shl 8
     else MakeFKey := Word($85 + Num - 11) shl 8;
+  end;
+end;
+
+{ Text of dn, where every run of letters is UTF-8 or of the code page }
+function MixedToWide(const S: AnsiString): UnicodeString;
+var
+  I, J, N, K: LongInt;
+  Cp: LongWord;
+begin
+  MixedToWide := '';
+  I := 1;
+  while I <= Length(S) do
+  begin
+    if S[I] < #128 then begin MixedToWide := MixedToWide + WideChar(S[I]); Inc(I); Continue end;
+    if PlatIsUtf8(@S[I], Length(S) - I + 1, N) then
+    begin
+      J := I;
+      while J < I + N do
+      begin
+        K := PlatChar(@S[J], I + N - J, Cp);
+        if K = 0 then Break;
+        if Cp < $10000 then MixedToWide := MixedToWide + WideChar(Cp)
+        else MixedToWide := MixedToWide + WideChar($D800 + (Cp - $10000) shr 10) + WideChar($DC00 + (Cp - $10000) and 1023);
+        Inc(J, K);
+      end;
+    end
+    else
+      for J := I to I + N - 1 do MixedToWide := MixedToWide + DosByteToWideChar(Ord(S[J]));
+    Inc(I, N);
   end;
 end;
 
@@ -650,7 +869,7 @@ begin
   end;
   if ShadowBuf <> nil then
   begin
-    FreeMem(ShadowBuf, ShadowCells * SizeOf(Word));
+    FreeMem(ShadowBuf, ShadowCells * SizeOf(LongWord));
     ShadowBuf := nil;
     ShadowCells := 0;
   end;
@@ -676,7 +895,7 @@ begin
   end;
 end;
 
-procedure PlatFlushScreen(Buf: PPlatWordArray; W, H: Word;
+procedure PlatFlushScreen(Buf: PPlatCells; W, H: Word;
                           CurX, CurY: Integer; CurLines: Word;
                           ForceFull: Boolean);
 var
@@ -685,7 +904,7 @@ var
   Need, Row, Col, Idx: LongInt;
   MinRow, MaxRow, DirtyRows: Integer;
   RowDirty: Boolean;
-  Cell: Word;
+  Cell: LongWord;
   POut: PWinCharInfoW;
   BufSize, BufCoord: COORD;
   WriteRect: SMALL_RECT;
@@ -710,17 +929,27 @@ var
   var
     From, N: Integer;
     Mode, Done_: DWORD;
-    Fresh: Boolean;
+    Fresh, Alone: Boolean;
     Seq: AnsiString;
     Wide: UnicodeString;
     Last: TPicCell;
 
     function Changed: Boolean;
     begin
-      Cell := Buf^[Idx + Col];
+      Cell := CellHere(Buf, Idx + Col, W);
       if not PicFresh and not ForceFull and (Cell = ShadowBuf^[Idx + Col]) then Exit(False);
-      Fresh := PicHere(Idx + Col, W, Cell, Q);
+      if HasLook(Cell) and (Looks[Cell shr 16].Part = 2) then
+      begin
+        { it came with its left half }
+        ShadowBuf^[Idx + Col] := Cell;
+        PicSeen^[Idx + Col].Up := NoPic; PicSeen^[Idx + Col].Low := NoPic;
+        Exit(False);
+      end;
+      Fresh := PicHere(Cell, Q);
       Changed := ForceFull or (Cell <> ShadowBuf^[Idx + Col]) or (Q.Up <> PicSeen^[Idx + Col].Up) or (Q.Low <> PicSeen^[Idx + Col].Low);
+      if HasLook(Cell) then
+        with Looks[Cell shr 16] do
+          Fresh := (Fg <> PlatNoColour) or (Bg <> PlatNoColour) or (Style <> 0) or LookOdd(Cell) or (Length(Text) > 3);
       if Fresh and (PlatColours = 16) then Fresh := False;
     end;
 
@@ -771,8 +1000,13 @@ var
               POut^.Attributes := Q.Up or Q.Low shl 4;
             end
             else begin
-              POut^.UnicodeChar := DosByteToWideChar(Lo(Cell));
-              POut^.Attributes := Hi(Cell);
+              POut^.UnicodeChar := DosByteToWideChar(Byte(Cell));
+              if HasLook(Cell) then
+              begin
+                Wide := UTF8Decode(Looks[Cell shr 16].Text);
+                if (Length(Wide) = 1) and (Looks[Cell shr 16].Part = 0) then POut^.UnicodeChar := Wide[1];
+              end;
+              POut^.Attributes := Byte(Cell shr 8);
             end;
             Inc(POut); Inc(Col);
           until (Col >= W) or not Changed or Fresh;
@@ -781,8 +1015,17 @@ var
         end;
         Wide := '';
         Last.Up := NoPic; Last.Low := NoPic;
+        Alone := False;
         repeat
           Took;
+          if HasLook(Cell) then
+          begin
+            Wide := Wide + UnicodeString(AnsiString(LookSeq(Cell))) + UTF8Decode(Looks[Cell shr 16].Text);
+            Last.Up := NoPic; Last.Low := NoPic;
+            Alone := LookOdd(Cell);
+            Inc(Col);
+            Continue;
+          end;
           if (Q.Up <> Last.Up) or (Q.Low <> Last.Low) then
           begin
             Seq := #27'[' + Rgb('38', Q.Up) + ';' + Rgb('48', Q.Low) + 'm';
@@ -791,7 +1034,7 @@ var
           end;
           Wide := Wide + WideChar(#$2580);
           Inc(Col);
-        until (Col >= W) or not Changed or not Fresh;
+        until (Col >= W) or Alone or not Changed or not Fresh;
         Wide := Wide + UnicodeString(AnsiString(#27'[0m'));
         CurPos.X := SmallInt(WinLeft + From); CurPos.Y := SmallInt(WinTop + Row);
         SetConsoleCursorPosition(HOut, CurPos);
@@ -878,8 +1121,8 @@ begin
       begin
         Cell := Buf^[Idx + Col];
         ShadowBuf^[Idx + Col] := Cell;
-        POut^.UnicodeChar := DosByteToWideChar(Lo(Cell));
-        POut^.Attributes := Hi(Cell);
+        POut^.UnicodeChar := DosByteToWideChar(Byte(Cell));
+        POut^.Attributes := Byte(Cell shr 8);
         Inc(POut);
       end;
     end;
@@ -963,7 +1206,8 @@ begin
   DecodeWinKey := 0;
   VK := KR.wVirtualKeyCode;
   Scan := KR.wVirtualScanCode;
-  Ch := KR.AsciiChar;
+  Ch := #0;
+  if Word(KR.UnicodeChar) < 128 then Ch := Chr(Word(KR.UnicodeChar));
   CtrlState := KR.dwControlKeyState;
 
   IsAlt := (CtrlState and (LEFT_ALT_PRESSED or RIGHT_ALT_PRESSED)) <> 0;
@@ -1024,12 +1268,12 @@ begin
     VK_INSERT:
       if IsAlt then DecodeWinKey := $A200
       else if IsCtrl then DecodeWinKey := $9200
-      else if IsShift then DecodeWinKey := $0500 { kbShiftIns }
+      else if IsShift then DecodeWinKey := $C300 { kbShiftIns }
       else DecodeWinKey := $5200;
     VK_DELETE:
       if IsAlt then DecodeWinKey := $A300
       else if IsCtrl then DecodeWinKey := $9300
-      else if IsShift then DecodeWinKey := $0700 { kbShiftDel }
+      else if IsShift then DecodeWinKey := $C400 { kbShiftDel }
       else DecodeWinKey := $5300;
     VK_RETURN:
       if IsAlt then DecodeWinKey := $1C00
@@ -1083,6 +1327,28 @@ begin
   end;
 end;
 
+var
+  HighHalf: Word = 0;
+
+{ A letter beyond ASCII. The rare ones come in two halves }
+procedure WinLetter(const KR: TKeyEventRecord);
+var
+  U: LongWord;
+  C: DWORD;
+begin
+  U := Word(KR.UnicodeChar);
+  if (U >= $D800) and (U < $DC00) then begin HighHalf := U; Exit end;
+  if (U >= $DC00) and (U < $E000) then
+    if HighHalf = 0 then Exit else U := $10000 + (LongWord(HighHalf) - $D800) shl 10 + U - $DC00;
+  HighHalf := 0;
+  C := KR.dwControlKeyState;
+  { with Alt or Ctrl alone it is a command; both together are AltGr }
+  if KR.bKeyDown and ((C and (LEFT_ALT_PRESSED or RIGHT_ALT_PRESSED) <> 0) <> (C and (LEFT_CTRL_PRESSED or RIGHT_CTRL_PRESSED) <> 0)) then Exit;
+  if (U < 32) or (KeyCount >= EventQueueCap) then Exit;
+  EnqueueKey(Ord('?'), 0);
+  KeyQ[(KeyTail + EventQueueCap - 1) mod EventQueueCap].Letter := U;
+end;
+
 procedure WinPumpInput;
 var
   HIn, HOut: THandle;
@@ -1105,7 +1371,7 @@ begin
     NumWaiting := 0;
     if (not GetNumberOfConsoleInputEvents(HIn, NumWaiting)) or (NumWaiting = 0) then Break;
     NumRead := 0;
-    if (not ReadConsoleInputA(HIn, Rec, 1, NumRead)) or (NumRead = 0) then Break;
+    if (not ReadConsoleInputW(HIn, Rec, 1, NumRead)) or (NumRead = 0) then Break;
 
     case Rec.EventType of
       KEY_EVENT:
@@ -1115,10 +1381,14 @@ begin
             Sh := 0;
             KC := DecodeWinKey(Rec.Event.KeyEvent, Sh);
             CurShiftState := Sh;
-            if KC <> 0 then EnqueueKey(KC, Sh);
+            if KC <> 0 then EnqueueKey(KC, Sh)
+            else WinLetter(Rec.Event.KeyEvent);
           end
-          else
+          else begin
             CurShiftState := WinQueryShift;
+            { Alt and digits of the pad: the character comes when Alt goes up }
+            if Rec.Event.KeyEvent.wVirtualKeyCode = VK_MENU then WinLetter(Rec.Event.KeyEvent);
+          end;
         end;
       _MOUSE_EVENT:
         begin
@@ -1148,10 +1418,7 @@ begin
 
           if (Rec.Event.MouseEvent.dwEventFlags and MOUSE_WHEELED) <> 0 then
           begin
-            if SmallInt(HiWord(Rec.Event.MouseEvent.dwButtonState)) > 0 then
-              EnqueueKey($4800, 0)  { Up }
-            else
-              EnqueueKey($5000, 0); { Down }
+            EnqueueWheel(SmallInt(HiWord(Rec.Event.MouseEvent.dwButtonState)) > 0);
           end
           else if NewBtns <> CurMouseBtns then
           begin
@@ -1213,20 +1480,7 @@ end;
 function PlatPollKey(var KeyCode: Word; var Shift: Byte): Boolean;
 begin
   WinPumpInput;
-  if KeyCount > 0 then
-  begin
-    KeyCode := KeyQ[KeyHead].KeyCode;
-    Shift := KeyQ[KeyHead].Shift;
-    KeyHead := (KeyHead + 1) mod EventQueueCap;
-    Dec(KeyCount);
-    PlatPollKey := True;
-  end
-  else
-  begin
-    KeyCode := 0;
-    Shift := CurShiftState;
-    PlatPollKey := False;
-  end;
+  PlatPollKey := NextKey(KeyCode, Shift);
 end;
 
 function PlatKeyPressed: Boolean;
@@ -1518,26 +1772,28 @@ end;
 
 function PlatClipboardSet(const Data: AnsiString): Boolean;
 var
+  W: UnicodeString;
   HMem: HGLOBAL;
   Ptr: Pointer;
   Len: SizeUInt;
 begin
   FallbackClip := Data;
   PlatClipboardSet := False;
+  W := MixedToWide(Data);
   if not OpenClipboard(0) then Exit;
   try
     EmptyClipboard;
-    Len := Length(Data);
-    HMem := GlobalAlloc(GMEM_MOVEABLE, Len + 1);
+    Len := Length(W) * 2;
+    HMem := GlobalAlloc(GMEM_MOVEABLE, Len + 2);
     if HMem <> 0 then
     begin
       Ptr := GlobalLock(HMem);
       if Ptr <> nil then
       begin
-        if Len > 0 then Move(Data[1], Ptr^, Len);
-        PByte(Ptr)[Len] := 0;
+        if Len > 0 then Move(W[1], Ptr^, Len);
+        PWord(PByte(Ptr) + Len)^ := 0;
         GlobalUnlock(HMem);
-        if SetClipboardData(CF_TEXT, HMem) <> 0 then
+        if SetClipboardData(CF_UNICODETEXT, HMem) <> 0 then
           PlatClipboardSet := True
         else
           GlobalFree(HMem);
@@ -1553,8 +1809,7 @@ end;
 function PlatClipboardGet: AnsiString;
 var
   HMem: HGLOBAL;
-  Ptr: PAnsiChar;
-  Len: SizeUInt;
+  Ptr: PWideChar;
   Res: AnsiString;
 begin
   Res := FallbackClip;
@@ -1564,15 +1819,14 @@ begin
     Exit;
   end;
   try
-    HMem := GetClipboardData(CF_TEXT);
+    HMem := GetClipboardData(CF_UNICODETEXT);
     if HMem <> 0 then
     begin
-      Ptr := PAnsiChar(GlobalLock(HMem));
+      Ptr := PWideChar(GlobalLock(HMem));
       if Ptr <> nil then
       begin
-        Len := StrLen(Ptr);
-        SetLength(Res, Len);
-        if Len > 0 then Move(Ptr^, Res[1], Len);
+        Res := UTF8Encode(UnicodeString(Ptr));
+        SetCodePage(RawByteString(Res), CP_ACP, False);
         GlobalUnlock(HMem);
       end;
     end;
@@ -1774,7 +2028,7 @@ begin
   UnixWriteAll(#27'[?1006l'#27'[?1002l'#27'[?1000l'#27'[0m'#27'[?25h'#27'[?1049l');
   if ShadowBuf <> nil then
   begin
-    FreeMem(ShadowBuf, ShadowCells * SizeOf(Word));
+    FreeMem(ShadowBuf, ShadowCells * SizeOf(LongWord));
     ShadowBuf := nil;
     ShadowCells := 0;
   end;
@@ -1785,14 +2039,14 @@ begin
   UnixWriteAll(#27'[0m'#27'[2J'#27'[H');
 end;
 
-procedure PlatFlushScreen(Buf: PPlatWordArray; W, H: Word;
+procedure PlatFlushScreen(Buf: PPlatCells; W, H: Word;
                           CurX, CurY: Integer; CurLines: Word;
                           ForceFull: Boolean);
 var
   OutStr: AnsiString;
   OutPos: Integer;
   Row, Col, Idx: LongInt;
-  Cell: Word;
+  Cell: LongWord;
   Attr, LastAttr: Byte;
   HaveAttr, CurVis: Boolean;
   InRun, Pics, Other: Boolean;
@@ -1822,18 +2076,19 @@ begin
     InRun := False;
     for Col := 0 to Integer(W) - 1 do
     begin
-      Cell := Buf^[Idx + Col];
+      Cell := CellHere(Buf, Idx + Col, W);
       Other := False;
       if Pics and not PicFresh and not ForceFull and (Cell = ShadowBuf^[Idx + Col]) then Q := PicSeen^[Idx + Col]
       else if Pics then
       begin
-        PicHere(Idx + Col, W, Cell, Q);
+        PicHere(Cell, Q);
         Other := (Q.Up <> PicSeen^[Idx + Col].Up) or (Q.Low <> PicSeen^[Idx + Col].Low);
         PicSeen^[Idx + Col] := Q;
       end;
       if ForceFull or Other or (Cell <> ShadowBuf^[Idx + Col]) then
       begin
         ShadowBuf^[Idx + Col] := Cell;
+        if HasLook(Cell) and (Looks[Cell shr 16].Part = 2) then begin InRun := False; Continue end;
         if not InRun then
         begin
           if OutPos = 1 then
@@ -1858,7 +2113,17 @@ begin
           Continue;
         end;
         Last.Up := NoPic;
-        Attr := Hi(Cell);
+        if HasLook(Cell) then
+        begin
+          AppendStr(LookSeq(Cell), OutStr, OutPos);
+          AppendStr(Looks[Cell shr 16].Text, OutStr, OutPos);
+          { the next one begins without its style }
+          if Looks[Cell shr 16].Style <> 0 then AppendStr(#27'[0m', OutStr, OutPos);
+          HaveAttr := False;
+          if LookOdd(Cell) then InRun := False;
+          Continue;
+        end;
+        Attr := Byte(Cell shr 8);
         if Q.Up <> NoPic then Attr := Q.Up or Q.Low shl 4;
         if (not HaveAttr) or (Attr <> LastAttr) then
         begin
@@ -1869,7 +2134,7 @@ begin
         if OutPos + 16 > Length(OutStr) then
           SetLength(OutStr, Length(OutStr) * 2 + 256);
         if Q.Up <> NoPic then WideCharToUTF8Append(#$2580, OutStr, OutPos)
-        else WideCharToUTF8Append(DosByteToWideChar(Lo(Cell)), OutStr, OutPos);
+        else WideCharToUTF8Append(DosByteToWideChar(Byte(Cell)), OutStr, OutPos);
       end
       else
         InRun := False;
@@ -1986,8 +2251,8 @@ begin
   KC := 0;
   case Code of
     1, 7: if IsCtrl then KC := $7700 else if IsAlt then KC := $9700 else KC := $4700; { Home }
-    2:    if IsCtrl then KC := $9200 else if IsShift then KC := $0500 else if IsAlt then KC := $A200 else KC := $5200; { Ins }
-    3:    if IsCtrl then KC := $9300 else if IsShift then KC := $0700 else if IsAlt then KC := $A300 else KC := $5300; { Del }
+    2:    if IsCtrl then KC := $9200 else if IsShift then KC := $C300 else if IsAlt then KC := $A200 else KC := $5200; { Ins }
+    3:    if IsCtrl then KC := $9300 else if IsShift then KC := $C400 else if IsAlt then KC := $A300 else KC := $5300; { Del }
     4, 8: if IsCtrl then KC := $7500 else if IsAlt then KC := $9F00 else KC := $4F00; { End }
     5:    if IsCtrl then KC := $8400 else if IsAlt then KC := $9900 else KC := $4900; { PgUp }
     6:    if IsCtrl then KC := $7600 else if IsAlt then KC := $A100 else KC := $5100; { PgDn }
@@ -2054,8 +2319,7 @@ begin
   { Wheel events }
   if (BtnCode and 64) <> 0 then
   begin
-    if (BtnCode and 3) = 0 then EnqueueKey($4800, 0)
-    else EnqueueKey($5000, 0);
+    EnqueueWheel((BtnCode and 3) = 0);
     Exit;
   end;
 
@@ -2238,7 +2502,8 @@ begin
         if KC <> 0 then
         begin
           CurShiftState := platAltShift;
-          EnqueueKey(KC, platAltShift);
+          if Chr(B2) in ['A'..'Z'] then CurShiftState := platAltShift or 2;
+          EnqueueKey(KC, CurShiftState);
         end;
       end;
       Continue;
@@ -2309,52 +2574,10 @@ begin
     TCSetAttr(0, TCSANOW, OrigTermios);
 end;
 
-{ The rest of the character that begins with Lead. Its other bytes are the next keys. }
-function RestOfLetter(Lead: Byte): Byte;
-var
-  U: LongWord;
-  N, I: Integer;
-begin
-  if Lead >= $F0 then begin N := 3; U := Lead and 7 end
-  else if Lead >= $E0 then begin N := 2; U := Lead and 15 end
-  else begin N := 1; U := Lead and 31 end;
-  while N > 0 do
-  begin
-    if KeyCount = 0 then
-    begin
-      if UnixInLen = 0 then UnixFillInput(25);
-      UnixPumpInput;
-    end;
-    if (KeyCount = 0) or (KeyQ[KeyHead].KeyCode < $80) or (KeyQ[KeyHead].KeyCode > $BF) then Break;
-    U := (U shl 6) or (KeyQ[KeyHead].KeyCode and $3F);
-    KeyHead := (KeyHead + 1) mod EventQueueCap;
-    Dec(KeyCount);
-    Dec(N);
-  end;
-  RestOfLetter := Ord('?');
-  if N = 0 then
-    for I := 128 to 255 do
-      if Ord(DosByteToWideChar(I)) = U then begin RestOfLetter := I; Break end;
-end;
-
 function PlatPollKey(var KeyCode: Word; var Shift: Byte): Boolean;
 begin
   UnixPumpInput;
-  if KeyCount > 0 then
-  begin
-    KeyCode := KeyQ[KeyHead].KeyCode;
-    Shift := KeyQ[KeyHead].Shift;
-    KeyHead := (KeyHead + 1) mod EventQueueCap;
-    Dec(KeyCount);
-    if PlatKeysToPage and (KeyCode >= $C2) and (KeyCode <= $F4) then KeyCode := RestOfLetter(KeyCode);
-    PlatPollKey := True;
-  end
-  else
-  begin
-    KeyCode := 0;
-    Shift := CurShiftState;
-    PlatPollKey := False;
-  end;
+  PlatPollKey := NextKey(KeyCode, Shift);
 end;
 
 function PlatKeyPressed: Boolean;
@@ -2682,10 +2905,34 @@ begin
   PlatClipboardAvailable := True;
 end;
 
+{ Other programs get it from the terminal, which most of them pass on (OSC 52).
+  The bare console and very long texts are left out: there it would be shown. }
 function PlatClipboardSet(const Data: AnsiString): Boolean;
+const
+  Abc: array[0..63] of Char = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+var
+  S, T: AnsiString;
+  I, N: SizeInt;
+  V: LongWord;
 begin
   FallbackClip := Data;
   PlatClipboardSet := True;
+  T := UTF8Encode(MixedToWide(Data));
+  N := Length(T);
+  if not VideoActive or (N = 0) or (N > 70000) or (GetEnvironmentVariable('TERM') = 'linux') then Exit;
+  S := '';
+  I := 1;
+  while I <= N do
+  begin
+    V := Ord(T[I]) shl 16;
+    if I + 1 <= N then V := V or LongWord(Ord(T[I + 1])) shl 8;
+    if I + 2 <= N then V := V or Ord(T[I + 2]);
+    S := S + Abc[V shr 18] + Abc[V shr 12 and 63];
+    if I + 1 <= N then S := S + Abc[V shr 6 and 63] else S := S + '=';
+    if I + 2 <= N then S := S + Abc[V and 63] else S := S + '=';
+    Inc(I, 3);
+  end;
+  UnixWriteAll(#27']52;c;' + S + #7);
 end;
 
 function PlatClipboardGet: AnsiString;
@@ -2706,6 +2953,36 @@ begin
   S := ExpandFileName(P);
   if Length(S) > 255 then SetLength(S, 255);
   PlatExpandPath := S;
+end;
+
+function PlatSettingsDir(const Dir: ShortString): ShortString;
+var
+  S: AnsiString;
+{$IFDEF MSWINDOWS}
+  H: THandle;
+{$ENDIF}
+begin
+  PlatSettingsDir := Dir;
+{$IFDEF MSWINDOWS}
+  H := CreateFileA(PChar(AnsiString(Dir) + 'DN$TEST.TMP'), GENERIC_WRITE, 0, nil, CREATE_ALWAYS,
+                   FILE_ATTRIBUTE_TEMPORARY or FILE_FLAG_DELETE_ON_CLOSE, 0);
+  if H <> INVALID_HANDLE_VALUE then begin CloseHandle(H); Exit end;
+  S := SysUtils.GetEnvironmentVariable('APPDATA');
+  if S = '' then Exit;
+  S := S + '\DNR\';
+{$ELSE}
+  if FpAccess(AnsiString(Dir), W_OK) = 0 then Exit;
+  S := SysUtils.GetEnvironmentVariable('HOME');
+{$IFDEF DARWIN}
+  if S = '' then Exit;
+  S := S + '/Library/Application Support/DNR/';
+{$ELSE}
+  if SysUtils.GetEnvironmentVariable('XDG_CONFIG_HOME') <> '' then S := SysUtils.GetEnvironmentVariable('XDG_CONFIG_HOME') + '/dnr/'
+  else if S = '' then Exit
+  else S := S + '/.config/dnr/';
+{$ENDIF}
+{$ENDIF}
+  if (Length(S) < 200) and ForceDirectories(S) then PlatSettingsDir := S;
 end;
 
 function PlatGetBiosTicks: LongInt;

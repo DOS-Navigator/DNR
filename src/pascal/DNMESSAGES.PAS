@@ -166,12 +166,14 @@ function MessageBox;
 var
   R: TRect;
   i,j,k,l : Byte;
+  Map: TCellMap;
 begin
+  MapCells(Msg, Map);
   i:=0;l:=0;k:=0;
   for j:=1 to Length(Msg) do
       begin
        if Msg[j]=#13 then begin Inc(i);if k>l then l:=k;k:=0;end;
-       if Msg[j]>#31 then Inc(k);
+       if (Msg[j]>#31) and (Map[j] <> NoStart) then Inc(k, Map[j]);
        if k > 70 then k := 70;
       end;
   if k>l then l:=k;if l<36 then l:=36;

@@ -193,7 +193,7 @@ begin
     (Desktop^.Current <> nil) and
     (Desktop^.Current^.GetState(sfCursorVis) or Desktop^.Current^.GetState(sfModal)))
       then Exit;
-  P.X := CurX - DeltaX + Length(Dir); P.Y := 0;
+  P.X := CellsTo(Str, CurX) - CellsTo(Str, DeltaX) + StrCells(Dir); P.Y := 0;
   MakeGlobal(P, P);
   BB := not Overwrite  xor (InterfaceData.Options and ouiBlockInsertCursor <> 0);
 {$IFDEF CPUI8086}
@@ -230,7 +230,7 @@ begin
 end;
 
 procedure TCommandLine.Draw;
- var B: Array[0..300] of record C: Char; A: Byte; end;
+ var B: Array[0..300] of record C: Char; A: Byte{$IFNDEF CPUI8086}; Ext: Word{$ENDIF} end;
      C1, C2, C3: Word;
 begin
  if CmdDisabled then Exit;
@@ -239,11 +239,11 @@ begin
  if CurX < 0 then CurX := 0;
  if CurX > Length(Str) then CurX := Length(Str);
  if CurX < DeltaX then DeltaX := CurX;
- if CurX - DeltaX > Size.X - Length(Dir) - 1 then
-    DeltaX := CurX - Size.X + Length(Dir) + 1;
+ while (DeltaX < CurX) and (CellsTo(Str, CurX) - CellsTo(Str, DeltaX) > Size.X - StrCells(Dir) - 1) do
+    DeltaX := NextAt(Str, DeltaX);
  MoveChar(B, ' ', C1, Size.X);
  MoveStr(B, Dir, C3);
- MoveStr(B[Length(Dir)], Copy(Str, DeltaX + 1, 200), C1);
+ MoveStr(B[StrCells(Dir)], Copy(Str, DeltaX + 1, 200), C1);
  ShowCursor;
  if Overwrite xor (InterfaceData.Options and ouiBlockInsertCursor <> 0) then BlockCursor
                                                                         else NormalCursor;
@@ -268,6 +268,7 @@ procedure TCommandLine.HandleEvent;
  var R: TRect;
      P: TPoint;
      S: String;
+     R1: String[8];
      Changed: Boolean;
 begin
  inherited HandleEvent(Event);
@@ -279,15 +280,15 @@ begin
                    Message(Application, evCommand, cmHistoryList, nil); CE
                  end;
                 MakeLocal(Event.Where, P);
-                if P.X >= Length(Dir) then
+                if P.X >= StrCells(Dir) then
                   if Event.Buttons and mbRightButton <> 0 then
                    begin
-                     if P.X < (Size.X - Length(Dir)) div 2 then Message(@Self, evKeyDown, kbLeft, nil)
+                     if P.X < (Size.X - StrCells(Dir)) div 2 then Message(@Self, evKeyDown, kbLeft, nil)
                                                            else Message(@Self, evKeyDown, kbRight, nil);
                      CE2;
                    end else
                    begin
-                     CurX := DeltaX + P.X - Length(Dir);
+                     CurX := AtCell(Str, CellsTo(Str, DeltaX) + P.X - StrCells(Dir));
                      CE2
                    end;
                end;
@@ -319,10 +320,10 @@ begin
                  ^F: begin Message(@Self, evKeyDown, kbCtrlRight, nil); CE end;
                  #32..#126,#128..#255:
                    begin
-                    if OverWrite then if CurX >= Length(Str) then Str := Str + Event.CharCode
-                                                             else Str[CurX+1] := Event.CharCode
-                                 else Insert(Event.CharCode, Str, CurX+1);
-                    Inc(CurX); StrModified := True; CE2;
+                    if OverWrite and (CurX < Length(Str)) then Delete(Str, CurX+1, NextAt(Str, CurX) - CurX);
+                    R1 := TypedText(Event);
+                    Insert(R1, Str, CurX+1);
+                    Inc(CurX, Length(R1)); StrModified := True; CE2;
                    end;
                  #127: begin
                         While (CurX > 0) and not (Str[CurX] in Separators) do
@@ -357,7 +358,7 @@ begin
                    kbESC: begin if (Str = '') and ( InterfaceData.Options and ouiEsc <> 0 )
                                             then Message(Application, evCommand, cmShowUserScreen, nil)
                                             else Str := ''; CurX := 0; DeltaX := 0; CE2 end;
-                   kbBack: begin if CurX > 0 then begin Delete(Str, CurX, 1); Dec(CurX); end; CE2 end;
+                   kbBack: begin if CurX > 0 then begin P.X := PrevAt(Str, CurX); Delete(Str, P.X+1, CurX - P.X); CurX := P.X; end; CE2 end;
                    kbUp, kbCtrlE: begin
                                   if StrModified then
                                    begin
@@ -383,8 +384,8 @@ begin
                                      Changed := True; CurX := Length(Str);
                                      CE2;
                                   end;
-                   kbLeft, kbCtrlS: begin if CurX > 0 then Dec(CurX); CE2 end;
-                   kbRight, kbCtrlD: begin if CurX < Length(Str) then Inc(CurX); CE2 end;
+                   kbLeft, kbCtrlS: begin CurX := PrevAt(Str, CurX); CE2 end;
+                   kbRight, kbCtrlD: begin CurX := NextAt(Str, CurX); CE2 end;
                    kbCtrlIns: begin
                                Message(Application, evCommand, cmPutInClipboard, @Str);
                                CE;
@@ -401,7 +402,7 @@ begin
                                  CE;
                                end;
                    kbIns: begin Overwrite := not Overwrite; CE2 end;
-                   kbDel: begin Delete(Str, CurX + 1, 1); CE2 end;
+                   kbDel: begin Delete(Str, CurX + 1, NextAt(Str, CurX) - CurX); CE2 end;
                    kbEnd, kbCtrlEnd: begin CurX := Length(Str); CE2 end;
                    kbHome, kbCtrlHome: begin CurX := 0; CE2 end;
                    kbCtrlLeft: begin

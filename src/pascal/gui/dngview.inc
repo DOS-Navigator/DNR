@@ -24,10 +24,64 @@ begin
   TxtR(faSans, fsS + 0.5, C.W - D(16), D(27), Info, T.Dim, True);
 end;
 
+{ What the bytes from A to B of a line cover }
+function TApp.Covers(Face: TFace; Size: Single; const Str: AnsiString; A, B: Integer): TParts;
+var
+  L: PLine;
+begin
+  L := LineOf(Face, Size * S, Str);
+  if L <> nil then Exit(LineParts(L^, A, B));
+  SetLength(Result, 1);
+  Result[0].X0 := TW(Face, Size, Copy(Str, 1, A)); Result[0].X1 := TW(Face, Size, Copy(Str, 1, B));
+end;
+
+{ Where the caret is before byte P of a line of the editor }
+function TApp.LineX(const Line: AnsiString; Upto: Integer): Integer;
+begin
+  if Special(Line) then Result := Round(CaretX(faMono, fs * S, Printable(Line), Length(Printable(Copy(Line, 1, Upto)))))
+  else Result := ColOf(Line, Upto) * MonoCell(fs * S);
+end;
+
+{ And the byte that is there }
+function TApp.LineP(const Line: AnsiString; X: Integer): Integer;
+var
+  L: PLine;
+  Q, Cell: Integer;
+begin
+  L := nil;
+  if Special(Line) then L := LineOf(faMono, fs * S, Printable(Line));
+  if L = nil then
+  begin
+    Cell := MonoCell(fs * S);
+    Exit(AtCol(Line, Max(0, (X + Cell div 2) div Cell)));
+  end;
+  Q := LineHit(L^, X);
+  Result := 0;
+  while (Result < Length(Line)) and (Length(Printable(Copy(Line, 1, Result))) < Q) do Result := NextCh(Line, Result);
+end;
+
 procedure TApp.DrawCode(X, Y, FirstCol, NCols: Integer; const Line: AnsiString; const Sp: TSpans; Base: TColor);
 var
   I, J, Col, C0, Cell, K, L: Integer;
   F: TColor;
+  Ink: array of TColor;
+  Now, Old: TRect;
+  All: AnsiString;
+
+  function InkOf(Tok: TTok): TColor;
+  begin
+    Result := Base;
+    case Tok of
+      tkWord: Result := T.Folder;
+      tkString: Result := T.Exe;
+      tkNumber: Result := T.Archive;
+      tkComment: Result := T.Dim;
+      tkType: Result := T.Code;
+      tkFunc: Result := T.Media;
+      tkProp: Result := T.Image;
+      tkTitle: Result := T.Folder;
+    end;
+  end;
 
   function TokAt(B: Integer): Integer;    { index into Sp, or -1 }
   begin
@@ -37,6 +91,23 @@ var
 
 begin
   Cell := MonoCell(fs * S);
+  if Special(Line) then
+  begin
+    { letters that depend on each other: the whole line is drawn, and seen where it belongs }
+    All := Printable(Line);
+    SetLength(Ink, Length(All) + 1);
+    for I := 0 to High(Ink) do Ink[I] := Base;
+    for K := 0 to High(Sp) do
+      for I := Length(Printable(Copy(Line, 1, Sp[K].P - 1))) to Length(Printable(Copy(Line, 1, Sp[K].P + Sp[K].L - 1))) - 1 do
+        Ink[I] := InkOf(Sp[K].T);
+    Old := C.Clipped;
+    Now := RectOf(X - 1, Old.Y, NCols * Cell + 2, Old.H);
+    if Now.X < Old.X then Now.X := Old.X;
+    C.Clip(Now);
+    C.Inks(faMono, fs * S, X - FirstCol * Cell, Y, All, Ink);
+    C.Clip(Old);
+    Exit;
+  end;
   I := AtCol(Line, FirstCol);
   Col := ColOf(Line, I);
   K := 0;
@@ -46,17 +117,7 @@ begin
     if Line[I + 1] = #9 then begin Col := (Col div TabW + 1) * TabW; Inc(I); Continue end;
     J := TokAt(I);
     F := Base;
-    if J >= 0 then
-      case Sp[J].T of
-        tkWord: F := T.Folder;
-        tkString: F := T.Exe;
-        tkNumber: F := T.Archive;
-        tkComment: F := T.Dim;
-        tkType: F := T.Code;
-        tkFunc: F := T.Media;
-        tkProp: F := T.Image;
-        tkTitle: F := T.Folder;
-      end;
+    if J >= 0 then F := InkOf(Sp[J].T);
     C0 := Col; J := I;
     { one run: same colour, no tab }
     if K <= High(Sp) then
@@ -84,6 +145,7 @@ var
   Blk, Wr: Boolean;
   Ext, Num: AnsiString;
   Known: TCode;
+  Pc: TParts;
 begin
   LH := D(20);
   Known := CodeOf(DC);
@@ -139,12 +201,26 @@ begin
         C.Fill(R.X + D(2), Y, R.W - D(4), LH, WithAlpha(T.Text, 10));
       if DC.HasSel and (L >= Y0) and (L <= Y1) then
       begin
+        if Special(DC.Lines[L]) then
+        begin
+          A := 0; if L = Y0 then A := X0;
+          if L = Y1 then B := X1 else B := Length(DC.Lines[L]);
+          Num := Printable(DC.Lines[L]);
+          Pc := Covers(faMono, fs, Num, Length(Printable(Copy(DC.Lines[L], 1, A))), Length(Printable(Copy(DC.Lines[L], 1, B))));
+          for K := 0 to High(Pc) do
+          begin
+            A := Max(0, Round(Pc[K].X0) - LeftCol * Cell); B := Min(VCols * Cell, Round(Pc[K].X1) - LeftCol * Cell);
+            if B > A then C.Fill(X + A, Y, B - A, LH, Mix(T.Panel, T.Folder, 95));
+          end;
+        end
+        else begin
         A := 0; if L = Y0 then A := ColOf(DC.Lines[L], X0);
         if L = Y1 then B := ColOf(DC.Lines[L], X1) else B := ColOf(DC.Lines[L], Length(DC.Lines[L])) + 1;
         if A < LeftCol then A := LeftCol;
         if B > LeftCol + VCols then B := LeftCol + VCols;
         if B > A then
           C.Fill(X + (A - LeftCol) * Cell, Y, (B - A) * Cell, LH, Mix(T.Panel, T.Folder, 95));
+        end;
       end;
       if Nums and (Sub = 0) then
       begin
@@ -152,11 +228,17 @@ begin
         if Caret and (L = DC.CY) then K := Integer(T.Text) else K := Integer(T.Faint);
         TxtR(faMono, fs - 1.5, X - Cell * 1.5, Y + D(14.5), Num, TColor(K));
       end;
-      DrawCode(X, Y + D(14.5), LeftCol, VCols, DC.Lines[L], Sp, T.Text);
-      if Caret and (L = DC.CY) and (Ov = ovNone) then
+      if Wr and (Rows_ > 1) and Special(DC.Lines[L]) then
       begin
-        A := ColOf(DC.Lines[L], DC.CX) - LeftCol;
-        if (A >= 0) and (A <= VCols) then C.Fill(X + A * Cell - D(1), Y + D(1), D(2), LH - D(2), T.Accent);
+        { each part of a folded line runs its own way }
+        A := AtCol(DC.Lines[L], LeftCol);
+        DrawCode(X, Y + D(14.5), 0, VCols, Copy(DC.Lines[L], A + 1, AtCol(DC.Lines[L], LeftCol + VCols) - A), None_, T.Text);
+      end
+      else DrawCode(X, Y + D(14.5), LeftCol, VCols, DC.Lines[L], Sp, T.Text);
+      if Caret and (L = DC.CY) and (Ov = ovNone) and InFront then
+      begin
+        A := LineX(DC.Lines[L], DC.CX) - LeftCol * Cell;
+        if (A >= 0) and (A <= VCols * Cell) then C.Fill(X + A - D(1), Y + D(1), D(2), LH - D(2), T.Accent);
       end;
       Inc(Row); Inc(Sub);
     end;
@@ -382,7 +464,7 @@ var
   Info: AnsiString;
   Col: Integer;
 begin
-  Col := ColOf(Doc.Lines[Doc.CY], Doc.CX);
+  Col := LineX(Doc.Lines[Doc.CY], Doc.CX) div MonoCell(fs * S);
   R := RectOf(D(12), D(44), C.W - D(24), C.H - D(44) - D(52));
   if Msg <> '' then Dec(R.H, D(30));
   VRows := (R.H - D(12)) div D(20);
@@ -445,7 +527,7 @@ end;
 
 procedure TApp.ClickText(X, Y: Integer; Extend: Boolean);
 var
-  L, Cl, Cell: Integer;
+  L, Cell: Integer;
 begin
   if (Doc = nil) or not (Screen in [scEdit, scWrite]) then Exit;
   Cell := MonoCell(fs * S);
@@ -453,9 +535,7 @@ begin
   if Y < TxArea.Y then L := VTop - 1;
   if L < 0 then L := 0;
   if L >= Doc.Count then L := Doc.Count - 1;
-  Cl := TxLeft + (X - TxArea.X + Cell div 2) div Cell;
-  if Cl < 0 then Cl := 0;
-  Doc.Move_(AtCol(Doc.Lines[L], Cl), L, Extend);
+  Doc.Move_(LineP(Doc.Lines[L], TxLeft * Cell + X - TxArea.X), L, Extend);
   Dirty := True;
 end;
 
@@ -487,7 +567,7 @@ begin
     Exit;
   end;
   ShCmd := X; ShTail := ''; ShLines := nil; ShCount := 0; ShTop := 0; ShFollow := True; ShCode := 0;
-  Screen := scOutput;
+  if not GoKind([scOutput]) then Screen := scOutput;
   Msg := '';
 end;
 

@@ -150,8 +150,8 @@ end;
         MoveChar(B[ J*3 + 5 ], #219, C, 3);
         if C = Byte(Color2display) then
         begin
-          WordRec(B[ J*3+1 + 5 ]).Lo := 8;
-          if C = 0 then WordRec(B[ J*3+1 + 5 ]).Hi := $70;
+          CellRec(B[ J*3+1 + 5 ]).Lo := 8;
+          if C = 0 then CellRec(B[ J*3+1 + 5 ]).Hi := $70;
         end;
       end;
     WriteLine(0, I, Size.X, 1, B);

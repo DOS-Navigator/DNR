@@ -25,7 +25,7 @@ implementation
 uses
   { the views come last: both worlds have a TEvent and a TRect }
   SysUtils, dngfs, dngwin, dngtext, dngtool, dngjob, dngmail, dngpdf, dngpic, Objects, Advance, DnHelp, Drivers, Views, Dialogs, DnApp,
-  DnMessages, Commands, FlPanelX, FilesCol, Drives, DnPlat, DnUtil, TagMeta, MailView;
+  DnMessages, Commands, FlPanelX, FilesCol, Drives, DnPlat, DnUtil, TagMeta, ToolWin, MailView;
 
 const
   hsPicSize = 158;
@@ -39,10 +39,10 @@ type
     Line: AnsiString;                    { said at the bottom }
     Bad: Boolean;
     P: TPicture;
-    Where: array of Integer;             { the numbers of its files in the panel }
     Problem: AnsiString;                 { why it cannot be shown }
     Change, White, Drag, Written: Boolean; { open the list at once; what is behind it; the mouse; a file was saved }
     Seen: TPixels;                       { what the terminal gets }
+    PicId: Integer;
     constructor Init(var R: TRect);
     destructor Done; virtual;
     procedure Draw; virtual;
@@ -69,10 +69,14 @@ type
   end;
 
   PPicDlg = ^TPicDlg;
-  TPicDlg = object(TDialog)
+  TPicDlg = object(TToolWin)
     View: PPicView;
-    constructor Init;
-    procedure GetEvent(var Event: TEvent); virtual;
+    procedure Make; virtual;
+    procedure Poll; virtual;
+    function  MayGo(Quit: Boolean): Boolean; virtual;
+    procedure Bye; virtual;
+    function  Doc: AnsiString; virtual;
+    procedure Again(const ADoc: AnsiString; APlace: LongInt); virtual;
   end;
 
 function T8(const En, Ru: ShortString): AnsiString;
@@ -97,26 +101,79 @@ begin
   Result := Tr(PicChanges[I][0], Ru[I]);
 end;
 
+{ The pictures that are in the folder with this one, and which it is }
+function Beside_(const F: AnsiString; out At_: Integer): TStrings_;
+var
+  L: TEntries;
+  E: TEntry;
+  I, J: Integer;
+begin
+  Result := nil; At_ := 0; L := nil;
+  ListDir(ParentOf(F), L);
+  for I := 1 to High(L) do
+  begin
+    E := L[I]; J := I;
+    while (J > 0) and (CompareText(L[J - 1].Name, E.Name) > 0) do begin L[J] := L[J - 1]; Dec(J) end;
+    L[J] := E;
+  end;
+  for I := 0 to High(L) do
+  begin
+    if L[I].IsDir or not IsPicture(L[I].Name) then Continue;
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := JoinPath(ParentOf(F), L[I].Name);
+    if Result[High(Result)] = F then At_ := High(Result);
+  end;
+  if (Result = nil) or (Result[At_] <> F) then begin SetLength(Result, 1); Result[0] := F; At_ := 0 end;
+end;
+
 { ---- the window ---- }
 
-constructor TPicDlg.Init;
+procedure TPicDlg.Make;
 var
   R: TRect;
 begin
-  R.Assign(0, 0, Desktop^.Size.X, Desktop^.Size.Y);
-  inherited Init(R, '');
   R.Assign(1, 1, Size.X - 1, Size.Y - 1);
   View := New(PPicView, Init(R));
   Insert(View);
+  View^.GrowMode := gfGrowHiX or gfGrowHiY;
   View^.Select;
 end;
 
-procedure TPicDlg.GetEvent(var Event: TEvent);
+function TPicDlg.Doc: AnsiString;
 begin
-  inherited GetEvent(Event);
-  { Alt-X was answered with Yes: this window ends first, see Poll }
-  if (Event.What = evCommand) and (Event.Command = cmQuit) then begin Application^.EndModal(cmQuit); ClearEvent(Event) end;
-  if Event.What = evNothing then View^.Poll;
+  Result := '';
+  if View^.P <> nil then Result := View^.P.Files[View^.P.At_];
+end;
+
+procedure TPicDlg.Again(const ADoc: AnsiString; APlace: LongInt);
+begin
+  if not PdfHere or not Exists(ADoc) then begin Missing := True; Exit end;
+  U8On;
+  View^.P := TPicture.Create;
+  View^.P.Files := Beside_(ADoc, View^.P.At_);
+  View^.P.Open(ADoc);
+  View^.Title_;
+  U8Off;
+end;
+
+function TPicDlg.MayGo(Quit: Boolean): Boolean;
+begin
+  if View^.P = nil then Exit(True);
+  U8On; Result := View^.MayGo; U8Off;
+end;
+
+procedure TPicDlg.Bye;
+var
+  S: ShortString;
+begin
+  PanelGo(Panel, Doc);
+  U8On; S := ToPanel(ParentOf(Doc)); U8Off;
+  if View^.Written then RereadDirectory(S);
+end;
+
+procedure TPicDlg.Poll;
+begin
+  View^.Poll;
 end;
 
 constructor TPicView.Init(var R: TRect);
@@ -125,15 +182,15 @@ begin
   Options := Options or ofSelectable or ofFirstClick;
   HelpCtx := hcPicture;
   Line := ''; Bad := False; Problem := '';
-  P := nil; Where := nil; Seen := nil;
+  P := nil; Seen := nil; PicId := 0;
   Change := False; White := False; Drag := False; Written := False;
 end;
 
 destructor TPicView.Done;
 begin
-  PlatSetPicture(0, 0, 0, 0, nil);
+  PlatPictureEnd(PicId);
   FreeAndNil(P);
-  Line := ''; Problem := ''; Where := nil; Seen := nil;
+  Line := ''; Problem := ''; Seen := nil;
   inherited Done;
 end;
 
@@ -154,14 +211,10 @@ procedure TPicView.Title_;
 var
   S: ShortString;
 begin
-  S := ' ' + Cut(P.Name, 50);
+  S := Cut(P.Name, 50);
   if P.Dirty then S := S + ' *';
   if Length(P.Files) > 1 then S := S + ' - ' + Num(P.At_ + 1) + Tr(' of ', ' из ') + Num(Length(P.Files));
-  S := S + ' ';
-  if (PPicDlg(Owner)^.Title <> nil) and (PPicDlg(Owner)^.Title^ = S) then Exit;
-  DisposeStr(PPicDlg(Owner)^.Title);
-  PPicDlg(Owner)^.Title := NewStr(S);
-  PPicDlg(Owner)^.Frame^.DrawView;
+  PPicDlg(Owner)^.Named(S);
 end;
 
 { ---- drawing ---- }
@@ -243,7 +296,7 @@ procedure TPicView.Draw;
 var
   B: TDrawBuffer;
   Y, X: Integer;
-  G, Z: TPoint;
+  First: LongWord;
   Show_: Boolean;
 begin
   if P = nil then begin inherited Draw; Exit end;
@@ -251,18 +304,13 @@ begin
   U8On;
   Seen := nil;
   if P.Ready then Pixels;
-  Show_ := Seen <> nil;
   U8Off;
-  if Show_ then
-  begin
-    Z.X := 0; Z.Y := 0;
-    MakeGlobal(Z, G);
-    PlatSetPicture(G.X, G.Y, Size.X, Size.Y - 1, @Seen[0]);
-  end
-  else PlatSetPicture(0, 0, 0, 0, nil);
+  First := 0;
+  if Seen <> nil then First := PlatPicture(PicId, Size.X, Size.Y - 1, @Seen[0]) else PlatPictureEnd(PicId);
+  Show_ := First > 0;
   for Y := 0 to Size.Y - 2 do
   begin
-    if Show_ then for X := 0 to Size.X - 1 do B[X] := PlatPicAttr shl 8
+    if Show_ then for X := 0 to Size.X - 1 do B[X] := (First + LongWord(Y * Size.X + X)) shl 16 or PlatPicAttr shl 8
     else begin
       MoveChar(B, ' ', GetColor(5), Size.X);
       if Y = 1 then
@@ -311,7 +359,7 @@ begin
   W^.Button(Tr('Close', 'Закрыть'), cmCancel, bfNormal);
   W^.List^.Fill(Rows_, 0);
   W^.List^.Select;
-  C := Exec_(W);
+  C := Desktop^.ExecView(W);
   I := W^.List^.Focused;
   W^.List^.Rows := nil;
   Dispose(W, Done);
@@ -439,7 +487,7 @@ begin
   P.Open(P.Files[N]);
 end;
 
-{ What becomes of the changes is asked after the window has closed, however that came: see CM_Picture }
+{ What becomes of the changes is asked before the window closes, however that came: see MayGo }
 procedure TPicView.Leave;
 begin
   U8Off;
@@ -561,7 +609,7 @@ begin
         U8On;
         K := KeyOf(E, M, Ch);
         { help and leaving dn belong to the program }
-        if (E.KeyCode = kbAltX) or (E.KeyCode = kbF1) or ((K = 0) and (Ch = '') and not KeyHalf) then begin U8Off; Exit end;
+        if (E.KeyCode = kbAltX) or (E.KeyCode = kbF1) or ((K = 0) and (Ch = '')) then begin U8Off; Exit end;
         ClearEvent(Event);
         if Ch = '+' then K := kkPlus else if Ch = '-' then K := kkMinus
         else if (K = 0) and (Length(Ch) = 1) and (Ch[1] in ['0', '1', '=']) then K := Ord(Ch[1]);
@@ -611,7 +659,6 @@ procedure TPicView.Poll;
 begin
   if P = nil then Exit;
   U8On;
-  if Application^.EndState <> 0 then begin Leave; U8Off; Exit end;
   Title_;
   if P.Tick then
   begin
@@ -644,19 +691,20 @@ var
   R: PFileRec;
   F, X: AnsiString;
   I, N: Integer;
-  Again: Boolean;
 begin
   U8On; Result := PdfHere and IsPicture(FromPanel(Name)); U8Off;
   if not Result then Exit;
   { a program that was chosen for these files comes first }
   if Edit then begin if ExecExtFile('DN.EDT', Name, dlLoadingEditor) then Exit end
   else if ExecExtFile('DN.VWR', Name, dlLoadingViewer) then Exit;
+  U8On; F := FullPath(FromPanel(Name), ''); U8Off;
+  W := PPicDlg(ToolWith(TypeOf(TPicDlg), F));
+  if W <> nil then begin W^.View^.Change := Edit; W^.Select; Exit end;
   W := New(PPicDlg, Init);
   U8On;
   with W^.View^ do
   begin
     P := TPicture.Create;
-    F := FullPath(FromPanel(Name), '');
     for I := 0 to FP^.Files^.Count - 1 do
     begin
       R := FP^.Files^.At(I);
@@ -665,29 +713,25 @@ begin
       if not IsPicture(X) then Continue;
       N := Length(P.Files);
       SetLength(P.Files, N + 1); P.Files[N] := X;
-      SetLength(Where, N + 1); Where[N] := I;
       if I = FP^.ScrollBar^.Value then P.At_ := N;
     end;
-    if P.Files = nil then begin SetLength(P.Files, 1); P.Files[0] := F; SetLength(Where, 1); Where[0] := FP^.ScrollBar^.Value end;
+    if P.Files = nil then begin SetLength(P.Files, 1); P.Files[0] := F end;
     Change := Edit;
     P.Open(F);
     Title_;
   end;
   U8Off;
-  repeat
-    Desktop^.ExecView(W);
-    PlatSetPicture(0, 0, 0, 0, nil);
-    U8On;
-    Again := not W^.View^.MayGo;
-    { then dn stays as well }
-    if Again then Application^.EndState := 0;
-    U8Off;
-  until not Again;
-  I := W^.View^.Where[W^.View^.P.At_];
-  Again := W^.View^.Written;
-  Dispose(W, Done);
-  if I <> FP^.ScrollBar^.Value then FP^.ScrollBar^.SetValue(I);
-  if Again then RereadDirectory(FP^.DirectoryName);
+  ShowTool(W, FP);
 end;
 
+const
+  RPicDlg: TStreamRec = (
+    ObjType: 3390;
+    VmtLink: TypeOf(TPicDlg);
+    Load:    @TPicDlg.Load;
+    Store:   @TPicDlg.Store
+  );
+
+initialization
+  RegisterType(RPicDlg);
 end.

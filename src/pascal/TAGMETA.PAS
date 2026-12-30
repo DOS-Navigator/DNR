@@ -46,12 +46,9 @@ procedure FdStop;
 function  ToDos(const S: AnsiString): ShortString;
 function  ToDosEx(const S: AnsiString; out Lossy: Boolean): ShortString;
 function  FromDos(const S: ShortString): AnsiString;
-function  FromKeys(const S: ShortString): AnsiString;
 { A dialog, and a question, where what is typed becomes text of the screen on every system }
-function  Exec_(D: PView): Word;
 function  Ask_(const Title, ALabel: ShortString; var S: ShortString; Limit: Byte; Hist: Word): Word;
 { How many bytes a character that begins like this has }
-function  Utf8Len(C: Char): Integer;
 function  FromPanel(const S: ShortString): AnsiString;
 function  Tr(const En, Ru: ShortString): ShortString;
 function  Num(N: Integer): ShortString;
@@ -105,17 +102,38 @@ type
 
 { The files that are chosen in a panel. Call inside U8On. }
 function  Chosen(AFP: Pointer; NoFolders: Boolean): TStrings_;
+{ The cursor of the panel goes to this file, if the panel is still open and has it. Outside U8On }
+procedure PanelGo(AFP: Pointer; const F: AnsiString);
 
 implementation
 
 uses
 {$IFDEF MSWINDOWS} Windows, {$ENDIF}
   SysUtils, Advance, DnHelp, DnApp, DnMessages,
-  Commands, FilesCol, FlPanelX, FlTools, Drives, DnPlat, DnUtil, dngtext;
+  Commands, FilesCol, FlPanelX, FlTools, Drives, DnPlat, DnUtil, ToolWin, dngtext;
 
 const
   hsTagQuery = 150;
   hsWebAddress = 151;
+
+procedure PanelGo(AFP: Pointer; const F: AnsiString);
+var
+  FP: PFilePanelRoot absolute AFP;
+  R: PFileRec;
+  I: Integer;
+  Same: Boolean;
+begin
+  if (F = '') or not PanelHere(AFP) then Exit;
+  for I := 0 to FP^.Files^.Count - 1 do
+  begin
+    R := FP^.Files^.At(I);
+    if (R^.Attr and faDirectory <> 0) or (R^.Owner = nil) then Continue;
+    U8On; Same := FullPath(FromPanel(MakeNormName(R^.Owner^, FileRecName(R))), '') = F; U8Off;
+    if not Same then Continue;
+    if I <> FP^.ScrollBar^.Value then FP^.ScrollBar^.SetValue(I);
+    Exit;
+  end;
+end;
 
 { ---- text ---- }
 
@@ -142,17 +160,11 @@ begin
   SetMultiByteRTLFileSystemCodePage(OldRtlCP);
 end;
 
-{ UTF-8 to what the screen can show. Lossy: something could not be. }
+{ UTF-8 for the screen: in its code page when that has all the letters, and as it is otherwise.
+  Lossy: there was no room for all of it. }
 function ToDosEx(const S: AnsiString; out Lossy: Boolean): ShortString;
-const
-  { U+00C0 to U+017F without their accents }
-  Latin: array[0..191] of Char =
-    'AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty' +
-    'AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIiIiJjKkkLlLlLlL' +
-    'lLlNnNnNnnNnOoOoOoOoRrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzs';
 var
   I, N: Integer;
-  B: Byte;
   U: LongWord;
   C: Char;
 begin
@@ -161,41 +173,25 @@ begin
   I := 1;
   while I <= Length(S) do
   begin
-    B := Ord(S[I]);
-    Inc(I);
-    N := 0; U := B;
-    if B >= $F0 then begin N := 3; U := B and 7 end
-    else if B >= $E0 then begin N := 2; U := B and 15 end
-    else if B >= $C0 then begin N := 1; U := B and 31 end;
-    while (N > 0) and (I <= Length(S)) and (Ord(S[I]) and $C0 = $80) do
-    begin U := (U shl 6) or (Ord(S[I]) and $3F); Inc(I); Dec(N) end;
-    C := '?';
-    if (U >= 32) and (U < 127) then C := Chr(U)
-    else begin
-      for N := 128 to 255 do if Ord(PlatByteToWide(N)) = U then begin C := Chr(N); Break end;
-      if C = '?' then
+    N := PlatChar(@S[I], Length(S) - I + 1, U);
+    if N = 0 then begin N := 1; U := Ord('?') end;
+    if U < 32 then C := ' ' else C := PlatToPage(U);
+    if C = #0 then
+    begin
+      I := Length(S);
+      if I > 255 then
       begin
         Lossy := True;
-        case U of
-          $2010..$2015: C := '-';
-          $2018, $2019: C := '''';
-          $201C..$201E, $AB, $BB: C := '"';
-          { the signs before the lines of a list }
-          $2022, $25CF, $25AA, $25A0, $2023, $F0B7: C := #249;
-          $25E6, $25CB: C := 'o';
-          $2192, $25BA, $27A2: C := '>';
-          $2190: C := '<';
-          $2713, $2714: C := #251;
-          $2212, $AD: C := '-';
-          $2026: C := '.';
-          $2000..$200A, $202F, $205F, $3000: C := ' ';
-          $C0..$17F: C := Latin[U - $C0];
-          0..31: C := ' ';
-        end;
+        I := 255;
+        while (I > 0) and (Ord(S[I + 1]) and $C0 = $80) do Dec(I);
       end;
+      Result := Copy(S, 1, I);
+      for N := 1 to Length(Result) do if Result[N] < ' ' then Result[N] := ' ';
+      Exit;
     end;
     if Length(Result) = 255 then begin Lossy := True; Exit end;
     Result := Result + C;
+    Inc(I, N);
   end;
 end;
 
@@ -206,55 +202,26 @@ begin
   Result := ToDosEx(S, L);
 end;
 
-{ Text of the screen as UTF-8. Call inside U8On. }
+{ Text of the screen or from a line for input as UTF-8 }
 function FromDos(const S: ShortString): AnsiString;
 var
-  I: Integer;
-  W: UnicodeString;
+  I, J: Integer;
+  N: LongInt;
 begin
-  W := '';
-  for I := 1 to Length(S) do W := W + PlatByteToWide(Ord(S[I]));
-  Result := UTF8Encode(W);
-end;
-
-{ What was typed without PlatKeysToPage: a terminal of Unix types UTF-8 }
-function FromKeys(const S: ShortString): AnsiString;
-begin
-{$IFDEF UNIX}
-  Result := S;
-  if ValidUtf8(Result) then Exit;
-{$ENDIF}
-  Result := FromDos(S);
-end;
-
-function Exec_(D: PView): Word;
-var
-  Old: Boolean;
-begin
-  Old := PlatKeysToPage;
-  PlatKeysToPage := True;
-  Result := Desktop^.ExecView(D);
-  PlatKeysToPage := Old;
+  Result := '';
+  I := 1;
+  while I <= Length(S) do
+  begin
+    N := 1;
+    if (S[I] < #128) or PlatIsUtf8(@S[I], Length(S) - I + 1, N) then Result := Result + Copy(S, I, N)
+    else for J := I to I + N - 1 do Result := Result + PlatUtf8(Ord(PlatByteToWide(Ord(S[J]))));
+    Inc(I, N);
+  end;
 end;
 
 function Ask_(const Title, ALabel: ShortString; var S: ShortString; Limit: Byte; Hist: Word): Word;
-var
-  Old: Boolean;
 begin
-  Old := PlatKeysToPage;
-  PlatKeysToPage := True;
   Result := InputBox(Title, ALabel, S, Limit, Hist);
-  PlatKeysToPage := Old;
-end;
-
-function Utf8Len(C: Char): Integer;
-begin
-  case C of
-    #$C2..#$DF: Result := 2;
-    #$E0..#$EF: Result := 3;
-    #$F0..#$F4: Result := 4;
-  else Result := 1;
-  end;
 end;
 
 { A name from a panel. Call inside U8On. }
@@ -287,6 +254,7 @@ begin
   W := UTF8Decode(S);
   if (W = '') or (Length(W) > 250) then Exit;
   Bad := False;
+  if GetACP = CP_UTF8 then begin if Length(S) <= 250 then Result := S; Exit end;
   N := WideCharToMultiByte(CP_ACP, 0, PWideChar(W), Length(W), @Result[1], 250, nil, @Bad);
   if not Bad then SetLength(Result, N);
 end;
@@ -333,7 +301,7 @@ end;
 { ---- running a tool ---- }
 
 var
-  Held: array[0..31] of Word;            { typed while a tool was running }
+  Held: array[0..31] of LongWord;        { typed while a tool was running; a letter has got the upper half too }
   HeldN: Integer = 0;
 
 function EscPressed: Boolean;
@@ -345,7 +313,11 @@ begin
   Result := (E.What = evKeyDown) and (E.KeyCode = kbEsc);
   if Result then HeldN := 0
   else if (E.What = evKeyDown) and (HeldN <= High(Held)) then
-  begin Held[HeldN] := E.KeyCode; Inc(HeldN) end;
+  begin
+    Held[HeldN] := E.KeyCode;
+    if PlatLetter <> 0 then Held[HeldN] := PlatLetter or $80000000;
+    Inc(HeldN);
+  end;
 end;
 
 { Shows a note if it takes a while. Reading can be stopped with Esc; writing is
@@ -378,7 +350,8 @@ begin
       if Stopped then begin Result.Kill_; Break end;
       PlatSleepMs(10);
     end;
-  for Depth := HeldN - 1 downto 0 do PlatReturnKey(Held[Depth], 0);
+  for Depth := HeldN - 1 downto 0 do
+    if Held[Depth] and $80000000 <> 0 then PlatReturnLetter(Held[Depth] and $1FFFFF) else PlatReturnKey(Held[Depth], 0);
   HeldN := 0;
   Note^.Free;
 end;
@@ -708,7 +681,7 @@ begin
   D^.Button(Tr('Cancel', 'Отмена'), cmCancel, bfNormal);
   D^.ShowTags(0);
   if D^.Tags = nil then D^.Line^.Select else D^.List^.Select;
-  C := Exec_(D);
+  C := Desktop^.ExecView(D);
   { a name still in the line when Save is pressed counts }
   if (C = cmOK) and (D^.Line^.Data^ <> '') then D^.AddTyped;
   if C <> cmOK then begin D^.Tags := nil; D^.List^.Rows := nil; Dispose(D, Done); Exit end;
@@ -824,7 +797,7 @@ begin
   D^.Button(Tr('Close', 'Закрыть'), cmCancel, bfNormal);
   D^.List^.Fill(Rows, 0);
   D^.List^.Select;
-  C := Exec_(D);
+  C := Desktop^.ExecView(D);
   At := D^.List^.Focused;
   D^.List^.Rows := nil;
   Dispose(D, Done);
@@ -922,7 +895,7 @@ var
           RowOf[High(RowOf)] := -1;
         end;
         SetLength(Rows, Length(Rows) + 1); SetLength(RowOf, Length(Rows));
-        S := Copy(ToDos(M[I].Title), 1, 24);
+        S := CutCells(ToDos(M[I].Title), 24);
         while Length(S) < 25 do S := S + ' ';
         if M[I].Value = Differ then S := '  ' + S + Tr('(different values)', '(разные значения)')
         else S := '  ' + S + Copy(ToDos(M[I].Value), 1, 220);
@@ -963,7 +936,7 @@ begin
   repeat
     D^.List^.Fill(Rows, At);
     D^.List^.Select;
-    C := Exec_(D);
+    C := Desktop^.ExecView(D);
     At := D^.List^.Focused;
     Again := False;
     I := -1;
@@ -985,7 +958,7 @@ begin
             if T = Differ then T := '';
             S := ToDosEx(T, Lossy);
             Old := S;
-            Ask := ' ' + Copy(ToDos(M[I].Title), 1, 40) + ' ';
+            Ask := ' ' + CutCells(ToDos(M[I].Title), 40) + ' ';
             if Pos(', ', T) > 0 then
               if (M[I].Name = 'Keywords') or (M[I].Name = 'Subject') then Ask := Ask + Tr('(separate with commas) ', '(через запятую) ');
             U8Off;

@@ -39,6 +39,21 @@ The mouse works too, and calls the same commands.
 
 ![Command search](images/gui-commands.png)
 
+## Several things at once
+
+Whatever you open is a page of its own and stays open. A row at the top shows them as soon as there are two.
+
+| Key | Action |
+| :--- | :--- |
+| Alt+0 | List of all pages; F8 closes one |
+| Ctrl+Tab, Ctrl+Shift+Tab | The next page, the one before |
+| Alt+Z | Two pages side by side, and back |
+| Ctrl+W | Close this page |
+| Alt+J | To the terminal, and back to the panels |
+| Alt+Shift+J | Another terminal |
+
+The pages are there again when you start `dn --gui` the next time. A program that runs in a terminal is not, only the shell in its folder.
+
 ## Finding files
 
 **Alt+F7** searches the folder and everything below it with the built-in [fd](https://github.com/sharkdp/fd). Type part of a name, or patterns such as `*.jpg;*.png`, and add conditions if you need them: `size:+2M`, `size:-10k`, `newer:7d`, `older:2026-01-31`, `type:folder`, `-old*` to leave names out, or `re:` before a regular expression. Hidden and git-ignored files are included.
@@ -207,6 +222,7 @@ To keep them on a USB stick, create an empty `dn-gui.ini` next to the binary. It
 ## What it cannot do yet
 
 - The interface is in English only. File names and text in other languages are shown.
+- Lines have left to right as their main direction, also when all of their letters run the other way.
 - On Wayland it runs through XWayland, which desktops normally include. There is no native Wayland backend.
 - Copying keeps dates and basic permissions, but not extended attributes or access control lists.
 - Archives open in the program your system uses for them, not as folders. The terminal interface has its own archive support.

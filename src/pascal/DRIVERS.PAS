@@ -304,6 +304,13 @@ procedure MoveColor(var Buf; Num, Attr: Byte);
 procedure MoveBuf(var Dest; var Source; Attr: Byte; Count: Word);
 procedure MoveChar(var Dest; C: Char; Attr: Byte; Count: Word);
 procedure MoveCStr(var Dest; const Str: String; Attrs: Word);
+{$IFNDEF CPUI8086}
+procedure FillCells(var Dest; Count: LongInt; C: TCell);
+{ The same for bytes; the answer is how many cells they have taken }
+function  MoveText(var Dest; P: PChar; Len: LongInt; Attr: Byte): LongInt;
+{ What a key puts into a text: '' for one that is no text }
+function  TypedText(const Event: TEvent): String;
+{$ENDIF}
 procedure MoveStr(var Dest; const Str: String; Attr: Byte);
 function CStrLen(const S: String): Integer;
 
@@ -1202,10 +1209,10 @@ begin
   if (ScreenBuffer = nil) or (AllocatedScreenCells < LongInt(ScreenWidth) * LongInt(ScreenHeight)) then
   begin
     if ScreenBuffer <> nil then
-      FreeMem(ScreenBuffer, AllocatedScreenCells * 2);
+      FreeMem(ScreenBuffer, AllocatedScreenCells * SizeOf(TCell));
     AllocatedScreenCells := LongInt(ScreenWidth) * LongInt(ScreenHeight);
-    GetMem(ScreenBuffer, AllocatedScreenCells * 2);
-    FillWord(ScreenBuffer^, AllocatedScreenCells, $0720);
+    GetMem(ScreenBuffer, AllocatedScreenCells * SizeOf(TCell));
+    FillCells(ScreenBuffer^, AllocatedScreenCells, $0720);
   end;
   CheckSnow := False;
 end;
@@ -1315,7 +1322,7 @@ begin
    if not ScreenSaved then
     begin
      if UserScreen <> nil then FreeMem(UserScreen, UserScreenSize);
-     UserScreenSize := {memw[$40:$4C];} ScreenWidth * ScreenHeight * 2;
+     UserScreenSize := {memw[$40:$4C];} ScreenWidth * ScreenHeight * SizeOf(TCell);
      UserScreenWidth := ScreenWidth;
      GetMem(UserScreen, UserScreenSize);
      Move(ScreenBuffer^, UserScreen^, UserScreenSize);
@@ -1358,9 +1365,9 @@ end;
   procedure FillEStr( X, Y: Integer );
   var
     I, Offset, Count: Integer;
-    Buf: PWordArray;
+    Buf: PCellArray;
   begin
-    Buf := PWordArray(ScreenBuffer);
+    Buf := PCellArray(ScreenBuffer);
     if Buf = nil then Exit;
     Count := ScreenWidth - X;
     Offset := Y * ScreenWidth + X;
@@ -1375,9 +1382,9 @@ begin
     if WordRec(OldCursorPos).Lo > ScreenWidth - 1 then WordRec(OldCursorPos).Lo := ScreenWidth - 1;
 {    Shift := Byte(( SkyEnabled = 0 ) and ( InterfaceData.Options and ouiHideStatus = 0 ));}
     Shift := 0; {////////////////////}
-    H := UserScreenSize div (UserScreenWidth * 2) - 1 - Shift;
+    H := UserScreenSize div (UserScreenWidth * SizeOf(TCell)) - 1 - Shift;
     For I := 0 to H do begin
-      Move(PWordArray(UserScreen)^[(I+Shift)*UserScreenWidth], PWordArray(ScreenBuffer)^[I*ScreenWidth], J*2);
+      Move(PCellArray(UserScreen)^[(I+Shift)*UserScreenWidth], PCellArray(ScreenBuffer)^[I*ScreenWidth], J*SizeOf(TCell));
       If J < ScreenWidth then FillEStr( J, I );
     end;
     For I := H + 1 to ScreenHeight - 1 do FillEStr( 0, I );
@@ -1387,7 +1394,7 @@ begin
     end;
     if OldCursorShape <> $FFFF then begin
       if WordRec(OldCursorShape).Hi > $10 then OldCursorShape := $607;
-      WordRec(PWordArray(ScreenBuffer)^[Lo(OldCursorPos)+Hi(OldCursorPos)*ScreenWidth]).Hi := 7;
+      CellRec(PCellArray(ScreenBuffer)^[Lo(OldCursorPos)+Hi(OldCursorPos)*ScreenWidth]).Hi := 7;
     end;
   end else
     If ClsAct then ClearScreen;
@@ -1415,7 +1422,7 @@ begin
   PlatDoneVideo;
   if ScreenBuffer <> nil then
   begin
-    FreeMem(ScreenBuffer, AllocatedScreenCells * 2);
+    FreeMem(ScreenBuffer, AllocatedScreenCells * SizeOf(TCell));
     ScreenBuffer := nil;
     AllocatedScreenCells := 0;
   end;
@@ -1580,7 +1587,7 @@ end;
 {$ELSE}
 begin
   if ScreenBuffer <> nil then
-    FillWord(ScreenBuffer^, ScreenWidth * ScreenHeight, $0720);
+    FillCells(ScreenBuffer^, ScreenWidth * ScreenHeight, $0720);
 end;
 {$ENDIF}
 
@@ -1887,12 +1894,12 @@ end;
 procedure SwapStatusLine(var Buffer; ShadowAttr: Byte);
 var
   I, J, TopY, LeftX: Integer;
-  Src, Dst: PWordArray;
+  Src, Dst: PCellArray;
   Offs: LongInt;
 begin
   if ScreenBuffer = nil then Exit;
-  Src := PWordArray(@Buffer);
-  Dst := PWordArray(ScreenBuffer);
+  Src := PCellArray(@Buffer);
+  Dst := PCellArray(ScreenBuffer);
   TopY := (ScreenHeight - 6) div 2;
   LeftX := (ScreenWidth - 40) div 2;
   for I := 0 to 5 do
@@ -1914,18 +1921,18 @@ var
   C,AC,WW,K : Word;
   P : Pointer;
   S : string[63];
-  B,SW : PWordArray;
+  B,SW : PCellArray;
   I : Byte;
   Event: TEvent;
   PExit, ActiveButton: Byte;
 
-function GetCoord(X, Y: Integer): Word;
+function GetCoord(X, Y: Integer): LongInt;
 begin
- GetCoord := ((ScreenHeight-6) div 2+Y)*(ScreenWidth*2)+((ScreenWidth-40) div 2+X)*2;
+ GetCoord := (LongInt((ScreenHeight-6) div 2+Y)*ScreenWidth+((ScreenWidth-40) div 2+X))*SizeOf(TCell);
 end;
 
 Procedure DrawButton(No : Byte; State : Boolean);
-var X,I : Word;
+var X: LongInt; I : Word;
     P   : PString;
 begin
  I:=NumButtons[ErrorCode];
@@ -1995,7 +2002,7 @@ if Abort then
   if Lo(ScreenMode) = smMono then
     begin C := SysMonoAttr; AC := $0F07 end else
     begin C := SysColorAttr; AC := SysColorButtonAttr end;
-  GetMem(B, 42*7*2); GetMem(SW, 42*7*2);
+  GetMem(B, 42*7*SizeOf(TCell)); GetMem(SW, 42*7*SizeOf(TCell));
   MoveChar(B^, ' ', Byte(C), 42*6);
   MoveChar(B^, 'Í', Byte(C), 40);
   MoveChar(B^, 'É', Byte(C), 1);
@@ -2015,7 +2022,7 @@ if Abort then
   if I > 0 then begin S[I] := Char(Drive+65); S[I+1] := ':' end;
   MoveStr(B^[42*2+1+(38-Length(S)) div 2], S, Byte(C));
   for I := 0 to 6 do
-   Move(PByteArray(ScreenBuffer)^[GetCoord(0,I)], SW^[I*42], 84);
+   Move(PByteArray(ScreenBuffer)^[GetCoord(0,I)], SW^[I*42], 42*SizeOf(TCell));
   HideMouse;
   SwapStatusLine(B^, ShadowAttr);
   for i:=1 to NumButtons[ErrorCode] do DrawButton(i,i=2);
@@ -2056,10 +2063,10 @@ if Abort then
   until (PExit  > 0);
   HideMouse;
   for I := 0 to 6 do
-   Move(SW^[I*42], PByteArray(ScreenBuffer)^[GetCoord(0,I)], 84);
+   Move(SW^[I*42], PByteArray(ScreenBuffer)^[GetCoord(0,I)], 42*SizeOf(TCell));
   ShowMouse;
-  FreeMem(B, 42*7*2);
-  FreeMem(SW, 42*7*2);
+  FreeMem(B, 42*7*SizeOf(TCell));
+  FreeMem(SW, 42*7*SizeOf(TCell));
 {$IFDEF CPUI8086}
   asm   POP     CX
         PUSH    DX
@@ -2525,109 +2532,121 @@ end;
 procedure MoveBuf(var Dest; var Source; Attr: Byte; Count: Word);
 var
   I: Integer;
-  D: PWordArray;
+  D: PCellArray;
   S: PByteArray;
-  A: Word;
+  A: TCell;
 begin
   if Count = 0 then Exit;
   D := @Dest;
   S := @Source;
-  A := Word(Attr) shl 8;
+  A := TCell(Attr) shl 8;
   for I := 0 to Count - 1 do
     D^[I] := A or S^[I];
+end;
+
+procedure FillCells(var Dest; Count: LongInt; C: TCell);
+var
+  I: LongInt;
+begin
+  for I := 0 to Count - 1 do PCellArray(@Dest)^[I] := C;
 end;
 
 procedure MoveChar(var Dest; C: Char; Attr: Byte; Count: Word);
 var
   I: Integer;
-  D: PWordArray;
-  W: Word;
+  D: PCellArray;
 begin
   if Count = 0 then Exit;
   D := @Dest;
-  if C <> #0 then
-  begin
-    W := (Word(Attr) shl 8) or Ord(C);
-    for I := 0 to Count - 1 do
-      D^[I] := W;
-  end
+  if C <> #0 then FillCells(Dest, Count, TCell(Attr) shl 8 or Ord(C))
   else
-  begin
-    W := Word(Attr) shl 8;
     for I := 0 to Count - 1 do
-      D^[I] := (D^[I] and 255) or W;
+      D^[I] := D^[I] and $FFFF00FF or TCell(Attr) shl 8;
+end;
+
+{ Cells for a text that belongs to a program or to the outside, see PlatIsUtf8 }
+function MoveText(var Dest; P: PChar; Len: LongInt; Attr: Byte): LongInt;
+var
+  I, N, At_: LongInt;
+  D: PCellArray;
+  A: TCell;
+begin
+  D := @Dest;
+  A := TCell(Attr) shl 8;
+  I := 0; At_ := 0;
+  while I < Len do
+  begin
+    if P[I] < #128 then N := 1
+    else if PlatIsUtf8(P + I, Len - I, N) then
+    begin
+      Inc(At_, PlatPutUtf8(PPlatCells(@D^[At_]), P + I, N, N, Attr));
+      Inc(I, N);
+      Continue;
+    end;
+    for N := I to I + N - 1 do begin D^[At_] := A or Ord(P[N]); Inc(At_) end;
+    I := N + 1;
   end;
+  MoveText := At_;
 end;
 
 procedure MoveCStr(var Dest; const Str: String; Attrs: Word);
 var
-  I, Len, DIdx: Integer;
-  D: PWordArray;
-  NormAttr, HighAttr, CurAttr: Word;
-  C, Tilde: Char;
+  I, J, DIdx: Integer;
+  Attr: Byte;
+  Tilde: Char;
 begin
-  Len := Length(Str);
-  if Len = 0 then Exit;
-  D := @Dest;
-  NormAttr := Byte(Lo(Attrs));
-  HighAttr := Byte(Hi(Attrs));
-  CurAttr := NormAttr;
+  Attr := Lo(Attrs);
   Tilde := '~';
   DIdx := 0;
-  for I := 1 to Len do
+  I := 1;
+  while I <= Length(Str) do
   begin
-    C := Str[I];
-    if C = Tilde then
-    begin
-      if CurAttr = NormAttr then
-        CurAttr := HighAttr
-      else
-        CurAttr := NormAttr;
-    end
-    else if C = #0 then
-    begin
-      Tilde := #0;
-    end
-    else
-    begin
-      D^[DIdx] := (CurAttr shl 8) or Ord(C);
-      Inc(DIdx);
+    if Str[I] = Tilde then
+      if (Attr = Lo(Attrs)) then Attr := Hi(Attrs) else Attr := Lo(Attrs)
+    else if Str[I] = #0 then Tilde := #0
+    else begin
+      J := I;
+      while (J < Length(Str)) and (Str[J + 1] <> Tilde) and (Str[J + 1] <> #0) do Inc(J);
+      Inc(DIdx, MoveText(PCellArray(@Dest)^[DIdx], @Str[I], J - I + 1, Attr));
+      I := J;
     end;
+    Inc(I);
   end;
 end;
 
 procedure MoveStr(var Dest; const Str: String; Attr: Byte);
-var
-  I, Len: Integer;
-  D: PWordArray;
-  A: Word;
 begin
-  Len := Length(Str);
-  if Len = 0 then Exit;
-  D := @Dest;
-  A := Word(Attr) shl 8;
-  for I := 1 to Len do
-    D^[I - 1] := A or Ord(Str[I]);
+  if Str <> '' then MoveText(Dest, @Str[1], Length(Str), Attr);
+end;
+
+function TypedText(const Event: TEvent): String;
+begin
+  TypedText := '';
+  if (Event.What <> evKeyDown) or (Event.CharCode < ' ') then Exit;
+  if (Event.CharCode < #128) and ((PlatLetter = 0) or (Event.KeyCode <> PlatLetterKey)) then TypedText := Event.CharCode
+  else if (PlatLetter <> 0) and (Event.KeyCode = PlatLetterKey) then TypedText := PlatUtf8(PlatLetter)
+  else TypedText := PlatUtf8(Ord(PlatByteToWide(Ord(Event.CharCode))));
 end;
 
 function CStrLen(const S: String): Integer;
 var
-  I, Len, Count: Integer;
-  C, Tilde: Char;
+  I, J, Count: Integer;
+  Tilde: Char;
 begin
-  Len := Length(S);
-  Count := Len;
+  Count := 0;
   Tilde := '~';
-  for I := 1 to Len do
+  I := 1;
+  while I <= Length(S) do
   begin
-    C := S[I];
-    if C = Tilde then
-      Dec(Count)
-    else if C = #0 then
+    if S[I] = #0 then Tilde := #0
+    else if S[I] <> Tilde then
     begin
-      Tilde := #0;
-      Dec(Count);
+      J := I;
+      while (J < Length(S)) and (S[J + 1] <> Tilde) and (S[J + 1] <> #0) do Inc(J);
+      Inc(Count, TextCells(@S[I], J - I + 1));
+      I := J;
     end;
+    Inc(I);
   end;
   CStrLen := Count;
 end;
@@ -2653,7 +2672,7 @@ Procedure FatalError ;
 var
   C,AC,PP,FH : Word;
   P : Pointer;
-  B : array[0..42] of Word;
+  B : array[0..42] of TCell;
 
   {!!!!!}
   PPP: TByteArray absolute FreeStr;
@@ -2930,14 +2949,12 @@ end;
 {$ELSE}
 var
   I: Integer;
-  D: PWordArray;
-  A: Word;
+  D: PCellArray;
 begin
   if Num = 0 then Exit;
   D := @Buf;
-  A := Word(Attr) shl 8;
   for I := 0 to Num - 1 do
-    D^[I] := (D^[I] and 255) or A;
+    D^[I] := D^[I] and $FFFF00FF or TCell(Attr) shl 8;
 end;
 {$ENDIF}
 
@@ -3691,7 +3708,7 @@ procedure FlushScreenBuffer;
 begin
 {$IFNDEF CPUI8086}
   if (ScreenBuffer <> nil) and (ScreenWidth > 0) and (ScreenHeight > 0) then
-    PlatFlushScreen(PPlatWordArray(ScreenBuffer), ScreenWidth, ScreenHeight,
+    PlatFlushScreen(PPlatCells(ScreenBuffer), ScreenWidth, ScreenHeight,
                     PlatCurX, PlatCurY, PlatCurLines, False);
 {$ENDIF}
 end;
@@ -3707,12 +3724,12 @@ begin
     if (NewW <> ScreenWidth) or (NewH <> ScreenHeight) then
     begin
       if ScreenBuffer <> nil then
-        FreeMem(ScreenBuffer, AllocatedScreenCells * 2);
+        FreeMem(ScreenBuffer, AllocatedScreenCells * SizeOf(TCell));
       ScreenWidth := NewW;
       ScreenHeight := NewH;
       AllocatedScreenCells := LongInt(ScreenWidth) * LongInt(ScreenHeight);
-      GetMem(ScreenBuffer, AllocatedScreenCells * 2);
-      FillWord(ScreenBuffer^, AllocatedScreenCells, $0720);
+      GetMem(ScreenBuffer, AllocatedScreenCells * SizeOf(TCell));
+      FillCells(ScreenBuffer^, AllocatedScreenCells, $0720);
       ScreenResized := True;
       CheckScreenResize := True;
     end;

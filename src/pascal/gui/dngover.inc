@@ -23,6 +23,7 @@ procedure TApp.FieldIn(const R: TRect; const I: TInput; const Ghost: AnsiString;
 var
   X, A, B, Sh_, Base, W_: Integer;
   V: TInput;
+  Pc: TParts;
 
   function Dots(N: Integer): AnsiString;
   var
@@ -34,7 +35,7 @@ var
 
   function PosOf(N: Integer): Integer;
   begin
-    PosOf := Round(TW(Face, fs + 0.5, Copy(V.Text, 1, N)));
+    PosOf := Round(CaretX(Face, (fs + 0.5) * S, V.Text, N));
   end;
 
 begin
@@ -53,9 +54,12 @@ begin
   if V.Text = '' then Txt(faSans, fs + 0.5, X, Base, Ghost, T.Faint);
   if V.Anchor <> V.Caret then
   begin
-    A := PosOf(V.Anchor); B := PosOf(V.Caret);
-    if A > B then begin A := B; B := PosOf(V.Anchor) end;
-    C.Fill(X + A - Sh_, R.Y + D(6), B - A, R.H - D(12), Mix(T.Panel, T.Folder, 95));
+    Pc := Covers(Face, fs + 0.5, V.Text, Min(V.Anchor, V.Caret), Max(V.Anchor, V.Caret));
+    for A := 0 to High(Pc) do
+    begin
+      B := Round(Pc[A].X0);
+      C.Fill(X + B - Sh_, R.Y + D(6), Round(Pc[A].X1) - B, R.H - D(12), Mix(T.Panel, T.Folder, 95));
+    end;
   end;
   Txt(Face, fs + 0.5, X - Sh_, Base, V.Text, T.Text);
   if Active then C.Fill(X + PosOf(V.Caret) - Sh_, R.Y + D(7), D(2), R.H - D(14), T.Accent);
@@ -128,6 +132,7 @@ begin
     ovBoxes: DrawBoxes;
     ovAccount: DrawAccount;
     ovHeads: DrawHeads;
+    ovPages: DrawPagesList;
   end;
 end;
 
@@ -581,6 +586,7 @@ begin
     cfDraft: if B = 0 then SendDraft(True) else if B = 1 then CloseWrite;
     cfPdfClose..cfPdfOver: PdConfirm(CfKind, B);
     cfPicLeave..cfPicThere: PxConfirm(CfKind, B);
+    cfTermEnd: if B = 0 then CloseTerm;
     cfQuitMail: if B = 0 then Quit := True;
     cfQuitJob: if B = 0 then begin if Job <> nil then Job.Cancel; Quit := True end;
   end;
@@ -1205,6 +1211,7 @@ begin
         end
         else if FindCmd(K, M) <> cmNone then Exec(FindCmd(K, M));
       end;
+    ovPages: Result := PagesListKey(K, M);
     ovPalette:
       if K = kkEsc then Ov := ovNone
       else if K = kkEnter then RunPalette
