@@ -1918,7 +1918,12 @@ begin
   fpClose(F);
   if not Good then Exit;
   Unix.ReadTimezoneFile(S);
+  { FreeBSD has a newer Free Pascal, 3.2.3, with another way to say it }
+{$IF declared(RefreshTZInfo)}
+  Unix.RefreshTZInfo;
+{$ELSE}
   Unix.GetLocalTimezone(fpTime);
+{$ENDIF}
 end;
 
 procedure UnixWriteAll(const S: AnsiString);
