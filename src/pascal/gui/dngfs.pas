@@ -840,6 +840,12 @@ var
 begin
 {$IFDEF DARWIN}
   Base := JoinPath(HomeDir, '.Trash');
+  { a new user may not have one yet }
+  if not DirExists_(Base) then
+  begin
+    if not MakeDirs(Base) then Exit(False);
+    fpChmod(PChar(Base), &700);
+  end;
   Dst := JoinPath(Base, NameOf(P));
   if Exists(Dst) then Dst := Dst + ' ' + FormatDateTime('hh.nn.ss.zzz', Now);
   Result := Rename_(P, Dst, False);
