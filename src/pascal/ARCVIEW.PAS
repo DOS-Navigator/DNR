@@ -47,7 +47,7 @@
 Unit ArcView;
 {$V-} { relaxed var-string checks: DN 1.51's original build setting, lost with its TURBO.CFG; see TOOLCHAIN.md }
 
-Interface uses Dos,Objects,Views,Drivers,FViewer,FlPanel,FilesCol,DiskInfo,
+Interface uses Dos {$IFNDEF CPUI8086}, DnTime {$ENDIF},Objects,Views,Drivers,FViewer,FlPanel,FilesCol,DiskInfo,
                DblWnd,HistList,HideView,RStrings,Drives,Commands,Archiver,
                FStorage, ObjType, Advance;
 const

@@ -54,7 +54,7 @@ UNIT Advance;
 
 INTERFACE
 
-USES Dos;
+USES Dos {$IFNDEF CPUI8086}, DnTime {$ENDIF};
 
 const
   TextReaderBufSize = $1000;

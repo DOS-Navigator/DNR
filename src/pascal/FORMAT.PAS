@@ -54,7 +54,7 @@
    interface
 {$ENDIF}
 
- uses  Objects,DOS,advance;
+ uses  Objects,DOS {$IFNDEF CPUI8086}, DnTime {$ENDIF},advance;
 
  Const
 

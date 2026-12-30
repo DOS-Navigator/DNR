@@ -76,7 +76,7 @@ procedure CM_Branch(AFP: Pointer);
 
 
 implementation
-uses Advance, Dos, Objects, Dialogs, FilesCol, Views, DnApp,
+uses Advance, Dos {$IFNDEF CPUI8086}, DnTime {$ENDIF}, Objects, Dialogs, FilesCol, Views, DnApp,
      Commands, Drivers, FlPanel, FlPanelX, Drives, FileCopy, Gauge, Gauges,
      Archiver, Startup, SWE, Validate, DnMessages, Menus, DnHelp, FileFind,
      Tree, FBB, DnUtil {$IFNDEF CPUI8086}, TagMeta, FileJob, SpotDrv {$ENDIF};

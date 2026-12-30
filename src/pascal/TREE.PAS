@@ -52,7 +52,7 @@ unit Tree;
 
 interface
 uses Drivers, Objects, DiskTool, Memory, Advance, Startup,
-     Dialogs, Views, DOS, FilesCol, HideView, DNHelp, ObjType;
+     Dialogs, Views, DOS {$IFNDEF CPUI8086}, DnTime {$ENDIF}, FilesCol, HideView, DNHelp, ObjType;
 
 type
     PTreeWindow = ^TTreeWindow;

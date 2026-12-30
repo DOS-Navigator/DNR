@@ -159,7 +159,7 @@ uses
   , Windows
 {$ENDIF}
 {$IFDEF UNIX}
-  , BaseUnix, Unix, TermIO
+  , BaseUnix, Unix, TermIO, DnTime
 {$ENDIF}
   ;
 
@@ -1893,39 +1893,6 @@ begin
     SigWinchReceived := True;
 end;
 
-{ The zone of the clock. Free Pascal 3.2 follows TZ only behind a colon, and believes /etc/timezone, which can be out
-  of date, more than /etc/localtime. The calendar has the same rule: here() in ical.rs }
-procedure UnixZone;
-var
-  S, Dir: AnsiString;
-  F: cInt;
-  B: array[0..3] of Char;
-  Good: Boolean;
-begin
-  S := SysUtils.GetEnvironmentVariable('TZ');
-  if (S <> '') and (S[1] = ':') then Delete(S, 1, 1);
-  if S = '' then S := '/etc/localtime'
-  else if S[1] <> '/' then
-  begin
-    Dir := SysUtils.GetEnvironmentVariable('TZDIR');
-    if Dir = '' then Dir := '/usr/share/zoneinfo';
-    S := Dir + '/' + S;
-  end;
-  if Length(S) > 255 then Exit;
-  F := fpOpen(S, O_RDONLY);
-  if F < 0 then Exit;
-  Good := (fpRead(F, B, 4) = 4) and (B[0] = 'T') and (B[1] = 'Z') and (B[2] = 'i') and (B[3] = 'f');
-  fpClose(F);
-  if not Good then Exit;
-  Unix.ReadTimezoneFile(S);
-  { FreeBSD has a newer Free Pascal, 3.2.3, with another way to say it }
-{$IF declared(RefreshTZInfo)}
-  Unix.RefreshTZInfo;
-{$ELSE}
-  Unix.GetLocalTimezone(fpTime);
-{$ENDIF}
-end;
-
 procedure UnixWriteAll(const S: AnsiString);
 var
   Off, Rem, W: SizeInt;
@@ -2704,6 +2671,7 @@ var
   TV: TTimeVal;
 begin
   fpGetTimeOfDay(@TV, nil);
+  ZoneTick(TV.tv_sec);
   PlatGetTickMs := QWord(TV.tv_sec) * 1000 + QWord(TV.tv_usec div 1000);
 end;
 
@@ -3070,8 +3038,4 @@ begin
   PlatGetBiosTicks := LongInt((PlatGetTickMs * 182 div 10000) mod 1573040);
 end;
 
-{$IFDEF UNIX}
-initialization
-  UnixZone;
-{$ENDIF}
 end.
