@@ -106,6 +106,7 @@ end;
 
 procedure TSafe.Keep(const What, Path: AnsiString; const Text: RawByteString);
 var
+  First: Boolean;
   T0: QWord;
   S: RawByteString;
 begin
@@ -122,18 +123,24 @@ begin
     Inc(Made);
     Name := JoinPath(SafeDir, FormatDateTime('yyyymmdd-hhnnss', Now) + '-' + IntToStr(GetProcessID) + '-' + IntToStr(Made));
   end;
-  { the text comes first: information without a text would promise too much }
-  if not SaveBytes(Name + '.text', Text) then Exit;
-  if (Hold = NoFile) or (Path <> WasPath) then
+  { where it belongs comes first: dn can end between the two, and a text alone is offered to nobody }
+  First := Hold = NoFile;
+  if First or (Path <> WasPath) then
   begin
-    if Hold <> NoFile then FileClose(Hold);
+    if not First then FileClose(Hold);
     Hold := Lock_(Name + '.info', True);
     if Hold = NoFile then begin RemoveFile(Name + '.text'); Exit end;
     S := 'dn unsaved text 1' + #10 + What + #10 + Path + #10;
     FileWrite(Hold, S[1], Length(S));
+    WasPath := Path;
+  end;
+  if not SaveBytes(Name + '.text', Text) then
+  begin
+    { an older copy stays }
+    if First then begin FileClose(Hold); Hold := NoFile; RemoveFile(Name + '.info') end;
+    Exit;
   end;
   Was := Text;
-  WasPath := Path;
   At := NowMs;
   Cost := At - T0;
 end;
@@ -190,9 +197,13 @@ begin
     if K < 0 then K := 0;
     SetLength(S, K);
     FileClose(H);
-    if Line <> 'dn unsaved text 1' then Continue;
-    X.What := Line;
-    X.Path := Line;
+    { empty when dn ended while it wrote this: a text all the same, only nobody knows whose }
+    if S = '' then X.What := 'text'
+    else begin
+      if Line <> 'dn unsaved text 1' then Continue;
+      X.What := Line;
+      X.Path := Line;
+    end;
     if not dngfs.Stat(X.Name + '.text', E, True) then begin RemoveFile(X.Name + '.info'); Continue end;
     X.Time := E.Time;
     X.Newer := (X.Path <> '') and dngfs.Stat(X.Path, F, True) and (F.Time > E.Time);

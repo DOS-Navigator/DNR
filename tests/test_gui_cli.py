@@ -2523,6 +2523,44 @@ class TuiUnsaved(Tui):
                 self.assertFalse(self.kept.exists())
                 self.assertTrue(s.close())
 
+    def test_ended_while_it_was_kept(self):
+        """What was written about the text is empty: the text is offered all the same"""
+        self.kept.mkdir()
+        (self.kept / "20261230-120000-99999-1.text").write_text("only words\n")
+        (self.kept / "20261230-120000-99999-1.info").write_bytes(b"")
+        s = self.open_("Not saved", "A new text, ")
+        s.send("\r")
+        s.until(lambda: s.shows("Edit - ", "only words"))
+        self.assertTrue(any(b"only words" in x.read_bytes() for x in self.kept.glob("*.text")))
+
+    def test_what_belongs_to_it_comes_first(self):
+        """dn can end at any moment: there is never a text without the file that says where it belongs"""
+        alone = []
+
+        def look():
+            while not done.is_set():
+                try:
+                    n = os.listdir(self.kept)
+                except OSError:
+                    continue
+                if any(x.endswith(".text") for x in n) and not any(x.endswith(".info") for x in n):
+                    alone.append(n)
+        s = self.open_()
+        for _ in range(4):
+            done = threading.Event()
+            t = threading.Thread(target=look)
+            t.start()
+            try:
+                self.change(s)
+            finally:
+                done.set()
+                t.join()
+            s.send("\x1b")
+            s.until("odified")
+            s.send("n")
+            s.until(lambda: not self.kept.exists() and s.shows("F10", "make it.mk"))
+        self.assertEqual(alone, [])
+
     def test_later_and_trash(self):
         s = self.open_()
         self.change(s)
@@ -6651,6 +6689,18 @@ class TuiSeek(InTerminal, Seek):
         s = self.open_(SHIFT_F7, "Search everything", *words, name="plain")
         s.drain(0.5)
         return s
+
+    def test_words_before_the_folders_are_known(self):
+        """The list of folders came late, in the place of what was found, and Enter chose the first one"""
+        s = self.open_("", name="plain")
+        s.send(SHIFT_F7 + "harbour")
+        s.until("Search everything")
+        s.drain(2)
+        self.assertFalse(s.shows("Where dn looks"), str(s.screen))
+        self.assertIn("harbour", str(s.screen))
+        s.send("\r")
+        s.drain(0.5)
+        self.assertFalse(s.shows("[x]"), str(s.screen))
 
     def test_choose_a_folder_and_find(self):
         self.put("Reports/plan.md", "# Plan\n\n" + "nothing\n" * 60 + "The harbour opens in spring.\n")
