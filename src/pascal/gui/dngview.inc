@@ -320,7 +320,7 @@ var
   N: AnsiString;
 begin
   N := '';
-  if Doc <> nil then N := NameOf(Doc.Path);
+  if Doc <> nil then begin N := NameOf(Doc.Path); Doc.Unguard end;
   FreeAndNil(Doc); FreeAndNil(CdDoc);
   Screen := scPanels;
   Ov := ovNone;
@@ -501,7 +501,7 @@ begin
   if not Force and Doc.Stale then
     Confirm(cfOverwrite, NameOf(Doc.Path) + ' was changed by another program',
             ['Saving replaces those changes with your version.'], ['Replace', 'Cancel'], True)
-  else if Doc.Save then Say('Saved ' + NameOf(Doc.Path))
+  else if Doc.Save then begin Say('Saved ' + NameOf(Doc.Path)); SavedTo(Doc.Path) end
   else Say('Not saved: ' + LastErr + '. Your text is still here.', True);
 end;
 
@@ -560,7 +560,7 @@ begin
   end;
   if Sh <> nil then begin Say('A command is still running. See its output with ' + CmdKey(cmOutput) + '.', True); Exit end;
   Sh := TShellRun.Create;
-  if not Sh.Start(X, P[Act].Path) then
+  if not Sh.Start(X, LocalDir(P[Act].Path)) then
   begin
     Say('Cannot run it: ' + LastErr, True);
     FreeAndNil(Sh);
@@ -713,7 +713,7 @@ begin
   C.Frame(R.X, R.Y, R.W, R.H, R_(10), S, T.Line);
   E := P[Act].Now_;
   if E = nil then Exit;
-  if E^.Kind = kUp then F := ParentOf(P[Act].Path) else F := JoinPath(P[Act].Path, E^.Name);
+  if E^.Kind = kUp then F := UpOf(P[Act].Path) else F := JoinPath(P[Act].Path, E^.Name);
   if (F <> PvPath) or (E^.Time <> PvTime) then
   begin
     PvPath := F; PvTime := E^.Time;
@@ -721,7 +721,13 @@ begin
     PvList := nil;
     FreeAndNil(PvBook); FreeAndNil(PvPdf); PvPic := Default(TPdfPic); PvPages := 0; PvPdfAt := 0; PvSay := '';
     if not E^.IsDir and (IsPaper(F) or IsPicture(F)) and PdfHere then PvPdfAt := NowMs;
-    if E^.IsDir then ListDir(F, PvList)
+    if InSpot(F) then
+    begin
+      { only what is known without getting it }
+      if E^.IsDir then SpotList(F, PvList);
+      PvPdfAt := 0;
+    end
+    else if E^.IsDir then ListDir(F, PvList)
     else begin
       PvDoc := TDoc.Create;
       if not PvDoc.Load(F, 65536) then FreeAndNil(PvDoc);
@@ -769,12 +775,15 @@ begin
           Inc(Y, D(24));
         end;
     C.NoClip;
-    if PvList = nil then Txt(faSans, fs, R.X + D(16), Body.Y + D(26), 'This folder is empty', T.Dim);
+    if PvList = nil then
+      if InSpot(F) then Txt(faSans, fs, R.X + D(16), Body.Y + D(26), 'Enter shows what is in it', T.Dim)
+      else Txt(faSans, fs, R.X + D(16), Body.Y + D(26), 'This folder is empty', T.Dim);
     Exit;
   end;
   if PvDoc = nil then
   begin
-    Txt(faSans, fs, R.X + D(16), Body.Y + D(26), 'This file cannot be read', T.Dim);
+    if InSpot(F) then Txt(faSans, fs, R.X + D(16), Body.Y + D(26), KeyText(kkF3, 0) + ' gets it and shows it', T.Dim)
+    else Txt(faSans, fs, R.X + D(16), Body.Y + D(26), 'This file cannot be read', T.Dim);
     Exit;
   end;
   if PvBook <> nil then begin DrawPvBook(Body); Exit end;

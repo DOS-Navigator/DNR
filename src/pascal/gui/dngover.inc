@@ -133,6 +133,7 @@ begin
     ovAccount: DrawAccount;
     ovHeads: DrawHeads;
     ovPages: DrawPagesList;
+    ovNaming: DrawNaming;
   end;
 end;
 
@@ -339,7 +340,7 @@ begin
   Txt(faSans, fsS + 0.5, R.X + D(22), Y, FitText(faSans, (fsS + 0.5) * S, PrHint, R.W - D(44), fitMiddle), T.Dim);
   F := faSans;
   if PrKind = prShell then F := faMono;
-  FieldIn(RectOf(R.X + D(20), Y + D(10), R.W - D(40), D(36)), Inp, '', F, True, PrKind in [prMailPw, prPdfPw, prPdfAddPw]);
+  FieldIn(RectOf(R.X + D(20), Y + D(10), R.W - D(40), D(36)), Inp, '', F, True, HiddenIn(PrKind));
   if PrErr <> '' then
   begin
     C.Icon(icWarn, R.X + D(20), R.Y + R.H - D(44), D(16), T.Bad);
@@ -351,20 +352,6 @@ begin
   else if (PrKind = prShell) and (ShHist <> nil) then
     Txt(faSans, fsS + 0.5, R.X + D(22), R.Y + R.H - D(31), 'Up recalls earlier commands', T.Dim);
   Buttons(RectOf(R.X + D(20), R.Y + R.H - D(50), R.W - D(40), D(32)), Lst([PrOk, 'Cancel']), 0, False);
-end;
-
-{ '' when Nm can be a file name. The colon matters: on Windows "a:b" would
-  silently write into a hidden stream of file "a". }
-function NameProblem(const Nm: AnsiString): AnsiString;
-var
-  I: Integer;
-begin
-  Result := '';
-  if Trim(Nm) = '' then Exit('Type a name first.');
-  if (Nm = '.') or (Nm = '..') then Exit('This name is reserved.');
-  for I := 1 to Length(Nm) do
-    if (Nm[I] = '/') {$IFDEF MSWINDOWS}or (Nm[I] in ['\', ':', '*', '?', '"', '<', '>', '|']){$ENDIF} then
-      Exit('A name cannot contain ' + Nm[I]);
 end;
 
 procedure Complete(var I: TInput; const Base: AnsiString; Files: Boolean);
@@ -399,6 +386,20 @@ begin
   if Length(Best) >= Length(Part) then InputSet(I, JoinPath(Dir, Best));
 end;
 
+{ What is typed there is not for the eyes of others }
+function TApp.HiddenIn(K: TPrompt): Boolean;
+begin
+  Result := (K in [prMailPw, prPdfPw, prPdfAddPw, prPackPw, prPackPw2]) or (K = prSpot) and (Job <> nil) and (Job.AskInput = 2);
+end;
+
+function Paired(const A, B: TStrings_): TStrings_;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to High(A) do begin Push(Result, A[I]); Push(Result, B[I]) end;
+end;
+
 procedure TApp.AcceptPrompt;
 var
   X, Dst, Nm, Old: AnsiString;
@@ -418,15 +419,13 @@ begin
   case PrKind of
     prCopy, prMove:
       begin
-        if Trim(X) = '' then begin Bad('Type a folder first.'); Exit end;
-        Dst := FullPath(X, P[Act].Path);
         Src := JobSrcs;
         Nm := '';
-        if not DirExists_(Dst) then
-          { one source and an unknown last part: that part is the new name }
-          if (Length(Src) = 1) and (X[Length(X)] <> Sep) and DirExists_(ParentOf(Dst)) then
-          begin Nm := NameOf(Dst); Dst := ParentOf(Dst) end
-          else if not MakeDirs(Dst) then begin Bad(LastErr); Exit end;
+        Dst := FullPath(X, P[Act].Path);
+        { there the name is looked at when the folder is known }
+        if Trim(X) = '' then begin Bad('Type a folder first.'); Exit end;
+        if not SpotTarget(Dst, Src) and not (SpotDir(P[1 - Act].Path) and SameName(Dst, P[1 - Act].Path)) then
+          if not PlaceFor(Src, X, P[Act].Path, Dst, Nm, Old) then begin Bad(Old); Exit end;
         if PrKind = prCopy then StartJob(jkCopy, Src, Dst, Nm) else StartJob(jkMove, Src, Dst, Nm);
       end;
     prDuplicate:
@@ -441,17 +440,30 @@ begin
         Nm := NameProblem(X);
         if Nm <> '' then begin Bad(Nm); Exit end;
         if X = Old then Exit;
+        if SpotDir(P[Act].Path) then
+        begin
+          if Job <> nil then begin Bad('Wait until the current operation finishes.'); Exit end;
+          RunJob(TSpotJob.Rename(Lst([JoinPath(P[Act].Path, Old), JoinPath(P[Act].Path, X)])), X, 'Renamed to ' + X);
+          Exit;
+        end;
         if not Rename_(JoinPath(P[Act].Path, Old), JoinPath(P[Act].Path, X), False) then
         begin Bad(LastErr); Exit end;
         Refresh;
         P[Act].Focus(X); Reveal(Act);
         Say('Renamed to ' + X);
+        RememberName(JoinPath(P[Act].Path, Old), JoinPath(P[Act].Path, X));
         TagsFollow(Lst([JoinPath(P[Act].Path, Old), JoinPath(P[Act].Path, X)]));
       end;
     prMkDir:
       begin
         if Trim(X) = '' then begin Bad('Type a name first.'); Exit end;
         Dst := FullPath(X, P[Act].Path);
+        if SpotInto(Dst) then
+        begin
+          if Job <> nil then begin Bad('Wait until the current operation finishes.'); Exit end;
+          RunJob(TSpotJob.NewFolder(Dst), X, 'Created ' + X);
+          Exit;
+        end;
         if Exists(Dst) then begin Bad('This name is already taken.'); Exit end;
         if not MakeDirs(Dst) then begin Bad(LastErr); Exit end;
         Refresh;
@@ -463,6 +475,13 @@ begin
       begin
         Nm := NameProblem(X);
         if Nm <> '' then begin Bad(Nm); Exit end;
+        if SpotDir(P[Act].Path) then
+        begin
+          { it is there when it is saved for the first time }
+          Dst := NewCopy(JoinPath(P[Act].Path, X));
+          if Dst = '' then Bad(LastErr) else ShowDoc(Dst, True);
+          Exit;
+        end;
         F := OpenNew(JoinPath(P[Act].Path, X));
         if F = NoFile then begin Bad(LastErr); Exit end;
         CloseF(F);
@@ -474,9 +493,27 @@ begin
       begin
         if Trim(X) = '' then Exit;
         Dst := FullPath(X, P[Act].Path);
-        if DirExists_(Dst) then begin if not Load(Act, Dst, '') then begin Bad(Msg); Msg := '' end end
+        if SpotPath(Dst) and SpotsHere then Load(Act, Dst, '')
+        else if DirExists_(Dst) then begin if not Load(Act, Dst, '') then begin Bad(Msg); Msg := '' end end
         else if Exists(Dst) then Load(Act, ParentOf(Dst), NameOf(Dst))
         else Bad('There is no such folder.');
+      end;
+    prSpot: AnswerSpot(0, X);
+    prUnpack:
+      begin
+        Dst := FullPath(X, LocalDir(P[Act].Path));
+        if Trim(X) = '' then Bad('Type a folder first.')
+        else if SpotDir(Dst) then Bad('Choose a folder of this computer.')
+        else if Job <> nil then Bad('Wait until the current operation finishes.')
+        else RunJob(TSpotJob.Unpack(JobSrcs[0], Dst), NameOf(Dst), 'Unpacked into ' + Dst);
+      end;
+    prPack, prPackPw, prPackPw2: begin Nm := ''; PackStep(X, Nm); if Nm <> '' then Bad(Nm) end;
+    prConnect:
+      begin
+        X := Trim(X);
+        if not IsRemote(X) then X := 'sftp://' + X;
+        if (X = 'sftp://') or (Pos(' ', X) > 0) then begin Bad('Type it as user@computer.'); Exit end;
+        Load(Act, X, '');
       end;
     prMark: MarkWhere(X, True);
     prUnmark: MarkWhere(X, False);
@@ -504,7 +541,7 @@ begin
         Dst := FullPath(X, P[Act].Path);
         if DirExists_(Dst) then Bad('This is a folder. Type the name of a file.')
         else if not Exists(Dst) then Bad('There is no such file.')
-        else begin Push(Dr.Files, Dst); DrTouched := True end;
+        else begin Push(Dr.Files, Dst); DrTouched := True; Doc.Touch end;
       end;
     prPdfPw..prPdfUnmark: begin PdPrompt(X, Nm); if Nm <> '' then Bad(Nm) end;
     prPicSize, prPicSave: begin PxPrompt(X, Nm); if Nm <> '' then Bad(Nm) end;
@@ -569,6 +606,7 @@ begin
   case CfKind of
     cfTrash: if B = 0 then StartJob(jkTrash, JobSrcs, '', '');
     cfDelete: if B = 0 then StartJob(jkDelete, JobSrcs, '', '');
+    cfUndo: if B = 0 then DoUndo;
     cfOverwrite: if B = 0 then SaveDoc(True);
     cfCloseEdit:
       if B = 0 then begin SaveDoc; if (Ov = ovNone) and not Doc.Modified then CloseDoc end
@@ -587,6 +625,9 @@ begin
     cfPdfClose..cfPdfOver: PdConfirm(CfKind, B);
     cfPicLeave..cfPicThere: PxConfirm(CfKind, B);
     cfTermEnd: if B = 0 then CloseTerm;
+    cfLost: FindLost(B);
+    cfSpot: AnswerSpot(B, '');
+    cfPack: if B = 0 then StartPack else PackPw := '';
     cfQuitMail: if B = 0 then Quit := True;
     cfQuitJob: if B = 0 then begin if Job <> nil then Job.Cancel; Quit := True end;
   end;
@@ -597,7 +638,19 @@ end;
 procedure TApp.OpenPlaces(Side: Integer);
 var
   I: Integer;
+  Fars: TStrings_;
+
+  procedure Add(const X: AnsiString);
+  begin
+    SetLength(Plc, Length(Plc) + 1);
+    Plc[High(Plc)].Title := Copy(X, 8, MaxInt);
+    Plc[High(Plc)].Path := X;
+    Plc[High(Plc)].Kind := pkFar;
+    if X = '' then Plc[High(Plc)].Title := 'Another computer...';
+  end;
+
 begin
+  Fars := KnownHosts;
   Ov := ovPlaces;
   PlcSide := Side;
   Plc := Places;
@@ -609,6 +662,11 @@ begin
     Plc[High(Plc)].Kind := pkFolder;
   end;
   List := 0; ListTop := 0;
+  if SpotsHere then
+  begin
+    for I := 0 to High(Fars) do Add('sftp://' + Fars[I]);
+    Add('');
+  end;
   { start on the drive the panel is on }
   for I := 0 to High(Plc) do
     if (Plc[I].Kind = pkDrive) and IsInside(P[Side].Path, Plc[I].Path) then List := I;
@@ -617,7 +675,7 @@ end;
 
 procedure TApp.DrawPlaces;
 const
-  Ic: array[TPlaceKind] of TIcon = (icDrive, icHome, icDesktop, icDoc, icDownload, icFolder);
+  Ic: array[TPlaceKind] of TIcon = (icDrive, icHome, icDesktop, icDoc, icDownload, icFolder, icLink);
 var
   X, Y, W_, H_, I, N: Integer;
   Q: TRect;
@@ -646,7 +704,7 @@ begin
     if I = List then begin C.Round(Q.X, Q.Y, Q.W, Q.H, R_(6), T.Accent); Fg := T.OnAccent; Sub := T.OnAccent end
     else if Hot(Q) then C.Round(Q.X, Q.Y, Q.W, Q.H, R_(6), WithAlpha(T.Text, 16));
     C.Icon(Ic[Plc[I].Kind], Q.X + D(9), Q.Y + D(6), D(17), Sub);
-    Txt(faSans, fs, Q.X + D(36), Q.Y + D(20), FitText(faSans, fs * S, Plc[I].Title, D(150), fitMiddle), Fg);
+    Txt(faSans, fs, Q.X + D(36), Q.Y + D(20), FitText(faSans, fs * S, Plc[I].Title, D(150 + 150 * Ord(Plc[I].Path = '')), fitMiddle), Fg);
     TxtR(faSans, fsS + 0.5, Q.X + Q.W - D(12), Q.Y + D(20),
          FitText(faSans, (fsS + 0.5) * S, Plc[I].Path, D(150), fitMiddle), Sub);
     Hit(Q, hkPlace, I, 0);
@@ -868,10 +926,33 @@ procedure TApp.StartJob(K: TJobKind; const Src: TStrings_; const Dir, NewName: A
 begin
   if Job <> nil then begin Say('Wait until the current operation finishes', True); Exit end;
   if Src = nil then Exit;
-  Job := TJob.Create(K, Src, Dir, NewName);
-  JobShown := 0; AskAll := False;
+  if InSpot(Src[0]) or SpotDir(Dir) then
+  begin
+    if K in [jkCopy, jkMove] then RunJob(TSpotJob.Transfer(K, Src, Dir, NewName), '', '') else RunJob(TSpotJob.Remove(Src), '', '');
+    Exit;
+  end;
   JobFocus := NewName;
   if (JobFocus = '') and (K in [jkCopy, jkMove]) and SameName(Dir, P[Act].Path) then JobFocus := NameOf(Src[0]);
+  RunJob(TJob.Create(K, Src, Dir, NewName), JobFocus, '');
+end;
+
+procedure TApp.StartPairs(K: TJobKind; const Src, Dst: TStrings_; const Focus_, Words: AnsiString);
+begin
+  if Job <> nil then begin Say('Wait until the current operation finishes', True); Exit end;
+  if InSpot(Src[0]) then RunJob(TSpotJob.Rename(Paired(Src, Dst)), Focus_, Words)
+  else RunJob(TJob.CreateTo(K, Src, Dst), Focus_, Words);
+end;
+
+procedure TApp.RunJob(J: TJob; const Focus_, Words: AnsiString);
+begin
+  Job := J;
+  JobShown := 0; AskAll := False;
+  JobFocus := Focus_; JobSay := Words;
+  if J is TSpotJob then
+  begin
+    TSpotJob(J).Views := Lst([P[0].Path, P[1].Path]);
+    if Words = '' then JobSay := TSpotJob(J).Words;
+  end;
   { most operations finish here, without a dialog flashing by }
   Job.Step(150);
   JobTick;
@@ -881,7 +962,7 @@ procedure TApp.JobTick;
 begin
   if Job.State in [jsScan, jsRun] then Job.Step(12);
   case Job.State of
-    jsAsk: if Ov <> ovAsk then begin Ov := ovAsk; Btn := 1; Dirty := True end;
+    jsAsk: if Job.AskTitle <> '' then AskSpot else if Ov <> ovAsk then begin Ov := ovAsk; Btn := 1; Dirty := True end;
     jsDone: JobDone;
   else
     if NowMs - JobShown > 60 then
@@ -904,6 +985,19 @@ begin
   J := Job;
   Job := nil;
   if Ov in [ovJob, ovAsk] then Ov := ovNone;
+  if (J is TSpotJob) and (TSpotJob(J).Path <> '') then
+  begin
+    ShowDone(TSpotJob(J));
+    J.Free;
+    Exit;
+  end;
+  if (J is TSpotJob) and (TSpotJob(J).Fetched <> '') then
+  begin
+    M := TSpotJob(J).Fetched;
+    J.Free;
+    OpenFile(M, FetchFor);
+    Exit;
+  end;
   for I := 0 to High(P[Act].E) do P[Act].E[I].Marked := False;
   Refresh;
   if (JobFocus <> '') and (Screen = scPanels) then begin P[Act].Focus(JobFocus); Reveal(Act) end;
@@ -911,6 +1005,7 @@ begin
   M := Verb[J.Kind] + Plural(N, 'item', 'items');
   if J.Kind = jkCopy then M := M + ', ' + HumanSize(J.BytesDone);
   if J.Skipped > 0 then M := M + '; skipped ' + IntToStr(J.Skipped);
+  if JobSay <> '' then M := JobSay;
   if J.Cancelled then M := 'Stopped. ' + M + ' before that.';
   if J.Errors <> nil then
   begin
@@ -922,7 +1017,11 @@ begin
   end
   else Say(M);
   if J.Moved <> nil then TagsFollow(J.Moved);
+  Remember(J);
+  { folders were tidied up }
+  if JobSay <> '' then Refresh;
   J.Free;
+  ShowNext;
 end;
 
 procedure TApp.DrawJob;
@@ -937,7 +1036,8 @@ begin
   if Job = nil then Exit;
   R := Sheet(D(520), D(172), 0.36);
   X := R.X + D(24);
-  L := Verb[Job.Kind];
+  L := Job.Title;
+  if L = '' then L := Verb[Job.Kind];
   if Job.State = jsScan then L := 'Counting files';
   Txt(faSemi, 16, X, R.Y + D(36), L, T.Text);
   if Job.FilesTotal > 0 then
@@ -984,6 +1084,16 @@ var
 
 begin
   if Job = nil then Exit;
+  if Job.AskDst = '' then
+  begin
+    R := Sheet(D(520), D(150), 0.36);
+    C.Icon(icWarn, R.X + D(22), R.Y + D(20), D(20), T.Bad);
+    Txt(faSemi, 16, R.X + D(50), R.Y + D(36), 'There is not enough room', T.Text);
+    Txt(faSans, fs, R.X + D(24), R.Y + D(68), FitText(faSans, fs * S, HumanSize(Job.BytesTotal) + ' to write, and ' +
+        HumanSize(Job.Room) + ' free in ' + Job.AskSrc, R.W - D(48), fitMiddle), T.Dim);
+    Buttons(RectOf(R.X + D(20), R.Y + R.H - D(48), R.W - D(40), D(32)), Lst(['Go on', 'Cancel']), Btn, False);
+    Exit;
+  end;
   R := Sheet(D(560), D(258), 0.36);
   Stat(Job.AskSrc, A, True);
   Stat(Job.AskDst, B, True);
@@ -1234,6 +1344,8 @@ begin
               else if Ml.Boxes = nil then CloseMail;
             end;
             if PrKind = prPdfPw then ClosePdf;
+            if PrKind = prSpot then AnswerSpot(99, '');
+            PackPw := '';
           end;
         kkEnter:
           if (NHits > 0) and (Btn = 1) and MouseUsed then begin Btn := 0; OverlayKey(kkEsc, 0) end
@@ -1249,7 +1361,7 @@ begin
           end;
       else
         { a password is not for the clipboard }
-        if (PrKind in [prMailPw, prPdfPw, prPdfAddPw]) and (M and kmCtrl <> 0) and (K in [Ord('C'), Ord('X')]) then Exit;
+        if HiddenIn(PrKind) and (M and kmCtrl <> 0) and (K in [Ord('C'), Ord('X')]) then Exit;
         Result := InputKey(Inp, K, M, @ClipGet, @ClipPut);
         PrErr := '';
       end;
@@ -1269,7 +1381,7 @@ begin
           begin
             Ov := ovNone;
             Act := PlcSide;
-            Load(Act, Plc[List].Path, '');
+            if Plc[List].Path = '' then Exec(cmConnect) else Load(Act, Plc[List].Path, '');
           end;
         kkHome: begin List := 0; ListTop := 0 end;
         kkEnd: begin List := High(Plc) - 1; ListKey(kkDown, Length(Plc)) end;
@@ -1301,6 +1413,21 @@ begin
       begin
         if Job = nil then begin Ov := ovNone; Exit end;
         I := -1;
+        if Job.AskDst = '' then
+        begin
+          case K of
+            kkEsc: I := 1;
+            kkEnter: I := Btn;
+          else
+            BtnStep(2);
+            I := ByLetter(Lst(['Go on', 'Cancel']));
+          end;
+          if I < 0 then Exit;
+          Ov := ovNone;
+          if I = 0 then Job.Answer(anReplace) else Job.Answer(anCancel);
+          JobTick;
+          Exit;
+        end;
         case K of
           kkEsc: I := 3;
           kkEnter: I := Btn;
@@ -1336,6 +1463,7 @@ begin
     ovBoxes: Result := BoxesKey(K, M);
     ovAccount: Result := AccountKey(K, M);
     ovHeads: Result := HeadsKey(K, M);
+    ovNaming: Result := NamingKey(K, M);
     ovErrors:
       if K in [kkEsc, kkEnter, kkSpace, Ord('C')] then Ov := ovNone
       else ListKey(K, Length(Errs) - ListRows + 1);

@@ -61,6 +61,16 @@ harfrust = "0.16"
 unicode-bidi = "0.3"
 unicode-script = "0.5"
 
+# other places, see src/places.rs
+bzip2 = { version = "0.5.2", default-features = false, features = ["libbz2-rs-sys"] }
+lzma-rust2 = "0.27"
+russh = { version = "0.67", default-features = false, features = ["ring", "flate2", "rsa", "cipher-aes-ctr", "cipher-aes-gcm", "hash-sha1", "key-ecdsa", "kex-ecdh", "kex-dh", "kex-mlkem", "key-encryption"] }
+russh-sftp = { version = "4", features = ["raw-string"] }
+ruzstd = "0.9"
+sevenz-rust2 = { version = "0.30", default-features = false, features = ["compress", "deflate", "aes256"] }
+tokio = { version = "1", default-features = false, features = ["io-util", "net", "rt-multi-thread", "time"] }
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs", "aes-crypto"] }
+
 # the tools, see src/tools.rs. office.py puts fd and Himalaya there.
 fd-find = { path = "../fd", default-features = false }
 himalaya = { path = "../himalaya", default-features = false, features = ["rustls-ring", "imap", "smtp", "jmap", "maildir"] }

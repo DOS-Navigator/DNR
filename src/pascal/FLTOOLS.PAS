@@ -79,7 +79,7 @@ implementation
 uses Advance, Dos, Objects, Dialogs, FilesCol, Views, DnApp,
      Commands, Drivers, FlPanel, FlPanelX, Drives, FileCopy, Gauge, Gauges,
      Archiver, Startup, SWE, Validate, DnMessages, Menus, DnHelp, FileFind,
-     Tree, FBB, DnUtil {$IFNDEF CPUI8086}, TagMeta {$ENDIF};
+     Tree, FBB, DnUtil {$IFNDEF CPUI8086}, TagMeta, FileJob, SpotDrv {$ENDIF};
 
 {$IFNDEF CPUI8086}
 function RenameFilePortable(const OldName, NewName: String): Word;
@@ -401,6 +401,7 @@ procedure CM_CopyFiles;
      S: PathStr;
      P: PFilePanelRoot absolute AFP;
 begin
+ {$IFNDEF CPUI8086} if P^.Drive^.DriveType <> dtPlace then {$ENDIF}
  CurrentDirectory := P^.Drive^.GetRealName;
  if P^.Files^.Count = 0 then Exit;
  FC := GetSelection(P, Single);
@@ -747,6 +748,9 @@ procedure CM_ArchiveFiles;
       P: PFilePanelRoot absolute AFP;
 begin
   if P^.Drive^.DriveType >= dtArc then Exit;
+{$IFNDEF CPUI8086}
+  if SpotPack(P) then Exit;
+{$ENDIF}
   PC := GetSelection(P, Off);
   if PC = nil then Exit;
   if PC^.Count = 1 then S := Copy(PFileRec(PC^.At(0))^.Name, 1, 8)
@@ -1016,7 +1020,7 @@ begin
 {$IFDEF UNIX}
   if (S = '') or (S = S2) then R.A.X := cmCancel;
 {$ELSE}
-  if (S = '') or (UpStrg(S) = UpStrg(S2)) then R.A.X := cmCancel;
+  if (S = '') or {$IFDEF CPUI8086}(UpStrg(S) = UpStrg(S2)){$ELSE}(S = S2){$ENDIF} then R.A.X := cmCancel;
 {$ENDIF}
   if R.A.X <> cmCancel then
     begin
@@ -1053,6 +1057,9 @@ begin
           MessageBox(GetString(dlFCNoRename1)+GetString(dlDIFile)+^M^C+S2
                      +GetString(dlFCNoRename2)+S, nil, mfError+mfOKButton)
         else begin
+{$IFNDEF CPUI8086}
+               NameChanged(MakeNormName(PF^.Owner^, S2), MakeNormName(PF^.Owner^, S));
+{$ENDIF}
                PF^.Name := Norm12(S);
                if PF^.Attr and Directory <> 0 then UpStr(PF^.Name)
                    else begin

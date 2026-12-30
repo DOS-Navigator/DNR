@@ -901,7 +901,7 @@ END
 
 DIALOG dlgRenameDialog, 62, 16, 'Переименование/перемещение'
     HELPCTX hcCopyDialog
-    InputLine 2, 2, 60, 3, 70, 0
+    InputLine 2, 2, 60, 3, 250, 0
     History 57, 2, hsFileCopyName, ofPostProcess
     RadioButtons 2, 4, 60, 9, ofPostProcess, ofPreProcess
       ITEM 'Переписать все ~с~уществующие файлы'
@@ -924,7 +924,7 @@ END
 
 DIALOG dlgCopyDialog, 62, 16, 'Копирование'
     HELPCTX hcCopyDialog
-    InputLine 2, 2, 60, 3, 70, 0
+    InputLine 2, 2, 60, 3, 250, 0
     History 57, 2, hsFileCopyName, ofPostProcess
     RadioButtons 2, 4, 60, 9, ofPostProcess, ofPreProcess
       ITEM '~П~ереписать все существующие файлы'
@@ -1275,6 +1275,29 @@ STATUSLINE
      StatusItem '+~Д~иск инфо', kbCtrlL, cmDiskInfo,
      StatusItem '+~R~ Перечитать', kbCtrlR, cmForceRescan,
      StatusItem '+~Y~ Показ', kbCtrlY, cmToggleShowMode,
+     StatusItem '', kbF9, cmNext,
+     StatusItem '', kbShiftF9, cmPrev,
+  StatusDef hcPlaces, hcPlaces,
+     StatusItem '~F2~ Польз', kbF2, cmUserMenu,
+     StatusItem '~F3~ Смотри', kbF3, cmViewFile,
+     StatusItem '~F4~ Ред', kbF4, cmEditFile,
+     StatusItem '~F5~ Копия', kbF5, cmCopyFiles,
+     StatusItem '~F6~ Перем', kbF6, cmMoveFiles,
+     StatusItem '~F7~ Дир', kbF7, cmPanelMkDir,
+     StatusItem '~F8~ Удалить', kbF8, cmPanelErase,
+     StatusItem '~F10~ Меню', kbF10, cmMenu,
+     StatusItem '', kbF1, cmHelp,
+     StatusItem '+~F3~ Новая панель', kbCtrlF3, cmCreatePanel,
+     StatusItem '+~F6~ Калькулятор', kbCtrlF6, cmCalculator,
+     StatusItem ':~F3~ Телефон', kbShiftF3, cmPhoneBook,
+     StatusItem ':~F8~ Удалить', kbShiftF8, cmSingleDel,
+     StatusItem '-Сорт~и~ровка', kbAltB, cmSortBy,
+     StatusItem '-~С~менить диск ', kbAltC, cmChangeDrive,
+     StatusItem '-~S~ Установки', kbAltS, cmPanelSetup,
+     StatusItem '+~Д~иск инфо', kbCtrlL, cmDiskInfo,
+     StatusItem '+~R~ Перечитать', kbCtrlR, cmForceRescan,
+     StatusItem '+~Y~ Показ', kbCtrlY, cmToggleShowMode,
+     StatusItem '', kbAltBack, cmDirHistory,
      StatusItem '', kbF9, cmNext,
      StatusItem '', kbShiftF9, cmPrev,
   StatusDef hcArchives, hcArchives,
@@ -1880,6 +1903,8 @@ Menu dlgMainMenu
     END
     MenuItem '~К~опировать...', 'F5', kbF5, cmCopyFiles, hcFileMenu,
     MenuItem '~П~ереименовать/перенести...', 'F6', kbF6, cmMoveFiles, hcFileMenu,
+    MenuItem 'Переименовать много...', 'Alt-F6', kbNoKey, cmRenameMany, hcFileMenu,
+    MenuItem 'Отменить копирование', 'Ctrl-Z', kbNoKey, cmUndoFiles, hcFileMenu,
     MenuItem '~У~далить', 'F8', kbF8, cmPanelErase, hcFileMenu,
     MenuItem '~И~скать...', 'Alt-F7', kbAltF7, cmFindFile, hcFileMenu,
     MenuItem '~Н~апечатать', 'Ctrl-F9', kbCtrlF9, cmPrintFile, hcFileMenu,
@@ -1907,6 +1932,9 @@ Menu dlgMainMenu
     MenuItem '~Р~еаниматор...', 'Shift-F6', kbShiftF6, cmReanimator, hcDiskMenu,
     MenuItem 'Р~е~дактор диска', '', kbNoKey, cmDiskEdit, hcDiskMenu,
     MenuItem '~Д~ерево каталогов', 'Ctrl-F7', kbCtrlF7, cmCreateTree, hcDiskMenu,
+    MenuLine
+    MenuItem '~П~одключиться к компьютеру...', '', kbNoKey, cmConnect, hcPlaces,
+    MenuItem 'Проверить ар~х~ив', '', kbNoKey, cmArcTest, hcPlaces,
   END
  SubMenu '~У~тилиты', hcUtilMenu,
     MenuItem '~И~нформация о памяти', '', kbNoKey, cmMemoryInfo, hcUtilMenu,

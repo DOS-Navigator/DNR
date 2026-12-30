@@ -57,7 +57,7 @@ uses Objects;
 implementation
 uses Dos, FilesCol, Commands, Advance, Startup, DiskTool, DnMessages, xTime,
      Drivers, Tree, Memory, DNApp, Gauge, Views, RStrings, Dialogs, Drives,
-     FileCopy;
+     FileCopy {$IFNDEF CPUI8086}, FileJob {$ENDIF};
 
 function ValidErase;
 var
@@ -400,7 +400,11 @@ LLL:             SetFAttr(F, Archive); ClrIO; Erase(F);
                     (FMSetup.Options and fmoPreserveDesc = 0) then
                  begin
                    InfoWrite(1,GetString(dlDeletingDIZ));
+{$IFDEF CPUI8086}
                    DeleteDIZ(CalcDPath(PF^.DIZ, PF^.Owner), PF^.Name);
+{$ELSE}
+                   SetNote(CalcDPath(PF^.DIZ, PF^.Owner), FileRecName(PF), '');
+{$ENDIF}
                  end;
                end else MessageBox(GetString(dlErasingNoFile)+S, nil, mfError+mfOKButton);
          end;

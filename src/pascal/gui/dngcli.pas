@@ -22,7 +22,7 @@ procedure PrintCommandHelp;
 implementation
 
 uses
-  SysUtils, Advance, TagMeta, dngfs, dngapp, dngcmd, dngtheme, dngfont, dngtool, dngpdf, dngmail
+  SysUtils, Advance, TagMeta, dngfs, dngapp, dngcmd, dngtheme, dngfont, dngtool, dngpdf, dngmail, dngspot
 {$IFDEF MSWINDOWS}, Windows{$ENDIF};
 
 procedure PrintCommandHelp;
@@ -180,7 +180,7 @@ begin
     else if (S[1] = '-') and not Exists(FullPath(S, '')) then Fail('there is no option ' + S)
     else begin
       S := FullPath(S, '');
-      if not dngfs.Stat(S, E, True) then Fail(S + ' does not exist');
+      if not dngfs.Stat(S, E, True) and not SpotPath(S) then Fail(S + ' does not exist');
       Add_(Paths, S);
     end;
   end;
@@ -205,7 +205,7 @@ begin
   begin
     Name := ToPanel(Paths[I]);
     if Name = '' then Fail(Paths[I] + ' cannot be shown in the terminal interface, use --gui');
-    if DirExists_(Paths[I]) then
+    if DirExists_(Paths[I]) or SpotPath(Paths[I]) then
     begin
       if StartPath[2] <> '' then Fail('at most two folders can be shown');
       if StartPath[1] = '' then StartPath[1] := Name else StartPath[2] := Name;

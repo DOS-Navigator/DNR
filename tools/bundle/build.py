@@ -229,6 +229,9 @@ for a; do
     -m32|-Wl,-melf_i386|-Wl,--large-address-aware|-lmsvcrt) ;; # settled by the target, or not known to Zig
     -lsynchronization) set -- "$@" -lapi-ms-win-core-synch-l1-2-0 ;; # what that library stands for
     -liconv) ;; # the same with macOS
+    *.def) ;; # what a DLL gives away: sevenz-rust2 makes one beside the library, and nobody uses it
+    # that same library on a Mac, where the variables of a thread come only with the whole program
+    -dynamiclib) set -- "$@" "$a" -Wl,-undefined,dynamic_lookup ;;
     -Wl,-Bdynamic) set -- "$@" -Wl,-search_paths_first ;; # Zig would no longer look at the libraries that Rust brings
     -lgcc_eh|-lgcc_s|-l:libpthread.a|-lgcc) set -- "$@" -lunwind ;;
     *) set -- "$@" "$a" ;;

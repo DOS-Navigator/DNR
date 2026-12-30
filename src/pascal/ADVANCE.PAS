@@ -92,6 +92,7 @@ type
   PathStr = String;
   {$ENDIF}
   TSize = Comp;
+  TFileLen = {$IFDEF CPUI8086} LongInt {$ELSE} Int64 {$ENDIF};      { of one file }
   CharSet = set of Char;
   Str2 = string[2];
   Str3 = string[3];
@@ -153,7 +154,7 @@ CONST
 
 function FExpand (Path: PathStr): PathStr;
 function StrGrd(AMax, ACur: LongInt; Wide: Byte): string;
-function Percent(AMax, ACur: LongInt): LongInt;
+function Percent(AMax, ACur: TFileLen): LongInt;
 procedure LowPrec(var A, B: LongInt);
 procedure ResourceAccessError;
 function LngId: string;
@@ -215,7 +216,10 @@ Function  ItoS(a:longint):string;
 Function  StoI(s:string):Longint;
 Function  SStr(a:longint;b:Byte;c:Char):string;
 Function  FStr(a:TSize):string;
-Function  FileSizeStr( X: LongInt ): string;
+Function  FileSizeStr( X: TFileLen ): string;
+{ The length of a file just found by FindFirst/FindNext; SR.Size has 32 bits. Path: its folder and mask }
+function  LenOf(const SR: SearchRec; const Path: String): TFileLen;
+function  IsDots(const Name: String): Boolean;
 Function  Hex2(a : byte) : Str2;
 Function  Hex4(a : word) : Str4;
 Function  Hex8(a : LongInt) : Str8;
@@ -242,7 +246,7 @@ FUNCTION MakeNormName(S, S1: string): string;
 FUNCTION Replace(const Pattern, ReplaceString: string; var S: string): Boolean;
 function FindArg(const Command: string; var S: string): Boolean;
 
-FUNCTION XDiv1024( X: LongInt ): LongInt;
+FUNCTION XDiv1024( X: TFileLen ): TFileLen;
 FUNCTION LongRatio( X, Y: LongInt ): Integer;
 
 FUNCTION XRandom(N: Integer): Integer; { Rnd -N..N }
@@ -445,7 +449,7 @@ function  Columns(const S: String; A, B: Integer): String;
 IMPLEMENTATION
 
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
-uses xTime, DNPlat, Memory;
+uses xTime, DNPlat, Memory {$IFDEF UNIX}, BaseUnix {$ENDIF};
 {$ELSE}
 uses xTime;
 {$ENDIF}
@@ -561,7 +565,15 @@ procedure MakeDate;
    TB2(S)[1] := Chr(48 + R mod 10);
  end;
 
+{$IFNDEF CPUI8086}
+var
+  Unknown: Boolean;
+{$ENDIF}
 begin
+{$IFNDEF CPUI8086}
+  { what NewFileRec makes of a file without a date }
+  Unknown := (Year = 1980) and (Month = 1) and (Day = 1) and (Hour = 1) and (Min = 1);
+{$ENDIF}
   Year := Year mod 100;
   FillChar(S, 16, 32);
   S[0] := #15;
@@ -594,6 +606,9 @@ begin
     end else Dec(S[0]);
   GetDig(Hour, S[10]);
   if S[10] = '0' then S[10] := ' ';
+{$IFNDEF CPUI8086}
+  if Unknown then FillChar(S[1], Length(S), ' ');
+{$ENDIF}
 end;
 (*assembler;
 asm
@@ -1773,7 +1788,7 @@ PROCEDURE SetDrive(a : byte);
 var S: string[3];
 begin
   S := Chr(a + 65) + ':';
-  {$I-} System.ChDir(S); {$I+} InOutRes := 0;
+  {$PUSH}{$I-} System.ChDir(S); {$POP} InOutRes := 0;
 end;
 
 function KeyPressed: Boolean;
@@ -1792,7 +1807,7 @@ procedure SetCurDrive(C: Char);
 var S: string[3];
 begin
   S := UpCase(C) + ':';
-  {$I-} System.ChDir(S); {$I+} InOutRes := 0;
+  {$PUSH}{$I-} System.ChDir(S); {$POP} InOutRes := 0;
 end;
 {$ELSE}
 FUNCTION GetDrive : byte; assembler; asm mov ah,$19; int 21h; end;
@@ -1829,10 +1844,10 @@ procedure EraseByName;
 var
   F: file;
 begin
-  {$I-}
+  {$PUSH}{$I-}
   Assign(F, FName);
   Erase(F);
-  {$I+}
+  {$POP}
   InOutRes := 0;
 end;
 
@@ -1842,7 +1857,7 @@ begin
   ClrIO;
   FileMode := $42;
   Assign(F, N);
-  {$I-}
+  {$PUSH}{$I-}
   Erase(F);
   case IOResult of
     5 : begin
@@ -1857,7 +1872,7 @@ begin
 {$ENDIF}
   end;
   ClrIO;
-  {$I+}
+  {$POP}
 end;
 
 FUNCTION MakeNormName(S, S1: string): string;
@@ -1920,6 +1935,10 @@ begin
         else K: begin
           Str( XDiv1024( X ), S );
           If Length( S ) > 3 then Insert( ',', S, Length( S )-2 );
+{$IFNDEF CPUI8086}
+          If Length( S ) > 7 then Insert( ',', S, Length( S )-6 );
+          If Length( S ) > 11 then Insert( ',', S, Length( S )-10 );
+{$ENDIF}
           FileSizeStr := S + 'K'
         end;
 end;
@@ -2440,18 +2459,18 @@ var
 begin
   Opened := False;
   ClrIO; FileMode := $40; Assign(Handle, FName);
-  {$I-}
+  {$PUSH}{$I-}
   Reset(Handle, 1);
-  {$I+}
+  {$POP}
   if (IOResult <> 0) or Abort then Fail;
   Opened := True;
   FileSz := FileSize(Handle);
   if (IOResult <> 0) or Abort then
   begin
     ClrIO;
-    {$I-}
+    {$PUSH}{$I-}
     Close(Handle);
-    {$I+}
+    {$POP}
     Opened := False;
     ClrIO;
     Fail;
@@ -2464,9 +2483,9 @@ begin
     if (IOResult <> 0) or Abort or (ToRead <> BufSz) then
     begin
       ClrIO;
-      {$I-}
+      {$PUSH}{$I-}
       Close(Handle);
-      {$I+}
+      {$POP}
       Opened := False;
       ClrIO;
       Fail;
@@ -2561,9 +2580,9 @@ begin
   if Opened then
   begin
     ClrIO;
-    {$I-}
+    {$PUSH}{$I-}
     Close(Handle);
-    {$I+}
+    {$POP}
     ClrIO;
     Opened := False;
   end;
@@ -2599,9 +2618,42 @@ begin
   end;
 end;
 
-function Percent(AMax, ACur: LongInt): LongInt;
+function LenOf(const SR: SearchRec; const Path: String): TFileLen;
+{$IFDEF UNIX}
+var
+  I: Integer;
+  F: AnsiString;
+  St: BaseUnix.Stat;
+{$ENDIF}
 begin
+{$IFDEF CPUI8086}
+  LenOf := SR.Size;
+{$ELSE}
+ {$IFDEF UNIX}
+  I := Length(Path);
+  while (I > 0) and not (Path[I] in ['/', '\']) do Dec(I);
+  F := Copy(Path, 1, I) + SR.Name;
+  if fpStat(F, St) = 0 then LenOf := St.st_size else LenOf := LongWord(SR.Size);
+ {$ELSE}
+  LenOf := TFileLen(SR.WinFindData.nFileSizeHigh) shl 32 or SR.WinFindData.nFileSizeLow;
+ {$ENDIF}
+{$ENDIF}
+end;
+
+function IsDots(const Name: String): Boolean;
+begin
+{$IFDEF CPUI8086}
+  IsDots := Name[1] = '.';
+{$ELSE}
+  IsDots := (Name = '.') or (Name = '..');
+{$ENDIF}
+end;
+
+function Percent(AMax, ACur: TFileLen): LongInt;
+begin
+{$IFDEF CPUI8086}
   LowPrec(AMax, ACur);
+{$ENDIF}
   if AMax = 0 then Percent := 0 else Percent := (ACur*100) div AMax;
 end;
 

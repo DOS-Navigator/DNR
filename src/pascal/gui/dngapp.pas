@@ -40,7 +40,7 @@ function RunGui(const A: TStrings_): Integer;
 
 implementation
 
-uses Math, SysUtils, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob, dngtool, dngpdf, dngsheet, dngpic, dngmus, dngmail, dngcode, dngterm, dngline;
+uses Math, SysUtils, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob, dngspot, dngundo, dngnames, dngtool, dngpdf, dngsheet, dngpic, dngmus, dngmail, dngcode, dngterm, dngline, dngsafe;
 
 type
   TSort = (soName, soExt, soSize, soTime);
@@ -65,16 +65,16 @@ type
 
   TScreen = (scPanels, scView, scEdit, scOutput, scWeb, scMail, scWrite, scPdf, scSheet, scPics, scMusic, scTerm);
   TOverlay = (ovNone, ovMenu, ovPalette, ovPrompt, ovConfirm, ovPlaces, ovHelp, ovJob, ovAsk,
-              ovFind, ovErrors, ovTags, ovByTag, ovMeta, ovBoxes, ovAccount, ovHeads, ovPages);
+              ovFind, ovErrors, ovTags, ovByTag, ovMeta, ovBoxes, ovAccount, ovHeads, ovPages, ovNaming);
 
   TPrompt = (prCopy, prMove, prDuplicate, prRename, prMkDir, prNewFile, prGoto, prMark, prUnmark,
              prFilter, prFindText, prShell, prMeta, prWeb, prWebFind, prMailFind, prMailText,
              prMailPw, prAttach,
              prPdfPw, prPdfGo, prPdfFind, prPdfAdd, prPdfAddPw, prPdfOut, prPdfSave, prPdfMove, prPdfMark, prPdfUnmark,
-             prPicSize, prPicSave, prLine);
-  TConfirm = (cfTrash, cfDelete, cfCloseEdit, cfQuitJob, cfOverwrite, cfTagDb, cfStrip,
+             prPicSize, prPicSave, prLine, prSpot, prUnpack, prPack, prPackPw, prPackPw2, prConnect);
+  TConfirm = (cfTrash, cfDelete, cfUndo, cfCloseEdit, cfQuitJob, cfOverwrite, cfTagDb, cfStrip,
               cfMailErase, cfMailOff, cfDraft, cfQuitMail, cfPdfClose, cfPdfSigned, cfPdfStale, cfPdfOver,
-              cfPicLeave, cfPicOver, cfPicThere, cfTermEnd);
+              cfPicLeave, cfPicOver, cfPicThere, cfTermEnd, cfLost, cfSpot, cfPack);
 
   THitKind = (hkCmd, hkKey, hkRow, hkPanel, hkCrumb, hkSort, hkMenu, hkItem, hkList, hkButton,
               hkPlace, hkOutside, hkText, hkLink, hkSide, hkMail, hkFile, hkField);
@@ -94,6 +94,13 @@ type
     Dark, All: Boolean;
     Used: LongWord;
     Pix: array of LongWord;
+  end;
+
+  { A folder that is on its way to a panel }
+  TShow = record
+    Side, Step: Integer;               { Step: along its history }
+    Path, Focus: AnsiString;
+    Record_, Entered: Boolean;         { Entered: with Enter, so it may be a file for another program }
   end;
 
   TScreens = set of TScreen;
@@ -261,7 +268,14 @@ type
     Plc: TPlaces;
     PlcSide, HelpTop: Integer;
     Job: TJob;
+    JobSay: AnsiString;                { what to say when it is done; '' for the usual }
     JobSrcs: TStrings_;
+    Shows: array of TShow;             { the first one is what Job works on, when it is for a panel }
+    HistStep: Integer;
+    Entering: Boolean;
+    FetchFor: TCmd;                    { what to do with the copy when it is there }
+    PackTo, PackPw: AnsiString;
+    PackLock: Boolean;
     Errs: TStrings_;
     ErrTitle: AnsiString;
     FindStack: TStrings_;                { folders still to read, when there is no fd }
@@ -308,8 +322,13 @@ type
     MlStart: Boolean;                  { an account is to be opened once they are known }
     MlAuto: QWord;
     MlSend: TStrings_;                 { files for a new message }
+    DrLost: TLost;                     { a letter that was found again, see AskLost }
     Bx: array of record Kind: TBoxLine; N: Integer end;
     BxMove: Boolean;
+    NmFiles, NmNew, NmWrong: TStrings_;       { renaming many: the files, their new names, what is wrong with them }
+    NmRule: TNaming;
+    NmIn: array[0..3] of TInput;
+    NmAt, NmBad, NmDiffer: Integer;
     AfIn: array[0..5] of TInput;
     AfAt, AfOf: Integer;
     AfErr, AfHint: AnsiString;
@@ -362,6 +381,20 @@ type
     procedure Compare;
     procedure Measure;
     procedure HistGo(Dir: Integer);
+    procedure ShowSoon(I: Integer; const Path, Focus: AnsiString; Record_, Entered: Boolean);
+    procedure ShowNext;
+    procedure ShowDone(J: TSpotJob);
+    procedure OpenAway(const F: AnsiString; Cm: TCmd);
+    procedure OpenFile(const F: AnsiString; Cm: TCmd);
+    procedure SavedTo(const F: AnsiString);
+    procedure AskSpot;
+    procedure AnswerSpot(B: Integer; const X: AnsiString);
+    procedure AskPack(Lock: Boolean);
+    procedure AskUnpack(const F: AnsiString);
+    procedure PackStep(const X: AnsiString; var Why: AnsiString);
+    procedure StartPack;
+    function  NotAway(Cm: TCmd): Boolean;
+    function  HiddenIn(K: TPrompt): Boolean;
 
     { drawing }
     procedure Draw;
@@ -414,6 +447,15 @@ type
     procedure RunPalette;
     procedure OpenPlaces(Side: Integer);
     procedure StartJob(K: TJobKind; const Src: TStrings_; const Dir, NewName: AnsiString);
+    procedure StartPairs(K: TJobKind; const Src, Dst: TStrings_; const Focus_, Words: AnsiString);
+    procedure RunJob(J: TJob; const Focus_, Words: AnsiString);
+    procedure OpenNaming(const Sel: TStrings_);
+    procedure FillNaming;
+    procedure DrawNaming;
+    procedure AcceptNaming;
+    function  NamingKey(K: Word; M: Byte): Boolean;
+    procedure AskUndo;
+    procedure DoUndo;
     procedure JobTick;
     procedure JobDone;
     procedure StartFind;
@@ -720,6 +762,12 @@ type
     function  Sleepy(Wait: Integer): Integer;
     function  PageNote(I: Integer): AnsiString;
     procedure Reopen(const L: TStrings_; Front: Integer);
+    procedure GuardTexts;
+    procedure AskLost;
+    procedure FindLost(B: Integer);
+    procedure TakeDraft(DC: TDoc);
+    procedure ShowDraft;
+    procedure OpenLost;
     procedure Loop;
     function  Script(const L: TStrings_; From: Integer): Integer;
     function  Dump: AnsiString;
@@ -999,7 +1047,13 @@ var
   Same: Boolean;
   Old: TEntries;
 begin
-  Result := ListDir(Path, L);
+  if SpotDir(Path) then
+  begin
+    { what is not at hand comes later }
+    Result := SpotList(Path, L);
+    if not Result then begin ShowSoon(I, Path, Focus, Record_, Entering); Exit end;
+  end
+  else Result := ListDir(Path, L);
   if not Result then begin Say('Cannot open ' + Path + ': ' + LastErr, True); Exit end;
   Same := SameName(P[I].Path, Path);
   Old := nil;
@@ -1035,7 +1089,8 @@ begin
         HistAt := High(Hist);
       end;
   end;
-  Space(Path, P[I].Avail, P[I].Total);
+  if IsRemote(Path) then begin P[I].Avail := 0; P[I].Total := 0 end
+  else Space(LocalDir(Path), P[I].Avail, P[I].Total);
   Rebuild(I, Focus);
   LoadTags(I);
   Dirty := True;
@@ -1052,8 +1107,8 @@ begin
     if P[I].Now_ <> nil then N := P[I].Now_^.Name;
     { the folder may have been deleted: climb to the nearest survivor }
     Up := P[I].Path;
-    while not DirExists_(Up) and (ParentOf(Up) <> '') do Up := ParentOf(Up);
-    if not DirExists_(Up) then Up := HomeDir;
+    while not HereNow(Up) and (UpOf(Up) <> '') do Up := UpOf(Up);
+    if not HereNow(Up) then Up := HomeDir;
     Load(I, Up, N);
   end;
   PvPath := '';
@@ -1089,7 +1144,7 @@ procedure TApp.GoUp;
 var
   U: AnsiString;
 begin
-  U := ParentOf(P[Act].Path);
+  U := UpOf(P[Act].Path);
   if U <> '' then Load(Act, U, NameOf(P[Act].Path)) else OpenPlaces(Act);
 end;
 
@@ -1098,7 +1153,9 @@ begin
   with P[Act] do
   begin
     if (HistAt + Dir < 0) or (HistAt + Dir > High(Hist)) then Exit;
+    HistStep := Dir;
     if Load(Act, Hist[HistAt + Dir], NameOf(Path), False) then Inc(HistAt, Dir);
+    HistStep := 0;
   end;
 end;
 
@@ -1113,9 +1170,9 @@ begin
   F := JoinPath(P[Act].Path, E^.Name);
   if E^.IsDir then begin Load(Act, F, ''); Exit end;
   P[Act].Quick := '';
-  if Headless then begin Say('Opened ' + E^.Name); Exit end;
-  if OpenWithSystem(F) then Say('Opened ' + E^.Name)
-  else Say('Cannot open ' + E^.Name + ': ' + LastErr, True);
+  Entering := True;
+  OpenFile(F, cmOpen);
+  Entering := False;
 end;
 
 { Moves to the next entry containing the typed text; names starting with it win. }
@@ -1222,6 +1279,7 @@ begin
   if P[Act].Now_ <> nil then Rebuild(Act, P[Act].Now_^.Name);
 end;
 
+{$I dngaway.inc}
 {$I dngview.inc}
 {$I dngcodes.inc}
 {$I dngmeta.inc}
@@ -1232,6 +1290,7 @@ end;
 {$I dngmusic.inc}
 {$I dngmbox.inc}
 {$I dngover.inc}
+{$I dngnaming.inc}
 {$I dngshell.inc}
 {$I dngwork.inc}
 
@@ -1417,7 +1476,7 @@ begin
     SetLength(Cr, Length(Cr) + 1);
     Cr[High(Cr)].Path := Pth;
     Cr[High(Cr)].S := NameOf(Pth);
-    Pth := ParentOf(Pth);
+    Pth := UpOf(Pth);
   until Pth = '';
   St := Cr[High(Cr)].S;
 {$IFDEF MSWINDOWS}
@@ -1723,8 +1782,12 @@ begin
   case Cm of
     cmView, cmEdit: Result := (E <> nil) and not E^.IsDir;
     cmTags, cmMeta, cmMailTo: Result := P[Act].Selection <> nil;
-    cmCopy, cmMove, cmDelete, cmTrashNow, cmClipCopy, cmClipCut: Result := P[Act].Selection <> nil;
-    cmRename, cmDuplicate: Result := (E <> nil) and (E^.Kind <> kUp);
+    cmUnpack, cmTestArc: Result := (E <> nil) and not E^.IsDir and IsArchive(E^.Name) and not InSpot(P[Act].Path) and SpotsHere or SpotDir(P[Act].Path) and not IsRemote(P[Act].Path);
+    cmConnect: Result := SpotsHere;
+    cmPack, cmPackLock: Result := (P[Act].Selection <> nil) and SpotsHere;
+    cmCopy, cmMove, cmDelete, cmTrashNow, cmRenameAll, cmClipCopy, cmClipCut: Result := P[Act].Selection <> nil;
+    cmRename: Result := (E <> nil) and (E^.Kind <> kUp) or (P[Act].Marked > 1);
+    cmDuplicate: Result := (E <> nil) and (E^.Kind <> kUp);
     cmClipPaste: Result := ClipFiles <> nil;
     cmBack: Result := P[Act].HistAt > 0;
     cmForward: Result := P[Act].HistAt < High(P[Act].Hist);
@@ -1773,11 +1836,13 @@ begin
       cmClipPaste: Say('Copy or cut files first', True);
       cmOutput: Say('No command has been run yet', True);
       cmBack, cmForward: ;
+      cmUnpack, cmTestArc: Say('Choose an archive first', True);
       cmPdfJoin: Say('Mark PDF documents or JPEG and PNG pictures first', True);
     else Say('Choose a file or folder first', True);
     end;
     Exit;
   end;
+  if NotAway(Cm) then Exit;
   F := '';
   if (E <> nil) and (E^.Kind <> kUp) then F := JoinPath(P[Act].Path, E^.Name);
   Sel := P[Act].Selection;
@@ -1787,20 +1852,27 @@ begin
     cmPalette: begin Ov := ovPalette; InputSet(Inp, ''); FillPalette end;
     cmQuit: AskQuit;
     cmOpen: OpenCur;
-    cmView: if GoFile(F, False) then else if IsPaper(F) and PdfHere then OpenPdf(F, False) else if IsPicture(F) and PdfHere then OpenPicture(F, False)
-      else if (IsSong(F) or IsPlaylist(F)) and PdfHere then OpenMusic(F) else ShowDoc(F, False);
-    cmEdit: if GoFile(F, True) then else if IsPaper(F) and PdfHere then OpenPdf(F, True) else if IsPicture(F) and PdfHere then OpenPicture(F, True) else ShowDoc(F, True);
+    cmView, cmEdit: OpenFile(F, Cm);
+    cmPack: AskPack(False);
+    cmPackLock: AskPack(True);
+    cmUnpack: AskUnpack(F);
+    cmTestArc: if SpotDir(P[Act].Path) then RunJob(TSpotJob.Test(P[Act].Path), '', '') else RunJob(TSpotJob.Test(F), '', '');
+    cmConnect: Ask(prConnect, 'Connect to another computer', 'user@computer, or a name from the settings of SSH', 'Connect', '');
     cmPdfJoin: PdfJoin(Sel);
     cmPreview: begin Preview := not Preview; PvPath := '' end;
 
     cmCopy: Ask(prCopy, 'Copy ' + Describe(Sel), 'To folder', 'Copy', P[1 - Act].Path);
     cmMove: Ask(prMove, 'Move ' + Describe(Sel), 'To folder', 'Move', P[1 - Act].Path);
-    cmRename: Ask(prRename, 'Rename', 'New name', 'Rename', E^.Name, True);
+    cmRename: if P[Act].Marked > 1 then OpenNaming(Sel) else Ask(prRename, 'Rename', 'New name', 'Rename', E^.Name, True);
+    cmRenameAll: OpenNaming(Sel);
+    cmUndo: AskUndo;
     cmDuplicate: Ask(prDuplicate, 'Duplicate ' + E^.Name, 'Name of the copy', 'Duplicate',
                      NameOf(FreeName(F)), True);
     cmMkDir: Ask(prMkDir, 'New folder', 'Name', 'Create', '');
     cmNewFile: Ask(prNewFile, 'New file', 'Name', 'Create', '');
     cmDelete:
+      { there is no trash }
+      if SpotDir(P[Act].Path) then Exec(cmTrashNow) else
       Confirm(cfTrash, 'Move ' + Describe(Sel) + ' to the trash?', Sel, ['Move to trash', 'Cancel'], False);
     cmTrashNow:
       Confirm(cfDelete, 'Delete ' + Describe(Sel) + ' permanently?', Sel, ['Delete', 'Cancel'], True);
@@ -1893,7 +1965,7 @@ begin
     cmMailTo: MailFiles(Sel);
     cmShell: Ask(prShell, 'Run a command', P[Act].Path, 'Run', '');
     cmOutput: if not GoKind([scOutput]) then Screen := scOutput;
-    cmRefresh: begin Refresh; Say('Refreshed') end;
+    cmRefresh: begin for I := 0 to 1 do SpotForget(P[I].Path); Refresh; Say('Refreshed') end;
 
     cmBrief: P[Act].Brief := not P[Act].Brief;
     cmHidden:
@@ -2064,6 +2136,7 @@ begin
     ovByTag: begin InputInsert(Inp, Str); PrErr := ''; TgShow := False; FillSug; Exit end;
     ovHeads: if HeadsFind then begin InputInsert(Inp, Str); FillHeads; Exit end;
     ovMeta: begin InputInsert(Inp, Str); List := 0; ListTop := 0; FillMeta; Exit end;
+    ovNaming: begin if NmAt <= High(NmIn) then begin InputInsert(NmIn[NmAt], Str); FillNaming end; Exit end;
     ovAccount:
       begin
         if AfAt <= High(AfIn) then begin InputInsert(AfIn[AfAt], Str); AfErr := ''; AccountGuess end;
@@ -2102,7 +2175,7 @@ begin
     if DrAt = DrFiles then DrAt := DrText;
     DrErr := '';
     if DrAt = DrText then begin Doc.Insert_(Str, True); Doc.WrapTyped(WriteCols) end
-    else begin InputInsert(DrIn[DrAt], Str); DrTouched := True end;
+    else begin InputInsert(DrIn[DrAt], Str); DrTouched := True; Doc.Touch end;
   end
   else if (Screen = scPdf) and PdOver and PdReady then
     { a small keyboard has no other + and - }
@@ -2145,7 +2218,7 @@ begin
           begin
             Act := H.A;
             Pth := P[Act].Path;
-            for J := 1 to H.B do Pth := ParentOf(Pth);
+            for J := 1 to H.B do Pth := UpOf(Pth);
             Load(Act, Pth, '');
           end;
         hkRow:
@@ -2177,7 +2250,7 @@ begin
         hkFile:
           if Screen = scWrite then begin DrAt := DrFiles; DrFile := H.A end
           else Ml.SaveFiles(Ml.Msg.Id, Ml.Msg.Files[H.A].Id, P[Act].Path);
-        hkField: if Ov = ovAccount then begin AfAt := H.A; Btn := 0 end else DrAt := H.A;
+        hkField: if Ov = ovAccount then begin AfAt := H.A; Btn := 0 end else if Ov = ovNaming then begin NmAt := H.A; Btn := 0 end else DrAt := H.A;
         hkText: if Screen = scTerm then begin if Ov = ovNone then TermPress(E) end
           else if Screen = scPics then begin if Ov = ovNone then PxPress(E.X, E.Y, E.Clicks) end
           else if (Screen = scPdf) and (Ov = ovNone) then PdPress(E.X, E.Y, E.Clicks)
@@ -2308,6 +2381,7 @@ begin
   CfgFile := JoinPath(ParentOf(ExePath), 'dn-gui.ini');
   if not Exists(CfgFile) then CfgFile := JoinPath(ConfigDir, 'gui.ini');
   if CfgWant <> '' then CfgFile := CfgWant;
+  if Persist then SafeDir := JoinPath(ParentOf(CfgFile), 'dn-unsaved');
   if not Persist or not LoadBytes(CfgFile, 1024 * 1024, Raw) then Exit;
   while Raw <> '' do
   begin
@@ -2362,7 +2436,7 @@ begin
   O := '';
   Str(Zoom:0:1, Z);
   Put('theme', T.Id); Put('zoom', Z);
-  Put('left', P[0].Path); Put('right', P[1].Path); Put('active', IntToStr(Act));
+  Put('left', ShownPath(P[0].Path)); Put('right', ShownPath(P[1].Path)); Put('active', IntToStr(Act));
   Put('hidden', IntToStr(Ord(Hidden)));
   for I := 0 to 1 do
     Put('view' + IntToStr(I), IntToStr(Ord(P[I].Sort)) + IntToStr(Ord(P[I].Desc)) + IntToStr(Ord(P[I].Brief)));
@@ -2452,7 +2526,7 @@ function TApp.Dump: AnsiString;
 const
   SN: array[TScreen] of AnsiString = ('panels', 'view', 'edit', 'output', 'web', 'mail', 'write', 'pdf', 'sheet', 'picture', 'music', 'terminal');
   ON_: array[TOverlay] of AnsiString = ('none', 'menu', 'palette', 'prompt', 'confirm', 'places', 'help',
-                                        'job', 'ask', 'find', 'errors', 'tags', 'bytag', 'meta', 'boxes', 'account', 'heads', 'pages');
+                                        'job', 'ask', 'find', 'errors', 'tags', 'bytag', 'meta', 'boxes', 'account', 'heads', 'pages', 'naming');
 var
   I: Integer;
 begin
@@ -2475,14 +2549,14 @@ begin
     if P[I].Now_ <> nil then
       Result := Result + #10'tags' + IntToStr(I) + '=' + StringReplace(P[I].Now_^.Tags, #9, ', ', [rfReplaceAll]);
   end;
-  if Ov in [ovPrompt, ovPalette, ovFind, ovTags, ovByTag, ovMeta] then Result := Result + #10'input=' + Inp.Text;
+  if (Ov in [ovPrompt, ovPalette, ovFind, ovTags, ovByTag, ovMeta]) and not ((Ov = ovPrompt) and HiddenIn(PrKind)) then Result := Result + #10'input=' + Inp.Text;
   if (Ov = ovPrompt) then Result := Result + #10'asks=' + PrTitle;
   if Ov = ovConfirm then
   begin
     Result := Result + #10'asks=' + CfTitle;
     for I := 0 to High(CfLines) do Result := Result + #10'detail=' + CfLines[I];
   end;
-  if (Ov = ovPrompt) and not (PrKind in [prMailPw, prPdfPw, prPdfAddPw]) then Result := Result + #10'typed=' + Inp.Text;
+  if (Ov = ovPrompt) and not HiddenIn(PrKind) then Result := Result + #10'typed=' + Inp.Text;
   if Ov in [ovPrompt, ovTags, ovByTag] then Result := Result + #10'error=' + PrErr;
   if Ov = ovTags then
     for I := 0 to High(TgRows) do
@@ -2602,6 +2676,15 @@ begin
       Result := Result + #10'choice=' + BoxText(I);
       if I = List then Result := Result + ' [here]';
     end;
+  if Ov = ovNaming then
+  begin
+    Result := Result + #10'field=' + NmNames[NmAt mod Length(NmNames)] + #10'bad=' + IntToStr(NmBad);
+    for I := 0 to High(NmFiles) do
+    begin
+      Result := Result + #10'name=' + NameOf(NmFiles[I]) + ' > ' + NmNew[I];
+      if NmWrong[I] <> '' then Result := Result + ' | ' + NmWrong[I];
+    end;
+  end;
   if Ov = ovAccount then
     Result := Result + #10'field=' + AfNames[AfAt mod Length(AfNames)] + #10'error=' + AfErr + #10'guess=' + AfGuess[0] + ' ' + AfGuess[1] + #10'hint=' + AfHint;
   if Screen = scWrite then
@@ -2774,13 +2857,16 @@ begin
     Th := Dirs[I];
     if Th = '' then Th := P[I].Path;
     if (Th = '') and (I = 0) then Th := FullPath('.', '');
-    if (Th = '') or not DirExists_(Th) then Th := HomeDir;
+    { without being asked, dn does not call another computer }
+    if (Th = '') or not HereNow(Th) or (Dirs[I] = '') and IsRemote(Th) then Th := HomeDir;
     P[I].Path := '';
-    if not Load(I, Th, '') then Load(I, HomeDir, '');
+    { an archive is there in a moment }
+    if not Load(I, Th, '') and not SpotDir(Th) then Load(I, HomeDir, '');
   end;
   Msg := '';
   Dirty := True;
   if (Later <> nil) and (N = 0) then Reopen(Later, LaterFront);
+  AskLost;
   if Headless then
   begin
     if From < 0 then Exit(0);
@@ -2796,6 +2882,8 @@ begin
   Bk.Free; Pd.Free; Pict.Free;
   PvBook.Free; PvPdf.Free; PvCd.Free; CdDoc.Free;
   for I := 0 to High(Pages) do Pages[I].Free;
+  FreeAndNil(Job);
+  SpotsEnd;
   Win.Free;
 end;
 
@@ -2829,7 +2917,7 @@ begin
     else begin
       Inc(N);
       if N > 2 then Exit('at most two folders can be shown');
-      if not DirExists_(FullPath(A[I], '')) then Exit(A[I] + ' is not a folder');
+      if not DirExists_(FullPath(A[I], '')) and not SpotPath(FullPath(A[I], '')) then Exit(A[I] + ' is not a folder');
     end;
     Inc(I);
   end;

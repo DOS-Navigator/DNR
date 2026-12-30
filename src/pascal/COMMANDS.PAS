@@ -626,6 +626,9 @@ CONST
   cmTermBack        = 11171;
   cmTermPaste       = 11172;
   cmNewTerminal     = 11173;
+    cmUndoFiles       = 11174;
+    cmRenameMany      = 11175;
+    cmConnect         = 11176;
   cmPanelHere       = 11170;            { asks whether this panel is still there }
 
   {  Additional Commands   }

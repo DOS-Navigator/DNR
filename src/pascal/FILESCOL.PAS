@@ -64,8 +64,8 @@ type
 
     PFileRec = ^TFileRec;
     TFileRec = record
-     Size: LongInt;
-     PSize: LongInt;
+     Size: TFileLen;
+     PSize: TFileLen;
      Owner: PString;
      Diz: PDIZ;
      FlName: PString;
@@ -118,7 +118,7 @@ const
 
 function SelectDrive(X, Y: Integer; Default: Char; IncludeTemp: Boolean): String;
 function CopyFileRec(FR: PFileRec): PFileRec;
-function NewFileRec(const Name: String; Size, Date: LongInt; Attr: Byte; AOwner: PString): PFileRec;
+function NewFileRec(const Name: String; Size: TFileLen; Date: LongInt; Attr: Byte; AOwner: PString): PFileRec;
 function FileRecName(P: PFileRec): String;
 { The 12 cells of a name in a panel, 8.3. Name itself is a key: for letters beyond ASCII its bytes
   are cut anywhere }
@@ -212,7 +212,7 @@ constructor TFilesCollection.Load;
      Nm: Str12;
      Pck: Boolean;
      Sel: Boolean;
-     Sz: LongInt;
+     Sz: TFileLen;
 begin
  S.Read(Count, SizeOf(Integer)*3);
  I := Limit;
@@ -444,6 +444,9 @@ begin
 
  if IncludeTemp then Items := NewItem(' TEMP ', '', kbSpace, 1200,
                                           hcTempList, Items);
+{$IFNDEF CPUI8086}
+ if IncludeTemp then Items := NewItem(' ~S~FTP ', '', kbNoKey, 1300, hcPlaces, Items);
+{$ENDIF}
  for C := 'Z' downto 'A' do
   if ValidDrive(C) then
    begin
@@ -482,6 +485,9 @@ begin
  DisposeMenu(Menu);
  if N > 1000 then SelectDrive := Char(N - 1000)+':' else SelectDrive := '';
  if N = 1200 then SelectDrive := cTEMP_;
+{$IFNDEF CPUI8086}
+ if N = 1300 then SelectDrive := 'SFTP:';
+{$ENDIF}
  if N > 2000 then SelectDrive := '+' + Char(N - 2000);
 end;
 

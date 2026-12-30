@@ -148,7 +148,7 @@ const
 implementation
  uses Dos, Commands, DNApp, DNStdDlg, Dialogs, Advance,
       Startup, RStrings, xTime, DnMessages, Idlers, DNUtil,
-      FViewer, CmdLine;
+      FViewer, CmdLine {$IFNDEF CPUI8086}, SpotDrv {$ENDIF};
 
 procedure FreeLastUnmarked(C: PCollection);
 
@@ -538,6 +538,9 @@ procedure AddToDirectoryHistory(S: String);
 begin
   if InterfaceData.Options and ouiTrackDirs = 0 then Exit;
   if (S = '') or (S[2] <> ':') then Exit;
+{$IFNDEF CPUI8086}
+  if IsPlace(S) then Exit;
+{$ENDIF}
   if DirHistory = nil then DirHistory := New(PLineCollection, Init(40, 40));
   UpStr(S); if S[Length(S)] <> '\' then AddStr(S, '\');
   I := -1; P := DirHistory^.FirstThat(@IsThat);

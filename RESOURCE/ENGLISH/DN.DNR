@@ -369,6 +369,8 @@ MENU dlgMainMenu
     MenuItem '~F~ind...', 'Alt-F7', kbAltF7, cmFindFile, hcFileMenu,
     MenuItem '~C~opy...', 'F5', kbF5, cmCopyFiles, hcFileMenu,
     MenuItem '~R~ename/Move...', 'F6', kbF6, cmMoveFiles, hcFileMenu,
+    MenuItem 'Rename ~m~any...', 'Alt-F6', kbNoKey, cmRenameMany, hcFileMenu,
+    MenuItem 'Undo copy or mo~v~e', 'Ctrl-Z', kbNoKey, cmUndoFiles, hcFileMenu,
     MenuItem 'Cop~y~ to archive...', 'Shift-F1', kbShiftF1, cmPanelArcFiles, hcFileMenu,
     MenuItem 'Ex~t~ract archive...', 'Shift-F2', kbShiftF2, cmExtractArchive, hcFileMenu,
     MenuItem '~S~plit/combine...', 'Shift-F5', kbShiftF5, cmPanelLongCopy, hcFileMenu,
@@ -394,6 +396,9 @@ MENU dlgMainMenu
     MenuItem '~R~eanimator...', 'Shift-F6', kbShiftF6, cmReanimator, hcDiskMenu,
     MenuItem 'Disk ~e~ditor', ' ', kbNoKey, cmDiskEdit, hcDiskMenu,
     MenuItem '~D~irectory tree', '', kbNoKey, cmCreateTree, hcDiskMenu,
+    MenuLine
+    MenuItem '~C~onnect to another computer...', '', kbNoKey, cmConnect, hcPlaces,
+    MenuItem 'Chec~k~ an archive', '', kbNoKey, cmArcTest, hcPlaces,
  END
  SubMenu '~U~tilities', hcUtilMenu,
     MenuItem '~M~emory Information', 'Alt-Y', kbAltY, cmMemoryInfo, hcUtilMenu,
@@ -642,6 +647,32 @@ STATUSLINE
      StatusItem ':~F3~ Phones', kbShiftF3, cmPhoneBook,
      StatusItem ':~F8~ Del', kbShiftF8, cmSingleDel,
      StatusItem '+~L~ Info', kbCtrlL, cmDiskInfo,
+     StatusItem '+~Y~ Show', kbCtrlY, cmToggleShowMode,
+     StatusItem '-~X~ Quit', kbAltX, cmQuit,
+     StatusItem '', kbAltI, cmDiskInfo,
+     StatusItem '', kbF9, cmNext,
+     StatusItem '', kbShiftF9, cmPrev,
+     StatusItem '', kbAltBack, cmDirHistory,
+  StatusDef hcPlaces, hcPlaces,
+     StatusItem '~F1~ Help', kbF1, cmHelp,
+     StatusItem '~F2~ User', kbF2, cmUserMenu,
+     StatusItem '~F3~ View', kbF3, cmViewFile,
+     StatusItem '~F4~ Edit', kbF4, cmEditFile,
+     StatusItem '~F5~ Copy', kbF5, cmCopyFiles,
+     StatusItem '~F6~ Ren', kbF6, cmMoveFiles,
+     StatusItem '~F7~ MkDir', kbF7, cmPanelMkDir,
+     StatusItem '~F8~ Del', kbF8, cmPanelErase,
+     StatusItem '~F10~ Menu', kbF10, cmMenu,
+     StatusItem '-~B~ Sort', kbAltB, cmSortBy,
+     StatusItem '-~C~ Drive', kbAltC, cmChangeDrive,
+     StatusItem '-~S~ Setup', kbAltS, cmPanelSetup,
+     StatusItem '-~R~ Re-read', kbAltR, cmForceRescan,
+     StatusItem '+~F3~ New Manager', kbCtrlF3, cmCreatePanel,
+     StatusItem '+~F6~ Calc', kbCtrlF6, cmCalculator,
+     StatusItem ':~F3~ Phones', kbShiftF3, cmPhoneBook,
+     StatusItem ':~F8~ Del', kbShiftF8, cmSingleDel,
+     StatusItem '+~L~ Info', kbCtrlL, cmDiskInfo,
+     StatusItem '+~Q~ Preview', kbCtrlQ, cmQuickView,
      StatusItem '+~Y~ Show', kbCtrlY, cmToggleShowMode,
      StatusItem '-~X~ Quit', kbAltX, cmQuit,
      StatusItem '', kbAltI, cmDiskInfo,
@@ -1811,7 +1842,7 @@ END
 
 DIALOG dlgRenameDialog, 59, 16, 'Rename/move'
     HELPCTX hcCopyDialog
-    InputLine 2, 2, 55, 3, 70, 0
+    InputLine 2, 2, 55, 3, 250, 0
     History 55, 2, hsFileCopyName, ofPostProcess
     RadioButtons 3, 4, 57, 9, ofPostProcess, ofPreProcess
       ITEM '~O~verwrite all existing files'
@@ -1834,7 +1865,7 @@ END
 
 DIALOG dlgCopyDialog, 59, 16, 'Copy'
     HELPCTX hcCopyDialog
-    InputLine 2, 2, 55, 3, 70, 0
+    InputLine 2, 2, 55, 3, 250, 0
     History 55, 2, hsFileCopyName, ofPostProcess
     RadioButtons 3, 4, 57, 9, ofPostProcess, ofPreProcess
       ITEM '~O~verwrite all existing files'

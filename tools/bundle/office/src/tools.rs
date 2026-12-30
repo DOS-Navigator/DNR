@@ -79,6 +79,7 @@ pub extern "C" fn dnr_tool_run() -> i32 {
             exit(unsafe { dnr_perl_run(values.len() as c_int, values.as_mut_ptr(), &raw const dnr_exiftool_data, dnr_exiftool_size as usize) })
         }
         "tmsu" => exit(crate::tags::main(args)),
+        "places" => exit(crate::places::main()),
         _ => {
             eprintln!("dn has no tool {name}");
             exit(127)

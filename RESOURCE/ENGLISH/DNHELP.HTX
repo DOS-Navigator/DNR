@@ -705,10 +705,17 @@ File Manager is active.
 Moving of files and directories is done by the command File|{Rename/Move:RenameMove}.
 It is executed within the limits of one disk, as from disk on disk.
 
-When copying, Navigator can use available EMS/XMS memory if
-`Advanced copy' option is switched on in System Setup dialog box.
+Names keep their capitals and their letters, and files may have any
+size. A file that is replaced stays whole until the new one is
+complete. When there is a file of that name already, Navigator shows
+the size and the date of both; Enter skips it.
+
+  Ctrl-Z       Take back the last copying, moving or renaming.
+               Copies go to the trash, moved files return. A file
+               that was replaced does not come back
 
  See also {"Copying dialog box":CopyDialog}
+          {"Many names at once":RenameMany}
 
 .topic CopyDialog
 .title Copy dialog box
@@ -3248,6 +3255,59 @@ scripts.
  Options|Syntax highlight switches the colours off and on. A file
 DN.HGL is used for the languages that dn does not know, see
 {Editor Highlight:EditorHilite}.
+
+.topic RenameMany=48092
+.title Many names at once
+
+ Mark files and press Alt-F6. The list shows each old name and the
+new one while you type. Nothing changes until you press Enter, and
+Ctrl-Z in the panel takes all of it back.
+
+ The pattern for the name is text with these pieces:
+
+  [N]          The name, [N2-5] its letters from 2 to 5
+  [E]          The extension
+  [C]          The counter, [C3] with three digits: 001
+  [Y] [M] [D]  Year, month and day of the file
+  [H] [I] [S]  Hour, minute and second
+  [P]          The name of the folder
+
+ `Find' and `Replace with' then change a part of the names. With
+regular expressions $1 stands for what the first brackets found.
+A name that is not possible, or taken, is shown with the reason.
+
+.topic Places=48093
+.title Archives and other computers
+
+ A panel shows an archive, or a folder of another computer, like any
+other folder. F3, F4, F5, F6, F7 and F8 do what they always do.
+
+  Enter        Open the archive under the cursor. On .. it leads
+               up and out again
+  Shift-F1     Pack the marked files. The end of the name says how:
+               .zip .7z .tar .tar.gz .tar.xz .tar.bz2 .tar.zst
+  Shift-F2     Unpack the archive under the cursor into a folder
+  Alt-F1       Choose a drive, and there SFTP for another computer
+
+ A .zip or .7z can have a password. dn asks when it is needed.
+There is no trash in an archive or on another computer: what is
+deleted there is gone.
+
+ Other kinds, such as RAR, are left to the programs that you have
+installed for them, see {Archivers setup:ArcSetup}.
+
+ Another computer is written as name@computer or, with a port,
+name@computer:2222. The computers from the file .ssh/config are
+offered in a list. dn uses the keys from there and from the agent,
+and asks for a password otherwise. It keeps no password.
+
+ The first time dn shows the key of the other computer. Compare it
+with what its owner told you. If the key is another one later, dn
+does not connect.
+
+ A file that you edit, or open with another program, comes here as
+a copy. When it is saved, dn puts it back. If that cannot be done,
+dn says where the copy is.
 
 .topic Music=48089
 .title Music

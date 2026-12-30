@@ -201,6 +201,10 @@ type
     function  DraftProblem(const D: TDraft): AnsiString;
   end;
 
+{ A letter as text and back, for dngsafe.pas. Account: the Id of the one it was written with }
+function  DraftText(const D: TDraft; const Account: AnsiString): RawByteString;
+function  TextDraft(S: RawByteString; out Account: AnsiString): TDraft;
+
 { The caller frees it }
 function  ParseJson(const T: AnsiString): TJson;
 { Without line breaks, control characters and those that reverse the reading order }
@@ -1988,6 +1992,75 @@ begin
         Result.Body := Q_ + #10;
       end;
   end;
+end;
+
+const
+  DraftHead: array[0..12] of AnsiString = ('To', 'Cc', 'Bcc', 'Subject', 'In-Reply-To', 'References', 'X-Message', 'X-Box', 'X-File',
+                                           'X-Account', 'X-Kind', 'X-Whole', 'X-Part');
+
+function DraftText(const D: TDraft; const Account: AnsiString): RawByteString;
+var
+  I: Integer;
+
+  procedure Put(H: Integer; const V: AnsiString);
+  begin
+    if V <> '' then Result := Result + DraftHead[H] + ': ' + StringReplace(StringReplace(V, #13, ' ', [rfReplaceAll]), #10, ' ', [rfReplaceAll]) + #10;
+  end;
+
+begin
+  Result := '';
+  Put(0, D.To_); Put(1, D.Cc); Put(2, D.Bcc); Put(3, D.Subject); Put(4, D.ReplyIds); Put(5, D.Refs);
+  Put(6, D.SrcId); Put(7, D.SrcBox);
+  Put(9, Account); Put(10, IntToStr(Ord(D.Kind)));
+  if D.OldAll then Put(11, '1');
+  for I := 0 to High(D.Old) do Put(12, IntToStr(D.Old[I].Size) + '|' + D.Old[I].Id + '|' + D.Old[I].Name);
+  for I := 0 to High(D.Files) do Put(8, D.Files[I]);
+  Result := Result + #10 + D.Body;
+end;
+
+function TextDraft(S: RawByteString; out Account: AnsiString): TDraft;
+var
+  P, I: Integer;
+  L, V: AnsiString;
+begin
+  Result := Default(TDraft);
+  Account := '';
+  while S <> '' do
+  begin
+    P := Pos(#10, S);
+    if P = 0 then P := Length(S) + 1;
+    L := Copy(S, 1, P - 1);
+    Delete(S, 1, P);
+    if L = '' then Break;
+    P := Pos(': ', L);
+    V := Copy(L, P + 2, MaxInt);
+    I := High(DraftHead);
+    while (I >= 0) and (DraftHead[I] <> Copy(L, 1, P - 1)) do Dec(I);
+    case I of
+      0: Result.To_ := V;
+      1: Result.Cc := V;
+      2: Result.Bcc := V;
+      3: Result.Subject := V;
+      4: Result.ReplyIds := V;
+      5: Result.Refs := V;
+      6: Result.SrcId := V;
+      7: Result.SrcBox := V;
+      8: if Exists(V) then begin SetLength(Result.Files, Length(Result.Files) + 1); Result.Files[High(Result.Files)] := V end;
+      9: Account := V;
+      10: if (Length(V) = 1) and (Ord(V[1]) - 48 in [0..Ord(High(TDraftKind))]) then Result.Kind := TDraftKind(Ord(V[1]) - 48);
+      11: Result.OldAll := True;
+      12:
+        begin
+          SetLength(Result.Old, Length(Result.Old) + 1);
+          with Result.Old[High(Result.Old)] do
+          begin
+            P := Pos('|', V); Size := StrToInt64Def(Copy(V, 1, P - 1), 0); Delete(V, 1, P);
+            P := Pos('|', V); Id := Copy(V, 1, P - 1); Name := Copy(V, P + 1, MaxInt);
+          end;
+        end;
+    end;
+  end;
+  Result.Body := S;
 end;
 
 function Receivers(const D: TDraft): AnsiString;

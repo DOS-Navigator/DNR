@@ -18,12 +18,13 @@ interface
 
 uses
   { the views come last: both worlds have a TEvent and a TRect }
-  SysUtils, dngfs, dngwin, dngtext, dngtool, dngmail, Objects, Advance, DnHelp, Drivers, Views, ToolWin;
+  SysUtils, dngfs, dngwin, dngtext, dngtool, dngmail, dngsafe, Objects, Advance, DnHelp, Drivers, Views, ToolWin;
 
 procedure CM_Mail(AFP: Pointer);
 { The files that are chosen in the panel, in a new message }
 procedure CM_MailFiles(AFP: Pointer);
-
+{ Goes on with a letter that was not sent when dn ended }
+procedure MailLost(const L: TLost);
 
 { What PDFVIEW.PAS needs too. Between U8On and U8Off: }
 function  Chars(const S: AnsiString; P: Integer): Integer;
@@ -81,6 +82,7 @@ type
     Kind: TDraftKind;
     Soon: AnsiString;                    { a message that is fetched to be answered }
     Files: TStrings_;                    { for a new letter }
+    Lost: TLost;                         { one that was found again, see SAFETEXT.PAS }
     F: array[0..3] of TInput;
     Doc: TDoc;
     At_, FileNo, VTop, VLeft: Integer;
@@ -112,6 +114,9 @@ type
     procedure Key(K: Word; M: Byte);
     procedure Typed(const S: AnsiString);
     procedure Write_(AKind: TDraftKind);
+    procedure ShowLetter;
+    procedure TakeLetter;
+    procedure OpenLost;
     procedure EndWrite;
     procedure Send(Keep: Boolean);
     procedure WriteKey(K: Word; M: Byte);
@@ -1323,8 +1328,6 @@ begin
 end;
 
 procedure TMailView.Write_(AKind: TDraftKind);
-var
-  I: Integer;
 begin
   if not Ml.CanSend then
   begin
@@ -1332,6 +1335,13 @@ begin
     Exit;
   end;
   D := Ml.Draft(AKind);
+  ShowLetter;
+end;
+
+procedure TMailView.ShowLetter;
+var
+  I: Integer;
+begin
   InputSet(F[0], D.To_); InputSet(F[1], D.Cc); InputSet(F[2], D.Bcc); InputSet(F[3], D.Subject);
   for I := 0 to 3 do F[I].Anchor := F[I].Caret;
   FreeAndNil(Doc);
@@ -1346,8 +1356,42 @@ begin
   Mode := mdWrite;
 end;
 
+{ What was typed goes into D }
+procedure TMailView.TakeLetter;
+var
+  I: Integer;
+begin
+  D.To_ := Trim(F[0].Text); D.Cc := Trim(F[1].Text); D.Bcc := Trim(F[2].Text); D.Subject := Trim(F[3].Text);
+  D.Body := '';
+  for I := 0 to Doc.Count - 1 do D.Body := D.Body + TrimRight(Doc.Lines[I]) + #10;
+end;
+
+{ The letter that was being written when dn ended }
+procedure TMailView.OpenLost;
+var
+  S: RawByteString;
+  X: AnsiString;
+begin
+  if LostText(Lost, S) then
+  begin
+    Write_(dkNew);
+    if Mode = mdWrite then
+    begin
+      D := TextDraft(S, X);
+      if X <> Ml.Accounts[Ml.Acc].Id then begin D.Kind := dkNew; D.Old := nil end;
+      ShowLetter;
+      Touched := True;
+      Doc.Touch;
+      Doc.GuardAs('letter', S);
+      if Doc.Guarded then ForgetLost(Lost, False);
+    end;
+  end;
+  Lost := Default(TLost);
+end;
+
 procedure TMailView.EndWrite;
 begin
+  Doc.Unguard;
   FreeAndNil(Doc);
   D := Default(TDraft);
   Mode := mdList;
@@ -1355,11 +1399,10 @@ end;
 
 procedure TMailView.Send(Keep: Boolean);
 var
-  I: Integer;
   Why: AnsiString;
 begin
   if Sending then Exit;
-  D.To_ := Trim(F[0].Text); D.Cc := Trim(F[1].Text); D.Bcc := Trim(F[2].Text); D.Subject := Trim(F[3].Text);
+  TakeLetter;
   if not Keep then
   begin
     Why := Ml.DraftProblem(D);
@@ -1371,8 +1414,6 @@ begin
       Exit;
     end;
   end;
-  D.Body := '';
-  for I := 0 to Doc.Count - 1 do D.Body := D.Body + TrimRight(Doc.Lines[I]) + #10;
   Say('');
   Sending := True;
   Ml.Send(D, Keep);
@@ -1612,6 +1653,7 @@ begin
         if X = '' then Exit;
         Add_(D.Files, X);
         Touched := True;
+        Doc.Touch;
         Exit;
       end;
     kkTab:
@@ -1640,6 +1682,7 @@ begin
             if FileNo <= High(D.Old) then begin Delete(D.Old, FileNo, 1); D.OldAll := False end
             else Delete(D.Files, FileNo - Length(D.Old), 1);
             Touched := True;
+            Doc.Touch;
             if FileNo >= FileCount then FileNo := FileCount - 1;
             if FileCount = 0 then begin FileNo := 0; At_ := atText end;
           end;
@@ -1648,7 +1691,7 @@ begin
     end;
     X := F[At_].Text;
     InputKey(F[At_], K, M, @ClipGet, @ClipPut);
-    if X <> F[At_].Text then Touched := True;
+    if X <> F[At_].Text then begin Touched := True; Doc.Touch end;
   end;
 end;
 
@@ -1664,7 +1707,7 @@ begin
   if At_ = atFiles then At_ := atText;
   Say('');
   if At_ = atText then begin Doc.Insert_(S, True); Doc.WrapTyped(WriteCols) end
-  else begin InputInsert(F[At_], S); Touched := True end;
+  else begin InputInsert(F[At_], S); Touched := True; Doc.Touch end;
 end;
 
 { ---- events ---- }
@@ -1830,9 +1873,15 @@ begin
   if (Files <> nil) and (Ml.Boxes <> nil) and (Mode = mdList) then
   begin
     Write_(dkNew);
-    if Mode = mdWrite then begin D.Files := Files; Touched := True end;
+    if Mode = mdWrite then begin D.Files := Files; Touched := True; Doc.Touch end;
     Files := nil;
     New_ := True;
+  end;
+  if (Lost.Name <> '') and (Ml.Boxes <> nil) and (Mode = mdList) then begin OpenLost; New_ := True end;
+  if (Mode = mdWrite) and (Doc.GuardIn = 0) then
+  begin
+    TakeLetter;
+    Doc.GuardAs('letter', DraftText(D, Ml.Accounts[Ml.Acc].Id));
   end;
   if Start and Ml.Known and (Front or (Ml.Accounts <> nil)) then
   begin
@@ -1987,6 +2036,25 @@ begin
   W := New(PMailDlg, Init);
   W^.Begin_(Dir, Files);
   ShowTool(W, P);
+end;
+
+procedure MailLost(const L: TLost);
+var
+  W: PMailDlg;
+begin
+  W := PMailDlg(ToolOf(TypeOf(TMailDlg)));
+  if W = nil then
+  begin
+    U8On; if ToolPath(tlMail) <> '' then W := New(PMailDlg, Init); U8Off;
+    if W = nil then Exit;
+    U8On; W^.View^.Lost := L; U8Off;
+    W^.Begin_(HomeDir, nil);
+    ShowTool(W, nil);
+  end
+  else begin
+    W^.View^.Lost := L;
+    W^.Select;
+  end;
 end;
 
 function Here_: Boolean;

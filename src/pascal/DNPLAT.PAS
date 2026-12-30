@@ -138,7 +138,7 @@ type
 function  PlatIsReparseOrSymlink(const FullPath: String): Boolean;
 procedure PlatScanSubDirs(const FullPath: String; CountLen: Boolean;
                           OnSubDir: TPlatSubDirProc; UserData: Pointer;
-                          var DirSize, FileCount: LongInt);
+                          var DirSize: Int64; var FileCount: LongInt);
 function  PlatGetDrivesMask: LongWord;
 function  PlatRunShell(const Cmd: String): Integer;
 function  PlatClipboardAvailable: Boolean;
@@ -1704,7 +1704,7 @@ end;
 
 procedure PlatScanSubDirs(const FullPath: String; CountLen: Boolean;
                           OnSubDir: TPlatSubDirProc; UserData: Pointer;
-                          var DirSize, FileCount: LongInt);
+                          var DirSize: Int64; var FileCount: LongInt);
 var
   SR: SysUtils.TSearchRec;
   Mask, ChildPath, NameS: String;
@@ -1734,8 +1734,7 @@ begin
         begin
           if SR.Size > 0 then
           begin
-            if DirSize <= High(LongInt) - SR.Size then Inc(DirSize, SR.Size)
-            else DirSize := High(LongInt);
+            Inc(DirSize, SR.Size);
           end;
           Inc(FileCount);
         end;
@@ -2577,7 +2576,13 @@ end;
 function PlatPollKey(var KeyCode: Word; var Shift: Byte): Boolean;
 begin
   UnixPumpInput;
-  PlatPollKey := NextKey(KeyCode, Shift);
+  if NextKey(KeyCode, Shift) then
+  begin
+    { others may be read already, and Shift belongs to this one }
+    CurShiftState := Shift;
+    PlatPollKey := True;
+  end
+  else PlatPollKey := False;
 end;
 
 function PlatKeyPressed: Boolean;
@@ -2689,9 +2694,9 @@ begin
   AvailSwap := 0;
   {$IFDEF LINUX}
   Assign(F, '/proc/meminfo');
-  {$I-}
+  {$PUSH}{$I-}
   Reset(F);
-  {$I+}
+  {$POP}
   if IOResult = 0 then
   begin
     while not Eof(F) do
@@ -2767,9 +2772,9 @@ begin
 
   {$IFDEF LINUX}
   Assign(F, '/etc/os-release');
-  {$I-}
+  {$PUSH}{$I-}
   Reset(F);
-  {$I+}
+  {$POP}
   if IOResult = 0 then
   begin
     while not Eof(F) do
@@ -2789,9 +2794,9 @@ begin
 
   Cores := 0;
   Assign(F, '/proc/cpuinfo');
-  {$I-}
+  {$PUSH}{$I-}
   Reset(F);
-  {$I+}
+  {$POP}
   if IOResult = 0 then
   begin
     while not Eof(F) do
@@ -2844,7 +2849,7 @@ end;
 
 procedure PlatScanSubDirs(const FullPath: String; CountLen: Boolean;
                           OnSubDir: TPlatSubDirProc; UserData: Pointer;
-                          var DirSize, FileCount: LongInt);
+                          var DirSize: Int64; var FileCount: LongInt);
 var
   SR: SysUtils.TSearchRec;
   Mask, ChildPath, NameS: String;
@@ -2878,8 +2883,7 @@ begin
         begin
           if SR.Size > 0 then
           begin
-            if DirSize <= High(LongInt) - SR.Size then Inc(DirSize, SR.Size)
-            else DirSize := High(LongInt);
+            Inc(DirSize, SR.Size);
           end;
           Inc(FileCount);
         end;
