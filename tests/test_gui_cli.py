@@ -151,6 +151,10 @@ class Case(unittest.TestCase):
         else:
             self.fail("still in use: " + ", ".join(str(p) for p in self.tmp.rglob("*") if p.is_file()))
 
+    def shot(self, name, size):
+        """A picture to look at, when DNR_SHOTS names a folder for them"""
+        return ["shot:" + str(Path(os.environ["DNR_SHOTS"], "gui-%s-%s.png" % (name, size)))] if os.environ.get("DNR_SHOTS") else []
+
     def gui(self, *steps, rc=0, size="1280x800", opts=()):
         """Runs a script and returns the final state as a dict of lists."""
         p = subprocess.run([str(DN), "--gui", "--headless", size, *opts, str(self.l), str(self.r),
@@ -966,6 +970,7 @@ class Workspace(Case):
             d = self.gui("text:one", "f4", *two, "ctrl+f9", "ctrl+tab", "ctrl+f9", "alt+0", "esc", "f10", "esc", size=size)
             self.assertEqual((d["panes"], len(d["opened"])), (["2"], 2))
 
+SIZES = ("640x420", "700x1200", "1280x800", "3440x1440")
 STORY = "The harbour master writes every morning which boats have left, who was on board and what they carried. "
 
 
@@ -1512,6 +1517,11 @@ class GuiMail(Mail):
 
     def here(self, s):
         return [x.split(": ", 1)[1].split(" [")[0] for x in s["mail"] if x.endswith("[here]")]
+
+    def test_every_size(self):
+        for z in SIZES:
+            s = self.mail("enter", "wait", "expect:subject=Berth for the weekend", *self.shot("mail", z), "dump", "f4", "wait", "expect:screen=write", *self.shot("letter", z), size=z)
+            self.assertIn("Berth 14 on the north pier is free from Friday. The depth is 4.5 m.", " ".join(s["text"]))
 
     def test_list_and_messages(self):
         s = self.mail("enter", "wait", "expect:subject=Berth for the weekend", "tab")
@@ -3344,6 +3354,35 @@ class TuiWeb(Tui):
 
 
 class TuiMail(Mail):
+    def test_every_size(self):
+        """The list stays beside the message or above it where both have room"""
+        s = self.s
+        self.enter()
+        s.send("\r")
+        s.until(lambda: s.shows("Berth 14", "Esc Back") and not s.shows("Tide tables"))
+        for rows, cols, where in ((36, 132, "beside"), (60, 70, "above"), (60, 300, "beside"), (24, 80, "one"), (60, 70, "above")):
+            s.resize(rows, cols)
+            if where == "one":
+                s.until(lambda: s.shows("Berth 14") and not s.shows("Tide tables"))
+                continue
+            s.until(lambda: s.shows("Berth 14 on", "Tide tables"))
+            s.drain(0.3)
+            (y, x), (ly, lx) = s.at("Berth 14 on"), s.at("Tide tables")
+            self.assertEqual((x > cols // 3, y > ly + 5), (where == "beside", where == "above"), s.screen)
+        s.resize(36, 132)
+        s.until(lambda: s.shows("Berth 14 on", "Tide tables"))
+        s.send("\x1b")
+        s.drain(0.5)
+        s.send(DOWN)
+        s.until("Enter opens a message here")
+        s.send("\r")
+        s.until(lambda: s.shows("Tide tables") and not s.shows("Enter opens"))
+        s.send("\x1b")
+        s.drain(0.5)
+        s.send("\x1b")
+        s.until(lambda: s.shows("F10", "chart"))
+        self.assertTrue(s.close())
+
     def test_a_letter_that_was_not_sent(self):
         s = self.s
         self.set("DNR_SAFE", "100")
@@ -4638,6 +4677,12 @@ class PictureEngine(Pictures):
 
 
 class GuiPictures(Pictures):
+    def test_every_size(self):
+        self.put("a.png", pictures.png(pictures.flag(600, 400)))
+        for z in SIZES:
+            s = self.gui("text:a", "f3", "wait", *self.shot("picture", z), "dump", "f4", "wait", *self.shot("picturechange", z), size=z)
+            self.assertEqual((s["screen"][0], s["fit"][0]), ("picture", "1"))
+
     def test_one_after_the_other(self):
         for n in ("a.png", "b.txt", "c.png", "d.png"):
             self.put(n)
@@ -5032,6 +5077,12 @@ def sound_talk(s):
 
 
 class GuiSongs(Songs):
+    def test_every_size(self):
+        self.album()
+        for z in SIZES:
+            s = self.gui("text:2.flac", "f3", "wait", "space", *self.shot("music", z), "dump", size=z)
+            self.assertEqual((s["screen"][0], s["songs"][0]), ("music", "3"))
+
     def test_play_a_folder(self):
         self.album()
         s = self.gui("text:2.flac", "f3", "wait", "pause:300", "dump", "ctrl+right", "pause:100", "dump", "ctrl+right", "dump", "ctrl+left", "ctrl+left", "pause:100", "dump",

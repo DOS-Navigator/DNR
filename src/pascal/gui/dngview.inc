@@ -676,7 +676,7 @@ function TApp.EditKey(K: Word; M: Byte): Boolean;
 begin
   Result := True;
   if (K = Ord('F')) and (M = kmCtrl) then begin K := kkF7; M := 0 end;
-  if ((K = Ord('S')) and (M = kmCtrl)) then K := kkF2;
+  if (K = Ord('S')) and (M = kmCtrl) then begin K := kkF2; M := 0 end;
   if (K <> kkF2) and not MsgBad then Msg := '';
   if LspKey(K, M) or CodeKey(K, M) then Exit;
   case K of
