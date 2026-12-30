@@ -402,7 +402,8 @@ end;
 
 procedure TApp.DrawMailScreen;
 var
-  Y, H_, W_, G: Integer;
+  Y, H_: Integer;
+  A, B: TRect;
   Info: AnsiString;
   One: Boolean;
 begin
@@ -410,18 +411,15 @@ begin
   DrawDocHead(icMail, 'Mail', Info, T.Folder);
   Y := D(44);
   H_ := C.H - Y - D(82);
-  G := D(8);
-  { a narrow window shows one side at a time }
-  One := C.W < D(940);
+  { a small window shows one side at a time }
+  One := Share(RectOf(D(12), Y, C.W - D(24), H_), 360, 540, 240, 320, 680, 0.4, A, B) = arOne;
   if One then
   begin
-    if MlSide = 0 then DrawMailList(RectOf(D(12), Y, C.W - D(24), H_), True)
-    else DrawMailPage(RectOf(D(12), Y, C.W - D(24), H_), True);
+    if MlSide = 0 then DrawMailList(A, True) else DrawMailPage(A, True);
   end
   else begin
-    W_ := Round((C.W - D(24) - G) * 0.4);
-    DrawMailList(RectOf(D(12), Y, W_, H_), MlSide = 0);
-    DrawMailPage(RectOf(D(12) + W_ + G, Y, C.W - D(24) - G - W_, H_), MlSide = 1);
+    DrawMailList(A, MlSide = 0);
+    DrawMailPage(B, MlSide = 1);
   end;
   if Msg <> '' then DrawShell(Y + H_ + D(5))
   else begin

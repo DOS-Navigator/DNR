@@ -23,7 +23,7 @@ implementation
 
 uses
   { the views come last: both worlds have a TEvent and a TRect }
-  SysUtils, Classes, Math, dngfs, dngwin, dngtext, dngtool, dngspot, dngday, dngseek, Objects, Advance, DnHelp, Drivers, Views, Dialogs,
+  SysUtils, Classes, Math, dngfs, dngwin, dnglay, dngtext, dngtool, dngspot, dngday, dngseek, Objects, Advance, DnHelp, Drivers, Views, Dialogs,
   DnApp, Commands, DnPlat, TagMeta, ToolWin, MailView, DayView, PdfView, PicView, MusView, FViewer, Microed, Drives, FlPanelX, DblWnd, DiffView;
 
 const
@@ -36,6 +36,7 @@ type
     Line: AnsiString;                    { said at the bottom }
     Bad: Boolean;
     ListW, ListH: Integer;
+    CardAt: record X0, Y0, W, H: Integer end;                  { without width: not shown }
     TabX: array[0..Ord(High(TSeekPart)) + 1] of Integer;       { where the names of the parts begin }
     constructor Init(var R: TRect);
     destructor Done; virtual;
@@ -191,8 +192,8 @@ end;
 procedure TSeekView.Tabs;
 var
   B: TDrawBuffer;
-  P: TSeekPart;
-  X, All, Gap: Integer;
+  P, From: TSeekPart;
+  X, N, All, Gap: Integer;
   S: AnsiString;
 begin
   MoveChar(B, ' ', GetColor(1), Size.X);
@@ -201,12 +202,17 @@ begin
   for P := Low(TSeekPart) to High(TSeekPart) do Inc(All, CellsOf(SeekTitle(P)) + 2);
   Gap := 2;
   if All > Size.X then Gap := 1;
+  { the one that is seen is always among them }
+  N := 2; From := Low(TSeekPart);
+  for P := From to Sk.Part do Inc(N, CellsOf(SeekTitle(P)) + Gap);
+  if All > Size.X then while (N > Size.X) and (From < Sk.Part) do begin Dec(N, CellsOf(SeekTitle(From)) + Gap); Inc(From) end;
   X := 0;
   for P := Low(TSeekPart) to High(TSeekPart) do
   begin
     { apart from those that are looked for }
     if (P = spWhere) and (All < Size.X) then X := Size.X - CellsOf(SeekTitle(P)) - 2;
     TabX[Ord(P)] := X;
+    if P < From then Continue;
     S := SeekTitle(P) + ' ';
     if (Gap = 2) or (P = Sk.Part) or (X = 0) then S := ' ' + S;
     if P = Sk.Part then Inc(X, Say8(B, X, Size.X - X, S, GetColor(6))) else Inc(X, Say8(B, X, Size.X - X, S, GetColor(1)));
@@ -320,9 +326,9 @@ var
 
   procedure Blank;
   begin
-    if Y >= ListH then Exit;
+    if Y >= CardAt.H then Exit;
     MoveChar(B, ' ', GetColor(5), W);
-    Flush(X0, 2 + Y, W, B);
+    Flush(X0, CardAt.Y0 + Y, W, B);
     Inc(Y);
   end;
 
@@ -344,16 +350,16 @@ var
     end;
 
   begin
-    if Y >= ListH then Exit;
+    if Y >= CardAt.H then Exit;
     MoveChar(B, ' ', GetColor(5), W);
     X := 1; I := 1; On_ := False;
     while I <= Length(Text) do
     begin
       if ((I = 1) or (Text[I - 1] = ' ')) and (X > 1) and (X + Ahead(I) > W - 1) or (X >= W - 1) then
       begin
-        Flush(X0, 2 + Y, W, B);
+        Flush(X0, CardAt.Y0 + Y, W, B);
         Inc(Y);
-        if Y >= ListH then Exit;
+        if Y >= CardAt.H then Exit;
         MoveChar(B, ' ', GetColor(5), W);
         X := 1;
       end;
@@ -373,14 +379,14 @@ var
       Inc(X, N);
       I := J;
     end;
-    Flush(X0, 2 + Y, W, B);
+    Flush(X0, CardAt.Y0 + Y, W, B);
     Inc(Y);
   end;
 
 var
   S: AnsiString;
 begin
-  X0 := ListW + 1; W := Size.X - X0;
+  X0 := CardAt.X0; W := CardAt.W;
   Y := 0;
   I := Sk.Now_;
   if Sk.Part = spWhere then
@@ -415,7 +421,7 @@ begin
       if Sk.SaidOf = Id + #9 + Sk.Query then
         for I := 0 to High(Sk.Said) do begin Blank; Words(Sk.Said[I].Text, GetColor(5)) end;
     end;
-  while Y < ListH do Blank;
+  while Y < CardAt.H do Blank;
 end;
 
 procedure TSeekView.Draw;
@@ -428,16 +434,39 @@ begin
   if Sk = nil then begin inherited Draw; Exit end;
   ListH := Max(Size.Y - 3, 1);
   ListW := Size.X;
-  if Size.X >= 64 then ListW := Size.X * 54 div 100;
+  FillChar(CardAt, SizeOf(CardAt), 0);
+  { the same question as in the window: see gui/dnglay.pas. A character is twice as high as it is wide }
+  case Arrange(ListW, ListH, 34, 30, 8, 7, 150) of
+    arSide:
+      begin
+        ListW := Min(Size.X * 54 div 100, 130);
+        CardAt.X0 := ListW + 1; CardAt.Y0 := 2; CardAt.W := Size.X - ListW - 1; CardAt.H := ListH;
+      end;
+    arStack:
+      begin
+        Y := ListH;
+        ListH := Y * 55 div 100;
+        { few folders, and more to say about them }
+        if Sk.Part = spWhere then ListH := EnsureRange(Length(Sk.Rows) + 1, 5, ListH);
+        CardAt.Y0 := 3 + ListH; CardAt.W := Size.X; CardAt.H := Y - ListH - 1;
+      end;
+  end;
   U8On;
   Tabs;
   Box_;
   List_;
-  if ListW < Size.X then
+  if CardAt.W > 0 then
   begin
     Card;
-    MoveChar(B, #179, GetColor(5), 1);
-    for Y := 2 to Size.Y - 2 do Flush(ListW, Y, 1, B);
+    if CardAt.X0 = 0 then
+    begin
+      MoveChar(B, #196, GetColor(5), Size.X);
+      Flush(0, CardAt.Y0 - 1, Size.X, B);
+    end
+    else begin
+      MoveChar(B, #179, GetColor(5), 1);
+      for Y := 2 to Size.Y - 2 do Flush(ListW, Y, 1, B);
+    end;
   end;
   MoveChar(B, ' ', GetColor(1), Size.X);
   if Line <> '' then

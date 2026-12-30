@@ -46,7 +46,7 @@ function RunGui(const A: TStrings_): Integer;
 
 implementation
 
-uses Math, SysUtils, dngdiff, dnggit, dnglsp, dngown, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob, dngspot, dngundo, dngnames, dngtool, dngpdf, dngsheet, dngpic, dngmus, dngmail, dngcode, dngterm, dngline, dngsafe, dngday, dngseek;
+uses Math, SysUtils, dnglay, dngdiff, dnggit, dnglsp, dngown, dngfont, dngdraw, dngwin, dngtheme, dngcmd, dngtext, dngjob, dngspot, dngundo, dngnames, dngtool, dngpdf, dngsheet, dngpic, dngmus, dngmail, dngcode, dngterm, dngline, dngsafe, dngday, dngseek;
 
 type
   TSort = (soName, soExt, soSize, soTime);
@@ -56,6 +56,7 @@ type
     E: TEntries;                       { everything in the folder }
     V: array of Integer;               { visible entries, in display order }
     Cur, Top, Rows, Cols: Integer;     { Rows/Cols: set by the last frame }
+    NameLen: Integer;                  { nine of ten names are not longer }
     Sort: TSort;
     Desc, Brief: Boolean;
     Avail, Total, MaxSize: Int64;
@@ -132,7 +133,7 @@ type
     VTop, VSub, VLeft, VRows, VCols: Integer;
     FindStr: AnsiString;
     TxArea: TRect;                     { where document text was last drawn }
-    TxLeft, HexPer, LCX, LCY: Integer;
+    TxLeft, TxPer, TxCW, HexPer, LCX, LCY, LCSize: Integer;
 
     { web pages }
     Wb: TWebPage;                      { what is on screen }
@@ -245,6 +246,12 @@ type
     PgNow: Integer;                    { the one with the keyboard }
     Beside, InFront: Boolean;          { two are shown; the one that is drawn has the keyboard }
     Panes: array[0..1] of TPage;       { those two }
+    PairAuto, NoPair: Boolean;         { dn put them beside each other, as the window is wide; the user does not want that }
+    Third, NoThird, RoomThird: Boolean;{ the chosen file is shown at the right of both panels; it is not wanted; there is room for it }
+    Laid: TArrange;                    { how the panels stand }
+    PanR: array[0..1] of TRect;        { and where; W = 0: not shown }
+    BarL: Integer;                     { the bar begins here, 0: it has the whole width }
+    WrapSay: Integer;                  { long lines: 0 as it suits the text, 1 folded, 2 not }
     PaneNow: Integer;
     UseClock: QWord;
     Tabs: array of record R: TRect; Page: Integer end;
@@ -458,7 +465,11 @@ type
     procedure DrawPanel(I: Integer; const R: TRect);
     procedure DrawRow(I, Idx: Integer; const R: TRect; ShowBar: Boolean; WSize, WTime, WBar: Integer);
     procedure DrawPreview(const R: TRect);
-    procedure DrawShell(Y: Integer);
+    procedure DrawShell(Y: Integer; Upto: Integer = 0);
+    function  PvOn: Boolean;
+    function  Wide_: Boolean;
+    procedure Pairing;
+    function  Share(const R: TRect; MinA, MinB, HighA, HighB, MostA: Integer; Part: Double; out A, B: TRect): TArrange;
     procedure DrawBar;
     procedure BarCells(const Keys, Labels: array of AnsiString);
     procedure DrawPanels;
@@ -525,6 +536,17 @@ type
     procedure FindInDoc(Next_: Boolean);
     procedure ScrollText(N: Integer);
     procedure ClickText(X, Y: Integer; Extend: Boolean);
+    { are the long lines of this text folded? }
+    function  Folded: Boolean;
+    { which row of a folded line byte By_ is in; Fl are the columns where they begin }
+    function  FoldRow(L, By_: Integer; out Fl: TFolds): Integer;
+    { the first and the last byte of a row of a folded line }
+    function  RowFrom(L, Row: Integer; const Fl: TFolds): Integer;
+    function  RowTo(L, Row: Integer; const Fl: TFolds): Integer;
+    { where byte By_ of the line of the caret is on the screen }
+    procedure CaretSpot(By_: Integer; out X, Y: Integer);
+    procedure TextCols(const R: TRect; DC: TDoc; Nums, Wr: Boolean; out Gut, NCol, Per, CW: Integer);
+    function  FoldKey(K: Word; M: Byte): Boolean;
 
     procedure Queue(Tl: TTool; K: TTaskKind; const Args, Files: TStrings_; const Dir: AnsiString);
     procedure QueueTags(K: TTaskKind; Mode: Integer; const Tags, Files: TStrings_; const Dir: AnsiString);
@@ -1202,12 +1224,23 @@ procedure TApp.Rebuild(I: Integer; const Want: AnsiString);
 var
   K, N, Old: Integer;
   Tmp: array of Integer;
+  Long: array[0..80] of Integer;
+
+  function Letters(const S: AnsiString): Integer;
+  var
+    J: Integer;
+  begin
+    Result := 0;
+    for J := 1 to Length(S) do if Ord(S[J]) and $C0 <> $80 then Inc(Result);
+  end;
+
 begin
   with P[I] do
   begin
     Old := Cur;
     SetLength(V, Length(E));
     N := 0; MaxSize := 0;
+    FillChar(Long, SizeOf(Long), 0);
     for K := 0 to High(E) do
     begin
       if E[K].Hidden and not Hidden and (E[K].Kind <> kUp) then begin E[K].Marked := False; Continue end;
@@ -1215,8 +1248,11 @@ begin
       begin E[K].Marked := False; Continue end;
       if E[K].Size > MaxSize then MaxSize := E[K].Size;
       V[N] := K; Inc(N);
+      Inc(Long[Min(Letters(E[K].Name), High(Long))]);
     end;
     SetLength(V, N);
+    K := N - N div 10; NameLen := 0;
+    while (NameLen < High(Long)) and (K > Long[NameLen]) do begin Dec(K, Long[NameLen]); Inc(NameLen) end;
     SetLength(Tmp, N);
     SortBy := Sort; SortDesc := Desc; SortE := E;
     if N > 1 then MergeSort(V, 0, N - 1, Tmp);
@@ -1515,13 +1551,14 @@ begin
   { the one place that leads everywhere }
   W_ := D(280);
   if C.W - X < D(420) then W_ := D(150);
+  if C.W - X < D(180) then W_ := D(34);
   R := RectOf(C.W - D(12) - W_, D(8), W_, D(28));
   C.Round(R.X, R.Y, R.W, R.H, R_(7), Mix(T.Bg, T.Raised, 170));
   if Hot(R) then C.Frame(R.X, R.Y, R.W, R.H, R_(7), S, T.Dim)
   else C.Frame(R.X, R.Y, R.W, R.H, R_(7), S, T.Line);
   C.Icon(icSearch, R.X + D(9), R.Y + D(6), D(16), T.Dim);
   K := CmdKey(cmPalette);
-  Cap(R.X + R.W - D(7), Y - D(1), K, T.Dim, True);
+  if W_ > D(40) then Cap(R.X + R.W - D(7), Y - D(1), K, T.Dim, True);
   if W_ > D(200) then Txt(faSans, fs, R.X + D(32), Y - D(1), 'Search commands', T.Dim);
   Hit(R, hkCmd, Ord(cmPalette), 0);
 end;
@@ -1626,7 +1663,8 @@ type
 const
   SortName: array[TSort] of AnsiString = ('Name', 'Type', 'Size', 'Modified');
 var
-  X, Y, K, J, W_, Base, WSize, WTime, WBar, RowsY, FootY, CW: Integer;
+  X, Y, K, J, W_, Base, WSize, WTime, WBar, RowsY, FootY, CW, NameW: Integer;
+  More: Boolean;
   Cr: array of TCrumb;
   Pth, St: AnsiString;
   RR: TRect;
@@ -1635,7 +1673,7 @@ var
   Mk: Integer;
   Col: TColor;
 
-  procedure Head(So: TSort; Lab: AnsiString; XR: Integer; Right: Boolean);
+  procedure Head(So: TSort; const Lab: AnsiString; XR: Integer; Right: Boolean);
   var
     W0, X0: Integer;
     F: TColor;
@@ -1728,33 +1766,35 @@ begin
   { --- columns --- }
   Y := R.Y + D(41);
   WSize := 0; WTime := 0; WBar := 0;
-  if not P[I].Brief then
-  begin
-    WSize := D(66); WTime := D(108);
-    if R.W < D(430) then WTime := 0;
-    if R.W > D(560) then WBar := D(74);
-  end;
-  C.Fill(R.X + D(12), Y + D(23), R.W - D(24), D(1), T.Line);
-  Head(soName, 'Name', R.X + D(41), False);
-  Head(soExt, 'Type', R.X + D(41) + D(66), False);
-  X := R.X + R.W - D(24);
-  if WTime > 0 then Head(soTime, 'Modified', X, True);
-  if WSize > 0 then Head(soSize, 'Size', X - WTime - WBar, True)
-  else if P[I].Sort in [soSize, soTime] then Head(P[I].Sort, SortName[P[I].Sort], X, True);
-
-  { --- rows --- }
   RowsY := Y + D(28);
   FootY := R.Y + R.H - D(34);
-  P[I].Rows := (FootY - RowsY - D(2)) div D(RowH);
-  if P[I].Rows < 1 then P[I].Rows := 1;
-  P[I].Cols := 1;
-  if P[I].Brief then
-  begin
-    P[I].Cols := (R.W - D(20)) div D(190);
-    if P[I].Cols < 1 then P[I].Cols := 1;
+  P[I].Rows := Max((FootY - RowsY - D(2)) div D(RowH), 1);
+  { what a name needs, with its icon }
+  NameW := D(52) + Round(P[I].NameLen * 7 * S);
+  if P[I].Brief then P[I].Cols := Max((R.W - D(20)) div EnsureRange(NameW, D(150), D(300)), 1)
+  else begin
+    WSize := D(66); WTime := D(108);
+    NameW := EnsureRange(NameW, D(150), D(340));
+    { a long list goes on in the next column instead of below the edge }
+    P[I].Cols := ListColumns(Length(P[I].V), P[I].Rows, R.W - D(22), NameW + WSize + WTime, NameW + WSize, More);
+    if (P[I].Cols = 1) and (R.W < D(430)) or (P[I].Cols > 1) and not More then WTime := 0;
+    if (P[I].Cols = 1) and (R.W > D(560)) then WBar := EnsureRange(R.W - NameW - WSize - WTime - D(60), D(74), D(200));
   end;
   Reveal(I);
   CW := (R.W - D(22)) div P[I].Cols;
+  C.Fill(R.X + D(12), Y + D(23), R.W - D(24), D(1), T.Line);
+  for K := 0 to P[I].Cols - 1 do
+  begin
+    if (K > 0) and P[I].Brief then Break;
+    Head(soName, 'Name', R.X + K * CW + D(41), False);
+    if K = 0 then Head(soExt, 'Type', R.X + D(41) + D(66), False);
+    X := R.X + D(8) + (K + 1) * CW - D(10) - D(4) * Ord(P[I].Cols > 1);
+    if P[I].Brief then X := R.X + R.W - D(24);
+    if WTime > 0 then Head(soTime, 'Modified', X, True);
+    if WSize > 0 then Head(soSize, 'Size', X - WTime - WBar, True)
+    else if P[I].Sort in [soSize, soTime] then Head(P[I].Sort, SortName[P[I].Sort], X, True);
+    if K > 0 then C.Fill(R.X + D(6) + K * CW, RowsY, D(1), P[I].Rows * D(RowH), WithAlpha(T.Line, 150));
+  end;
   C.Clip(RectOf(R.X, RowsY, R.W, FootY - RowsY));
   for K := 0 to P[I].Rows * P[I].Cols - 1 do
   begin
@@ -1819,12 +1859,14 @@ begin
       FitText(faSans, (fsS + 0.5) * S, St, X - R.X - D(14), fitEnd), Col, True);
 end;
 
-procedure TApp.DrawShell(Y: Integer);
+procedure TApp.DrawShell(Y: Integer; Upto: Integer);
 var
   R: TRect;
   Base, X: Integer;
+  K: AnsiString;
 begin
   R := RectOf(D(12), Y, C.W - D(24), D(30));
+  if Upto > 0 then R.W := Upto - R.X;
   if (Mu <> nil) and (Screen = scPanels) then R.W := DrawMini(R) - R.X;
   Base := R.Y + D(20);
   if (Msg <> '') and (MsgBad or (NowMs - MsgAt < 5000) or Headless) then
@@ -1845,7 +1887,11 @@ begin
   if Sh <> nil then
     X := Round(Txt(faSans, fs, R.X + D(28), Base, 'Running ' + ShCmd, T.Dim))
   else
-    X := Round(Txt(faSans, fs, R.X + D(28), Base, 'Type to find a file. Run a command here with', T.Dim));
+  begin
+    K := 'Type to find a file. Run a command here with';
+    if TW(faSans, fs, K) > R.W - D(110) then K := 'Run a command here with';
+    X := Round(Txt(faSans, fs, R.X + D(28), Base, K, T.Dim));
+  end;
   if Sh = nil then Cap(R.X + D(36) + X, Base, CmdKey(cmShell), T.Dim, False)
   else Cap(R.X + D(36) + X, Base, CmdKey(cmOutput), T.Dim, False);
   if Sh = nil then Hit(R, hkCmd, Ord(cmShell), 0) else Hit(R, hkCmd, Ord(cmOutput), 0);
@@ -1854,33 +1900,47 @@ end;
 { Keys and Labels run in parallel; an empty label leaves a quiet cell. }
 procedure TApp.BarCells(const Keys, Labels: array of AnsiString);
 var
-  I, N, X0, X1, Y, W_, Base: Integer;
+  I, N, X0, X1, Y, W_, Base, Room, Left: Integer;
   R: TRect;
   L: AnsiString;
   K: Word;
   M: Byte;
   Fg: TColor;
+  Need, Wd: TInts_;
+  Few: Boolean;
 begin
   N := Length(Keys);
   Y := C.H - D(42);
   Base := Y + D(20);
+  Left := Max(BarL, D(12));
+  Room := C.W - D(12) - Left;
+  { what a key and its word need; the bar does not get wider than one can take in }
+  Need := nil;
+  SetLength(Need, N);
+  Few := (Screen = scPanels) and ((Room + D(6)) div N - D(6) < D(100));
+  for I := 0 to N - 1 do
+    if Few then Need[I] := Round(TW(faSemi, fsS, IntToStr(I + 1)) + TW(faSans, fsS + 0.5, Labels[I])) + D(13)
+    else Need[I] := Max(Round(TW(faSemi, 10.5, KeyName(Keys[I]))) + D(10), D(20)) + Round(TW(faSans, fs - 0.5, Labels[I])) + D(17);
+  Wd := BarWidths(Need, Room, D(6), D(168));
+  X1 := -D(6);
+  for I := 0 to N - 1 do if Wd[I] > 0 then Inc(X1, Wd[I] + D(6));
+  if BarL > 0 then X0 := C.W - D(12) - X1 else X0 := Left + (Room - X1) div 2;
   for I := 0 to N - 1 do
   begin
-    X0 := D(12) + I * (C.W - D(24) + D(6)) div N;
-    X1 := D(12) + (I + 1) * (C.W - D(24) + D(6)) div N - D(6);
-    R := RectOf(X0, Y, X1 - X0, D(30));
+    if Wd[I] = 0 then Continue;
+    R := RectOf(X0, Y, Wd[I], D(30));
+    Inc(X0, Wd[I] + D(6));
     L := Labels[I];
     Fg := T.Text;
     if L = '' then Fg := T.Faint;
     if L = '' then C.Round(R.X, R.Y, R.W, R.H, R_(6), Mix(T.Bg, T.Raised, 60))
     else if Hot(R) then C.Round(R.X, R.Y, R.W, R.H, R_(6), T.Raised)
     else C.Round(R.X, R.Y, R.W, R.H, R_(6), Mix(T.Bg, T.Raised, 150));
-    if (Screen = scPanels) and (R.W < D(100)) then
+    if Few then
     begin
       { too narrow for keycaps: the plain numbers of the original key bar }
       W_ := Round(TW(faSemi, fsS, IntToStr(I + 1))) + D(5);
-      X0 := Round(TW(faSans, fsS + 0.5, L));
-      X1 := R.X + (R.W - W_ - X0) div 2;
+      X1 := R.X + (R.W - W_ - Round(TW(faSans, fsS + 0.5, L))) div 2;
       if X1 < R.X + D(3) then X1 := R.X + D(3);
       Txt(faSemi, fsS, X1, Base - D(0.5), IntToStr(I + 1), T.Dim);
       Txt(faSans, fsS + 0.5, X1 + W_, Base - D(0.5), FitText(faSans, (fsS + 0.5) * S, L, R.W - W_ - D(5), fitEnd), Fg);
@@ -1890,13 +1950,13 @@ begin
     W_ := Round(TW(faSemi, 10.5, KeyName(Keys[I]))) + D(10);
     if W_ < D(20) then W_ := D(20);
     { cap and label are centred together }
-    X0 := Round(TW(faSans, fs - 0.5, L));
-    if W_ + D(7) + X0 > R.W - D(8) then
+    X1 := Round(TW(faSans, fs - 0.5, L));
+    if W_ + D(7) + X1 > R.W - D(8) then
     begin
       L := FitText(faSans, (fs - 0.5) * S, L, R.W - W_ - D(15), fitEnd);
-      X0 := Round(TW(faSans, fs - 0.5, L));
+      X1 := Round(TW(faSans, fs - 0.5, L));
     end;
-    X1 := R.X + (R.W - W_ - D(7) - X0) div 2;
+    X1 := R.X + (R.W - W_ - D(7) - X1) div 2;
     if L = '' then X1 := R.X + (R.W - W_) div 2;
     Cap(X1, Base, KeyName(Keys[I]), Mix(Fg, T.Dim, 120), False);
     Txt(faSans, fs - 0.5, X1 + W_ + D(7), Base, L, Fg);
@@ -1925,20 +1985,100 @@ begin
   BarCells(K, L);
 end;
 
+{ The window has room for a third part beside two that are as wide as they need }
+function TApp.Wide_: Boolean;
+begin
+  Result := (Win.W >= 1700 * S) and (Win.W * 100 > Win.H * 125);
+end;
+
+{ The chosen file is shown, in the other panel or beside both }
+function TApp.PvOn: Boolean;
+begin
+  Result := Preview or Third;
+end;
+
+{ Two parts of a screen in R: A is the list and gets Part of the width, at most MostA; B gets the rest.
+  Only A is set when there is room for one }
+function TApp.Share(const R: TRect; MinA, MinB, HighA, HighB, MostA: Integer; Part: Double; out A, B: TRect): TArrange;
+var
+  G: Integer;
+begin
+  A := R; B := R;
+  G := D(8);
+  Result := Arrange(R.W - G, R.H - G, D(MinA), D(MinB), D(HighA), D(HighB));
+  case Result of
+    arSide:
+      begin
+        A.W := EnsureRange(Round((R.W - G) * Part), D(MinA), Min(D(MostA), R.W - G - D(MinB)));
+        B.X := A.X + A.W + G; B.W := R.X + R.W - B.X;
+      end;
+    arStack:
+      begin
+        A.H := EnsureRange(Round((R.H - G) * Part), D(HighA), R.H - G - D(HighB));
+        B.Y := A.Y + A.H + G; B.H := R.Y + R.H - B.Y;
+      end;
+  end;
+end;
+
+{ Small: the panel that is used, and the name of the other. Upright: one above the other. Wide: side by
+  side, and in a very wide window the chosen file has the place that the names do not need }
 procedure TApp.DrawPanels;
 var
-  Y, H_, W_, G: Integer;
-  R0, R1: TRect;
+  Y, H_, W_, G, I: Integer;
+  R, Q: TRect;
 begin
   DrawTop;
   Y := D(44);
-  H_ := C.H - Y - D(82);
   G := D(8);
-  W_ := (C.W - D(24) - G) div 2;
-  R0 := RectOf(D(12), Y, W_, H_);
-  R1 := RectOf(D(12) + W_ + G, Y, C.W - D(24) - G - W_, H_);
-  if Preview and (Act = 1) then DrawPreview(R0) else DrawPanel(0, R0);
-  if Preview and (Act = 0) then DrawPreview(R1) else DrawPanel(1, R1);
+  H_ := C.H - Y - D(82);
+  R := RectOf(D(12), Y, C.W - D(24), H_);
+  RoomThird := (C.W >= D(1700)) and (C.W * 100 > C.H * 125);
+  Third := RoomThird and not NoThird;
+  if Third then
+  begin
+    { the line for commands and the keys share one line }
+    R.H := C.H - Y - D(52);
+    W_ := EnsureRange(Round(C.W * 0.29), D(540), D(780));
+    for I := 0 to 1 do PanR[I] := RectOf(R.X + I * (W_ + G), Y, W_, R.H);
+    Laid := arSide;
+    DrawPanel(0, PanR[0]);
+    DrawPanel(1, PanR[1]);
+    I := PanR[1].X + W_ + G;
+    DrawPreview(RectOf(I, Y, R.X + R.W - I, R.H));
+    BarL := C.W - D(12) - Min(C.W - D(500), D(1320));
+    DrawShell(C.H - D(42), BarL - D(12));
+    DrawBar;
+    BarL := 0;
+    Exit;
+  end;
+  Laid := Share(R, 330, 330, 230, 230, 4000, 0.5, PanR[0], PanR[1]);
+  { the list must stay in sight when it says what is shown }
+  if (Laid = arOne) and Preview then
+  begin
+    Laid := arSide;
+    PanR[0].W := (R.W - G) div 2;
+    PanR[1].X := R.X + PanR[0].W + G; PanR[1].W := R.X + R.W - PanR[1].X;
+  end;
+  if Laid = arOne then
+  begin
+    PanR[1 - Act].W := 0;
+    DrawPanel(Act, PanR[Act]);
+    { its line is that for commands, as long as nothing is said there }
+    if (Msg <> '') and (MsgBad or (NowMs - MsgAt < 5000) or Headless) or (Mu <> nil) or (Sh <> nil) then begin DrawShell(Y + H_ + D(5)); DrawBar; Exit end;
+    Q := RectOf(R.X, R.Y + R.H + D(5), R.W, D(30));
+    C.Round(Q.X, Q.Y, Q.W, Q.H, R_(8), T.PanelOff);
+    if Hot(Q) then C.Frame(Q.X, Q.Y, Q.W, Q.H, R_(8), S, T.Dim) else C.Frame(Q.X, Q.Y, Q.W, Q.H, R_(8), S, T.Line);
+    C.Icon(icFolder, Q.X + D(10), Q.Y + D(7), D(16), T.Dim);
+    W_ := Cap(Q.X + Q.W - D(8), Q.Y + D(20), 'Tab', T.Dim, True);
+    Txt(faSans, fs, Q.X + D(34), Q.Y + D(20), FitText(faSans, fs * S, P[1 - Act].Path, Q.W - W_ - D(56), fitMiddle), T.Dim);
+    Hit(Q, hkPanel, 1 - Act, 0);
+    DrawBar;
+    Exit;
+  end
+  else begin
+    if Preview and (Act = 1) then DrawPreview(PanR[0]) else DrawPanel(0, PanR[0]);
+    if Preview and (Act = 0) then DrawPreview(PanR[1]) else DrawPanel(1, PanR[1]);
+  end;
   DrawShell(Y + H_ + D(5));
   DrawBar;
 end;
@@ -1958,7 +2098,7 @@ function TApp.Checked(Cm: TCmd): Boolean;
 begin
   case Cm of
     cmHidden: Result := Hidden;
-    cmPreview: Result := Preview;
+    cmPreview: Result := PvOn;
     cmFilter: Result := P[Act].Filter <> '';
     cmSortName: Result := P[Act].Sort = soName;
     cmSortExt: Result := P[Act].Sort = soExt;
@@ -2054,7 +2194,7 @@ begin
     cmTestArc: if SpotDir(P[Act].Path) then RunJob(TSpotJob.Test(P[Act].Path), '', '') else RunJob(TSpotJob.Test(F), '', '');
     cmConnect: Ask(prConnect, 'Connect to another computer', 'user@computer, or a name from the settings of SSH', 'Connect', '');
     cmPdfJoin: PdfJoin(Sel);
-    cmPreview: begin Preview := not Preview; PvPath := '' end;
+    cmPreview: begin if RoomThird then begin NoThird := not NoThird; Preview := False end else Preview := not Preview; PvPath := '' end;
 
     cmCopy: Ask(prCopy, 'Copy ' + Describe(Sel), 'To folder', 'Copy', P[1 - Act].Path);
     cmMove: Ask(prMove, 'Move ' + Describe(Sel), 'To folder', 'Move', P[1 - Act].Path);
@@ -2541,7 +2681,8 @@ begin
     if (Hits[I].Kind = hkPanel) and InRect(Hits[I].R, E.X, E.Y) then
       with P[Hits[I].A] do
       begin
-        if Brief then N := N * Rows div 3;
+        { several columns go by whole ones, so that every name stays in its line }
+        if Cols > 1 then N := Sign(N) * Rows;
         Mx_ := Length(V) - Rows * Cols;
         if Mx_ < 0 then Mx_ := 0;
         Top := Top + N;
@@ -2646,6 +2787,7 @@ begin
     else if K = 'mail' then MlWant := V
     else if K = 'darkpaper' then PdDark := V = '1'
     else if K = 'sheetpaper' then GdPaper := V = '1'
+    else if K = 'wide' then begin NoThird := Pos('t', V) > 0; NoPair := Pos('p', V) > 0 end
     else if K = 'pictureground' then PxGround := Ord(V = 'white') + 2 * Ord(V = 'black')
     else if K = 'volume' then MsLoud := EnsureRange(StrToIntDef(V, 100), 0, 100)
     else if K = 'musicorder' then MsOrder := TMusOrder(EnsureRange(StrToIntDef(V, 0), 0, Ord(High(TMusOrder))))
@@ -2683,6 +2825,10 @@ begin
   if MlWant <> '' then Put('mail', MlWant);
   if PdDark then Put('darkpaper', '1');
   if GdPaper then Put('sheetpaper', '1');
+  Z := '';
+  if NoThird then Z := Z + 't';
+  if NoPair then Z := Z + 'p';
+  if Z <> '' then Put('wide', Z);
   if PxGround = 1 then Put('pictureground', 'white') else if PxGround = 2 then Put('pictureground', 'black');
   if Mu <> nil then begin MsLoud := Mu.Volume; MsOrder := Mu.Order end;
   if MsLoud <> 100 then Put('volume', IntToStr(MsLoud));
@@ -2771,7 +2917,10 @@ var
   I: Integer;
 begin
   Result := 'screen=' + SN[Screen] + #10'overlay=' + ON_[Ov] + #10'active=' + IntToStr(Act) +
-            #10'theme=' + T.Id + #10'message=' + Msg + #10'panes=' + IntToStr(1 + Ord(Beside));
+            #10'theme=' + T.Id + #10'message=' + Msg + #10'panes=' + IntToStr(1 + Ord(Beside)) +
+            #10'panels=' + ArrName[Laid];
+  if Third then Result := Result + ' and file';
+  for I := 0 to 1 do Result := Result + #10'columns' + IntToStr(I) + '=' + IntToStr(P[I].Cols);
   for I := 0 to High(Pages) do
   begin
     Result := Result + #10'opened=' + PageAt(I).Name_;
@@ -2815,7 +2964,7 @@ begin
       Result := Result + #10'field=' + MtRows[MtView[I]].Title + '=' + MtRows[MtView[I]].Value;
   end;
   for I := 0 to High(PvMeta) do
-    if Preview and (PvMetaOf = PvPath) and (PvMeta[I].Value <> '') then
+    if PvOn and (PvMetaOf = PvPath) and (PvMeta[I].Value <> '') then
       Result := Result + #10'peek=' + PvMeta[I].Title + '=' + PvMeta[I].Value;
   if (Ov = ovPalette) and (Pal <> nil) then Result := Result + #10'pick=' + Cmds[Pal[List].Cmd].Title;
   if Ov = ovFind then Result := Result + #10'found=' + IntToStr(Length(Found)) + #10'why=' + FindWhy;
@@ -2823,7 +2972,7 @@ begin
   if (Screen in [scView, scEdit]) and (Doc <> nil) then
     Result := Result + #10'file=' + Doc.Path + #10'line=' + IntToStr(Doc.CY + 1) + #10'modified=' +
       IntToStr(Ord(Doc.Modified)) + #10'top=' + IntToStr(VTop + 1) + #10'column=' + IntToStr(Doc.CX + 1) + #10'picked=' + StringReplace(Doc.SelText, LineEnding, '|', [rfReplaceAll]) + CodeDump(CdDoc, Doc, VTop, VRows);
-  if Preview and (Screen = scPanels) and (PvDoc <> nil) then Result := Result + CodeDump(PvCd, PvDoc, 0, VRows);
+  if PvOn and (Screen = scPanels) and (PvDoc <> nil) then Result := Result + CodeDump(PvCd, PvDoc, 0, VRows);
   if Screen = scOutput then
   begin
     Result := Result + #10'running=' + IntToStr(Ord(Sh <> nil));

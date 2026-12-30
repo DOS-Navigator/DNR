@@ -1356,6 +1356,8 @@ begin
     S^.Read(B, 1);
     KeyMacroses := PCollection(S^.Get);
     S^.Read(R.A,2 * SizeOf(LongInt));
+    { it stays at the edge when the screen has another width than the last time }
+    if (OldAppSize.X <> Size.X) and (R.B.X >= OldAppSize.X - 1) then R.Move(Size.X - R.B.X, 0);
     Clock^.Locate(R);
     {S^.Read(ArcFlags, 4);}
     if B and (TrashCan <> nil) then begin TrashCan^.Show; {Lister^.Show;} end;
@@ -2328,6 +2330,13 @@ begin
                      else
                      begin
                        PW := New(PHelpWindow,Init(HFile, GetHelpCtx));
+                       if PW <> nil then
+                       begin
+                         { as much as is good to read, and never more than there is }
+                         R.Assign(0, 0, Min(Desktop^.Size.X, Max(72, Min(Desktop^.Size.X * 2 div 3, 96))),
+                                  Min(Desktop^.Size.Y, Max(20, Min(Desktop^.Size.Y * 4 div 5, 48))));
+                         PW^.ChangeBounds(R);
+                       end;
                        if ValidView(PW) <> nil then
                        begin
                          ExecView(PW);

@@ -519,7 +519,9 @@ end;
 
 procedure TApp.DrawGit;
 var
-  Y, H_, W_: Integer;
+  Y, H_: Integer;
+  A, B: TRect;
+  Part: Double;
   Info, Name: AnsiString;
 begin
   Info := Gt.Progress;
@@ -530,14 +532,14 @@ begin
   Y := D(80);
   H_ := C.H - Y - D(52);
   if Msg <> '' then Dec(H_, D(32));
-  if C.W < D(860) then
+  if Gt.Part = gpHistory then Part := 0.5 else Part := 0.42;
+  if Share(RectOf(D(12), Y, C.W - D(24), H_), 380, 450, 220, 240, 940, Part, A, B) = arOne then
   begin
-    if Gt.InPane then DrawGitPane(RectOf(D(12), Y, C.W - D(24), H_), True) else DrawGitList(RectOf(D(12), Y, C.W - D(24), H_), True);
+    if Gt.InPane then DrawGitPane(A, True) else DrawGitList(A, True);
   end
   else begin
-    if Gt.Part = gpHistory then W_ := Round((C.W - D(32)) * 0.55) else W_ := Round((C.W - D(32)) * 0.42);
-    DrawGitList(RectOf(D(12), Y, W_, H_), not Gt.InPane);
-    DrawGitPane(RectOf(D(20) + W_, Y, C.W - D(32) - W_, H_), Gt.InPane);
+    DrawGitList(A, not Gt.InPane);
+    DrawGitPane(B, Gt.InPane);
   end;
   if Msg <> '' then DrawShell(Y + H_ + D(5));
   if C.W < D(760) then

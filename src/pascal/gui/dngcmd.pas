@@ -49,7 +49,7 @@ const
     (Title: 'Move to other panel'; Bar: 'Move'; Key: kkF6; Mods: 0; Key2: 0; Mods2: 0; Words: 'cut'),
     (Title: 'New folder'; Bar: 'Folder'; Key: kkF7; Mods: 0; Key2: Ord('N'); Mods2: kmCtrl + kmShift; Words: 'mkdir directory create'),
     (Title: 'Delete to trash'; Bar: 'Delete'; Key: kkF8; Mods: 0; Key2: kkDel; Mods2: 0; Words: 'remove recycle erase'),
-    (Title: 'Preview in other panel'; Bar: 'Preview'; Key: kkF9; Mods: 0; Key2: Ord('Q'); Mods2: kmCtrl; Words: 'quick look view'),
+    (Title: 'Preview of the chosen file'; Bar: 'Preview'; Key: kkF9; Mods: 0; Key2: Ord('Q'); Mods2: kmCtrl; Words: 'quick look view'),
     (Title: 'Open the menu'; Bar: 'Menu'; Key: kkF10; Mods: 0; Key2: 0; Mods2: 0; Words: ''),
 
     (Title: 'Open'; Bar: 'Open'; Key: kkEnter; Mods: 0; Key2: 0; Mods2: 0; Words: 'launch enter run'),

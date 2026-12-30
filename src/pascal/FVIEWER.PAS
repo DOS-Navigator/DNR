@@ -68,6 +68,10 @@ type
 
   { TFileViewer }
 
+const
+  LineTop = {$IFDEF CPUI8086} 200 {$ELSE} 1100 {$ENDIF};      { more than the rows of a screen, in all columns }
+
+type
   PFileViewer = ^TFileViewer;
   TFileViewer = object(THideView)
     RdOnly: Boolean;
@@ -80,7 +84,7 @@ type
     SearchX: LongInt;
     SB: PView;
     Wrap: Boolean;
-    Lines: Array[0..200] of record Pos: LongInt; Len: Byte; end;
+    Lines: Array[0..LineTop] of record Pos: LongInt; Len: Byte; end;
     FilePos, FileSize, NumLines: LongInt;
     Cur: TPoint;
     Info: PView;
@@ -92,10 +96,14 @@ type
     XLAT: Array [Char] of Char;
     UseXLAT: Boolean;
     XLatFile: String[8];
+    Prosy: Boolean;                      { text to read: folded, and in columns where it is very wide }
     constructor Init(var Bounds: TRect; AStream: PStream;
                      AFileName: String; ASB: PView; Quick, Hex: Boolean);
     constructor Load(var S: TStream);
     procedure Store(var S: TStream);
+    function  Cols: Integer;             { of text, like in a newspaper }
+    function  Rows: Integer;             { lines that are seen, in all of them }
+    function  TextW: Integer;            { where a line is folded }
     destructor Done; virtual;
     procedure ShowView; virtual;
     procedure HideView; virtual;
@@ -204,7 +212,7 @@ function SearchFileStr(F: PStream; What: String; Pos: LongInt;
 
 implementation
 
-uses {$IFNDEF CPUI8086} DnPlat, {$ENDIF} Memory, DnMessages, DNApp, Advance, Startup, Dialogs, RStrings,
+uses {$IFNDEF CPUI8086} DnPlat, PeekView, {$ENDIF} Memory, DnMessages, DNApp, Advance, Startup, Dialogs, RStrings,
      Gauge, Microed, DNStdDlg, Histries, xTime, Drives;
 
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
@@ -341,7 +349,7 @@ begin
     if ViewMode <> 1 then
       begin
         if Wrap then S := '>=<][' else S := '<=>][';
-        if (Lines[Size.Y].Pos < 0) and (FilePos+BufSize >= FileSize)
+        if (Lines[Viewer^.Rows].Pos < 0) and (FilePos+BufSize >= FileSize)
                   or (FileSize = 0) then S := S + '100'
           else S := S + ItoS(Percent(FileSize, FilePos+BufPos));
         S := S + '% of ' + FStr(Viewer^.FileSize) + ' Bytes';
@@ -576,7 +584,7 @@ begin
 end;
 
 procedure TViewScroll.Draw;
- var B: Array[0..128] of record C: Char; B: Byte{$IFNDEF CPUI8086}; Ext: Word{$ENDIF} end;
+ var B: Array[0..MaxViewWidth - 1] of record C: Char; B: Byte{$IFNDEF CPUI8086}; Ext: Word{$ENDIF} end;
      B1: TDrawBuffer Absolute B;
      C1, C2: Byte;
 begin
@@ -609,6 +617,29 @@ begin
  SetBounds(Bounds);
  if Wrap or (ViewMode = 2) then MakeLines;
  DrawView;
+end;
+
+function TFileViewer.Cols: Integer;
+var
+  N: Integer;
+begin
+  Cols := 1;
+{$IFNDEF CPUI8086}
+  if not Prosy or not Wrap or (ViewMode <> 0) then Exit;
+  N := Size.X div 80;
+  if N > 4 then N := 4;
+  if N > 1 then Cols := N;
+{$ENDIF}
+end;
+
+function TFileViewer.Rows: Integer;
+begin
+  if ViewMode = 0 then Rows := Size.Y * Cols else Rows := Size.Y;
+end;
+
+function TFileViewer.TextW: Integer;
+begin
+  if Cols = 1 then TextW := Size.X else TextW := Size.X div Cols - 3;
 end;
 
 procedure TFileViewer.AdjustBufSize;
@@ -649,6 +680,7 @@ end;
 
 constructor TFileViewer.Load;
  var I: LongInt;
+     W: Boolean;
 begin
  inherited Load(S);
  NoEdit := Off;
@@ -668,7 +700,10 @@ begin
  S.Read(UseXLAT, SizeOf(UseXLAT));
  Fl := nil; Buf := nil; IsValid := True; Loaded := On;
  if FileName = '' then Exit;
- ReadFile(FileName, On); Seek(I);
+ W := Wrap;
+ ReadFile(FileName, On);
+ Wrap := W;
+ Seek(I);
 end;
 
 procedure TFileViewer.Store;
@@ -714,6 +749,7 @@ procedure TFileViewer.Draw;
 var
   B: Array[0..256*9] of TCell;
   C: Byte;
+  ColW: Integer;
   I, J, K, M, Src: Integer;
   L: LongInt;
   S: String;
@@ -1007,7 +1043,9 @@ begin
   begin
     DisableCommands([cmGotoCell]);
     EnableCommands([cmUnwrap]);
-    for I := 0 to Size.Y - 1 do
+    if Wrap then XDelta := 0;
+    ColW := Size.X div Cols;
+    for I := 0 to Rows - 1 do
     begin
       HideCursor;
       J := SearchX - FilePos - Lines[I].Pos;
@@ -1031,7 +1069,8 @@ begin
            K := CellsBetween(Lines[I].Pos, Lines[I].Pos + J);
            MoveColor(B[K], CellsBetween(Lines[I].Pos + J, Lines[I].Pos + J + Length(SearchString.What)), GetColor(2));
           end;
-      WriteLine(0, I, Size.X, 1, B[XDelta]);
+      if I < Size.Y * (Cols - 1) then WriteLine(I div Size.Y * ColW, I mod Size.Y, ColW, 1, B[XDelta])
+      else WriteLine(I div Size.Y * ColW, I mod Size.Y, Size.X - I div Size.Y * ColW, 1, B[XDelta]);
     end;
   end;
  if Info <> nil then Info^.DrawView;
@@ -1059,6 +1098,11 @@ begin
   AdjustBufSize;
   Buf := MemAlloc(BufSize);
   if SB <> nil then PViewScroll(SB)^.MaxV := FileSize;
+{$IFNDEF CPUI8086}
+  { long lines to read are folded without being asked; F2 unfolds them }
+  Prosy := (FName <> ' ') and ProseFile(FName);
+  Wrap := Prosy or (EditorDefaults.ViOpt and 2 <> 0);
+{$ENDIF}
   Seek(0); XDelta := 0;
 end;
 
@@ -1119,14 +1163,14 @@ end;
 
 {$IFNDEF CPUI8086}
 { Bytes of the line that begins at At_, with its end, and Len without. A long line is continued on
-  the next one: with Wrap where the window ends, and always before it has 256 bytes }
+  the next one: with Wrap where the window or its column ends, and always before it has 256 bytes }
 function TFileViewer.LineAt(At_: LongInt; var Len: Byte): LongInt;
 var
-  I, N, W, Col, MaxX, L: LongInt;
+  I, N, W, Col, MaxX, L, WordAt: LongInt;
   Cp: LongWord;
 begin
-  if Wrap then MaxX := Size.X else MaxX := 255;
-  I := At_; Col := 0; L := 0;
+  if Wrap then MaxX := TextW else MaxX := 255;
+  I := At_; Col := 0; L := 0; WordAt := 0;
   while I < BufSize do
   begin
     if Buf^[I] in [10, 13] then
@@ -1142,7 +1186,15 @@ begin
       N := PlatChar(@Buf^[I], BufSize - I, Cp);
       if N > 1 then W := PlatWidth(Cp) else N := 1;
     end;
-    if (L + N > 255) or (L > 0) and (Col + W > MaxX) then Break;
+    if (L + N > 255) or (L > 0) and (Col + W > MaxX) then
+    begin
+      { between two words, when there are any }
+      if Wrap then
+        if Buf^[I] = 32 then Inc(I)
+        else if WordAt > 0 then begin L := WordAt - 1; I := At_ + WordAt end;
+      Break;
+    end;
+    if Buf^[I] = 32 then WordAt := L + 1;
     Inc(I, N); Inc(L, N); Inc(Col, W);
   end;
   Len := L;
@@ -1159,9 +1211,9 @@ procedure TFileViewer.MakeLines;
      Ch: Byte;
 begin
  if Buf = nil then Exit;
- if Wrap then MaxX := Size.X else MaxX := 255;
+ if Wrap then MaxX := TextW else MaxX := 255;
  P1 := Buf; P2 := @Lines; J := BufPos; I := BufSize - J;
- MaxLines := 200;
+ MaxLines := LineTop - 1;
  FillChar(Lines, SizeOf(Lines), 0);
  case ViewMode of
   1, 2: begin
@@ -1248,6 +1300,7 @@ procedure TFileViewer.HandleEvent;
  begin
   if Buf = nil then Exit;
   J := 0;
+  if Wrap then begin CE; Exit end;
   CE; for I := 0 to SIze.Y - 1 do if J<Lines[I].Len then J := Lines[I].Len;
   Dec(J, Size.X);
 
@@ -1258,13 +1311,13 @@ procedure TFileViewer.HandleEvent;
  procedure SeekEOF;
    var I: Integer;
  begin
-  if Lines[Size.Y].Pos < 0 then Exit;
+  if Lines[Rows].Pos < 0 then Exit;
   I := (FilePos+BufPos) mod 16;
   Owner^.Lock;
   Seek(FileSize - BufSize); BufPos := BufSize;
   if ViewMode = 1 then
       While (FilePos+BufPos) mod 16 <> I do Inc(BufPos);
-  CountUp(Size.Y+3);
+  CountUp(Rows+3);
   CountDown(3);
   MakeLines;
   if ViewMode = 1 then
@@ -1643,12 +1696,12 @@ DoSave:
                         if ViewMode <> 1 then begin CE; CountDown(1) end else
                         begin Inc(Cur.Y); DrawView; CE; end;
                        end;
-               kbPgDn: begin CE; CountDown(Size.Y-1) end;
+               kbPgDn: begin CE; CountDown(Rows-1) end;
                kbUp: if ViewMode <> 1 then begin CE; CountUp(1) end else
                         begin Dec(Cur.Y); DrawView; CE; end;
                kbPgUp: begin
                           CE;
-                          CountUp(Size.Y-1);
+                          CountUp(Rows-1);
                           if BufPos=0 then
                            begin PViewScroll(SB)^.Value :=0; SB^.DrawView;end;
                        end;
@@ -1742,7 +1795,7 @@ end;
 procedure TFileViewer.CountDown;
 begin
  if Buf = nil then Exit;
- if (Lines[Size.Y-1].Pos < 0) and (ViewMode = 0) or
+ if (ViewMode = 0) and (Lines[Rows-1].Pos < 0) or
     (FilePos + LongInt(BufPos) + LongInt(HexPos)*LongInt(Size.Y) > FileSize) and
     (ViewMode > 0) then Exit;
  if ViewMode > 0 then
@@ -1760,12 +1813,12 @@ begin
   BufPos := Lines[ANumber].Pos;
   Dec(ANumber);
  until (ANumber = 0) or (BufPos >= 0);
- if ANumber+Size.Y+1 < MaxLines then
+ if ANumber+Rows+1 < MaxLines then
   begin
    Move(Lines[ANumber+1], Lines[0], sizeof(Lines[0])*(MaxLines-ANumber-1));
    Dec(MaxLines, ANumber+1);
   end else MakeLines;
- if (Lines[Size.Y-1].Pos = - 1) and (FilePos+BufSize < FileSize) then
+ if (Lines[Rows-1].Pos = - 1) and (FilePos+BufSize < FileSize) then
     Seek(FilePos+Lines[0].Pos);
  DrawView;
  Message(SB, evCommand, cmChangeValue, Pointer(FilePos+BufPos));
@@ -1881,7 +1934,7 @@ begin
   while (j+a<Lines[1].Pos) and not (Buf^[J+A] in [13, 10]) do Inc(a);
   { line length capped }
   Lines[0].Len := a;
-  if MaxLines < 200 then Inc(MaxLines);
+  if MaxLines < LineTop - 1 then Inc(MaxLines);
  end;
  if Wrap then MakeLines;
  DrawView;

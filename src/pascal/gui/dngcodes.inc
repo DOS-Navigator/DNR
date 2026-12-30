@@ -45,7 +45,7 @@ function TApp.CodeBusy: Boolean;
 begin
   Result := (CdDoc <> nil) and (Doc <> nil) and (Screen in [scView, scEdit]) and not Hex and
             (CdAsked and not CdDoc.Off or CdPicking or CdDoc.Busy(Doc.Count, Doc.Rev, VTop, VRows + 1));
-  if not Result and Preview and (Screen = scPanels) and (PvCd <> nil) and (PvDoc <> nil) then
+  if not Result and PvOn and (Screen = scPanels) and (PvCd <> nil) and (PvDoc <> nil) then
     Result := PvCd.Busy(PvDoc.Count, PvDoc.Rev, 0, VRows + 1);
 end;
 
@@ -82,13 +82,13 @@ begin
         Doc.Move_(X1, Y1, True);
         { the beginning stays in sight: the end is where the next key goes from }
         LCX := Doc.CX; LCY := Doc.CY;
-        if (Y1 < VTop) or (Y0 >= VTop + VRows) then SeeCaret;
+        if Folded or (Y1 < VTop) or (Y0 >= VTop + VRows) then SeeCaret;
         CdPickRev := Doc.Rev;
         Dirty := True;
       end;
     end;
   end;
-  if Preview and (Screen = scPanels) and (PvCd <> nil) and (PvDoc <> nil) and (PvCd.Warm or (NowMs - PvCdAt > 120)) then
+  if PvOn and (Screen = scPanels) and (PvCd <> nil) and (PvDoc <> nil) and (PvCd.Warm or (NowMs - PvCdAt > 120)) then
     if PvCd.Tick(PvDoc.Lines, PvDoc.Count, PvDoc.Rev, 0, VRows + 1) then Dirty := True;
 end;
 
@@ -103,12 +103,23 @@ end;
 procedure TApp.SeeCaret;
 var
   A, B: Integer;
+  F: TFolds;
 begin
+  if Folded then
+  begin
+    { is the place among the rows that are shown? }
+    B := -VSub; A := VTop;
+    while (A < Doc.CY) and (B < VRows) do begin Inc(B, Length(Folds(Doc.Lines[A], VCols))); Inc(A) end;
+    if Screen = scEdit then A := FoldRow(Doc.CY, Doc.CX, F) else A := FoldRow(Doc.CY, Doc.AX, F);
+    if (Doc.CY >= VTop) and (B + A >= 0) and (B + A < VRows - 1) then Exit;
+    VTop := Doc.CY; VSub := A;
+    ScrollText(-(VRows div 4));
+    Exit;
+  end;
   if (Doc.CY < VTop) or (Doc.CY >= VTop + VRows) then VTop := Doc.CY - VRows div 3;
   if VTop > Doc.Count - VRows then VTop := Doc.Count - VRows;
   if VTop < 0 then VTop := 0;
   VSub := 0;
-  if Wrap and (Screen = scView) then Exit;
   A := ColOf(Doc.Lines[Doc.CY], Doc.AX); B := ColOf(Doc.Lines[Doc.CY], Doc.CX);
   if B > VLeft + VCols then VLeft := B - VCols + 8;
   if A < VLeft then VLeft := A;

@@ -515,6 +515,8 @@ begin
     if W[I].Y = L then A := ByteOf_(Line, W[I].X);
     if W[I].Y1 = L then B := ByteOf_(Line, W[I].X1);
     A := LineX(Line, A) - LeftCol * Cell; B := LineX(Line, B) - LeftCol * Cell;
+    { in another row of a folded line }
+    if (B < 0) or (A > VCols * Cell) then Continue;
     if B < A + Cell then B := A + Cell;
     if A < 0 then A := 0;
     if B > VCols * Cell then B := VCols * Cell;
@@ -577,8 +579,8 @@ begin
   W_ := Max(Min(W_, D(640)), D(220));
   if W_ > C.W - D(24) then W_ := C.W - D(24);
   H_ := N * D(25) + D(10);
-  X := TxArea.X + LineX(Doc.Lines[Doc.CY], ByteOf_(Doc.Lines[Doc.CY], LsX)) - TxLeft * Cell - D(14);
-  Y := TxArea.Y + (Doc.CY - VTop + 1) * D(20) + D(3);
+  CaretSpot(ByteOf_(Doc.Lines[Doc.CY], LsX), X, Y);
+  Dec(X, D(14)); Inc(Y, D(23));
   if Y + H_ > C.H - D(56) then Y := Y - H_ - D(26);
   X := Max(Min(X, C.W - W_ - D(12)), D(12));
   C.Shadow(X, Y, W_, H_, R_(8), D(18), D(5), 40 + 60 * Ord(T.Dark));
@@ -610,8 +612,8 @@ begin
   for I := 0 to High(LsWords) do W_ := Max(W_, Round(TW(faMono, fs - 0.5, Printable(LsWords[I]))) + D(36));
   W_ := Min(W_, C.W - D(24));
   H_ := N * D(20) + D(18);
-  X := TxArea.X + LineX(Doc.Lines[Doc.CY], Doc.CX) - TxLeft * Cell - D(14);
-  Y := TxArea.Y + (Doc.CY - VTop + 1) * D(20) + D(3);
+  CaretSpot(Doc.CX, X, Y);
+  Dec(X, D(14)); Inc(Y, D(23));
   if Y + H_ > C.H - D(56) then if Y - H_ - D(26) > D(10) then Y := Y - H_ - D(26) else Y := Max(C.H - D(56) - H_, D(10));
   X := Max(Min(X, C.W - W_ - D(12)), D(12));
   Hit(RectOf(0, 0, C.W, C.H), hkOutside, 0, 0);

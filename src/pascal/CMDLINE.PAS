@@ -230,7 +230,7 @@ begin
 end;
 
 procedure TCommandLine.Draw;
- var B: Array[0..300] of record C: Char; A: Byte{$IFNDEF CPUI8086}; Ext: Word{$ENDIF} end;
+ var B: Array[0..{$IFDEF CPUI8086} 300 {$ELSE} 2 * MaxViewWidth {$ENDIF}] of record C: Char; A: Byte{$IFNDEF CPUI8086}; Ext: Word{$ENDIF} end;
      C1, C2, C3: Word;
 begin
  if CmdDisabled then Exit;

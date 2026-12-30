@@ -525,8 +525,19 @@ end;
 
 procedure TApp.DrawDay;
 var
-  Y, H_, W_, G, HL: Integer;
+  Y, H_, G, HL: Integer;
+  R, A, B, Q: TRect;
+  How: TArrange;
   Info, Sp, En: AnsiString;
+
+  { Q becomes the part of B at the right of its first W_ points, and B those }
+  procedure Cut_(W_: Integer);
+  begin
+    Q := B;
+    Inc(Q.X, W_ + G); Dec(Q.W, W_ + G);
+    B.W := W_;
+  end;
+
 begin
   Info := DateText(Now);
   if (Ml <> nil) and (Ml.Boxes <> nil) and (Ml.Boxes[Ml.Box].Unread > 0) then Info := Plural(Ml.Boxes[Ml.Box].Unread, 'new message', 'new messages') + ', ' + Info;
@@ -536,43 +547,74 @@ begin
   Y := D(80); G := D(8);
   H_ := C.H - Y - D(52);
   if (Msg <> '') then Dec(H_, D(32));
-  if C.W < D(820) then
+  R := RectOf(D(12), Y, C.W - D(24), H_);
+  if (R.W >= D(1500)) and (Agd.Part in [dpMonth, dpToday]) then
   begin
-    { a narrow window: the month above its day, and otherwise the list alone }
-    if Agd.Part = dpMonth then
+    { all three beside each other: the month with what is in it, the day, and the chosen one }
+    B := R;
+    if Agd.Part = dpToday then
     begin
-      HL := H_ * 3 div 5;
-      DrawDayGrid(RectOf(D(12), Y, C.W - D(24), HL), DySide = 0, False);
-      DrawDayList(RectOf(D(12), Y + HL + G, C.W - D(24), H_ - HL - G), DySide = 1);
+      Cut_(EnsureRange(R.W * 3 div 10, D(440), D(760)));
+      DrawDayList(B, True);
+      B := Q;
+      Cut_(B.W - G - EnsureRange(R.W div 4, D(380), D(640)));
+      DrawDayGrid(B, False, False);
     end
-    else DrawDayList(RectOf(D(12), Y, C.W - D(24), H_), True);
+    else begin
+      Cut_(R.W - 2 * G - 2 * EnsureRange(R.W * 22 div 100, D(380), D(640)));
+      DrawDayGrid(B, DySide = 0, False);
+      B := Q;
+      Cut_((B.W - G) div 2);
+      DrawDayList(B, DySide = 1);
+    end;
+    DrawDayCard(Q);
   end
-  else begin
+  else
     case Agd.Part of
       dpMonth:
         begin
-          W_ := Round((C.W - D(24) - G) * 0.66);
-          DrawDayGrid(RectOf(D(12), Y, W_, H_), DySide = 0, False);
-          HL := H_ div 2;
-          DrawDayList(RectOf(D(12) + W_ + G, Y, C.W - D(24) - G - W_, HL), DySide = 1);
-          DrawDayCard(RectOf(D(12) + W_ + G, Y + HL + G, C.W - D(24) - G - W_, H_ - HL - G));
+          How := Share(R, 520, 280, 260, 180, 4000, 0.64, A, B);
+          if How = arOne then
+          begin
+            { the month above its day, also where that is tight }
+            A.H := R.H * 3 div 5; B.Y := R.Y + A.H + G; B.H := R.H - A.H - G;
+            How := arStack;
+          end;
+          DrawDayGrid(A, DySide = 0, False);
+          if How = arSide then
+          begin
+            HL := B.H div 2;
+            DrawDayList(RectOf(B.X, B.Y, B.W, HL), DySide = 1);
+            DrawDayCard(RectOf(B.X, B.Y + HL + G, B.W, B.H - HL - G));
+          end
+          else if B.W >= D(660) then begin Cut_((B.W - G) div 2); DrawDayList(B, DySide = 1); DrawDayCard(Q) end
+          else DrawDayList(B, DySide = 1);
         end;
       dpToday:
         begin
-          W_ := Round((C.W - D(24) - G) * 0.6);
-          if C.W - D(24) - G - W_ > D(420) then W_ := C.W - D(24) - G - D(420);
-          DrawDayList(RectOf(D(12), Y, W_, H_), True);
-          HL := D(236);
-          if H_ - HL < D(180) then HL := 0 else DrawDayGrid(RectOf(D(12) + W_ + G, Y, C.W - D(24) - G - W_, HL), False, True);
-          if HL > 0 then Inc(HL, G);
-          DrawDayCard(RectOf(D(12) + W_ + G, Y + HL, C.W - D(24) - G - W_, H_ - HL));
+          How := Share(R, 440, 300, 220, 244, 1100, 0.6, A, B);
+          DrawDayList(A, True);
+          if How = arSide then
+          begin
+            HL := D(236);
+            if B.H - HL < D(180) then HL := 0 else DrawDayGrid(RectOf(B.X, B.Y, B.W, HL), False, True);
+            if HL > 0 then Inc(HL, G);
+            DrawDayCard(RectOf(B.X, B.Y + HL, B.W, B.H - HL));
+          end
+          else if How = arStack then
+            if B.W >= D(600) then
+            begin
+              Cut_((B.W - G) div 2);
+              DrawDayGrid(B, False, B.H < D(420));
+              DrawDayCard(Q);
+            end
+            else DrawDayGrid(B, False, True);
         end;
     else
-      W_ := Round((C.W - D(24) - G) * 0.46);
-      DrawDayList(RectOf(D(12), Y, W_, H_), True);
-      DrawDayCard(RectOf(D(12) + W_ + G, Y, C.W - D(24) - G - W_, H_));
+      How := Share(R, 380, 380, 240, 240, 760, 0.46, A, B);
+      DrawDayList(A, True);
+      if How <> arOne then DrawDayCard(B);
     end;
-  end;
   if Msg <> '' then DrawShell(Y + H_ + D(5));
   Sp := 'Done'; En := 'Change';
   if (Agd.Now_ >= 0) and Agd.Rows[Agd.Cur].Done then Sp := 'Not done';

@@ -62,6 +62,8 @@ function  RealCase(const P: AnsiString): AnsiString;
 
 function  Stat(const P: AnsiString; out E: TEntry; Follow: Boolean): Boolean;
 function  Exists(const P: AnsiString): Boolean;
+{ Its bytes are not on this computer: reading it would download it }
+function  OnlyAway(const P: AnsiString): Boolean;
 function  DirExists_(const P: AnsiString): Boolean;
 function  SameFile(const A, B: AnsiString): Boolean;
 function  ListDir(const P: AnsiString; out L: TEntries): Boolean;
@@ -1285,6 +1287,30 @@ begin
   if (D <> '') and (D[Length(D)] <> Sep) then D := D + Sep;
   Result := SameName(Child, Dir) or SameName(Copy(Child, 1, Length(D)), D);
 end;
+
+function OnlyAway(const P: AnsiString): Boolean;
+{$IFDEF MSWINDOWS}
+const
+  { offline, and what OneDrive and the like say: read when opened, read when touched }
+  Away = $1000 or $40000 or $400000;
+var
+  A: LongWord;
+begin
+  A := GetFileAttributesW(PWideChar(WP(P)));
+  Result := (A <> $FFFFFFFF) and (A and Away <> 0);
+end;
+{$ELSE}{$IFDEF DARWIN}
+var
+  S: BaseUnix.Stat;
+begin
+  { SF_DATALESS }
+  Result := (fpStat(PChar(P), S) = 0) and (S.st_flags and $40000000 <> 0);
+end;
+{$ELSE}
+begin
+  Result := False;
+end;
+{$ENDIF}{$ENDIF}
 
 function Exists(const P: AnsiString): Boolean;
 var

@@ -75,6 +75,7 @@ TYPE
    QuickSearch, ViewEnabled: Boolean;
    TotalInfo, FreeSpace: String[50];
    PanelFlags, ShowFlags: Word;
+   Eff: Word;                         { ShowFlags, and more where there is room for it }
    SearchX: Integer;
      SearchLong: String;                { typed for a name that has letters beyond ASCII }
    LastDriveFlags: Word;
@@ -84,6 +85,7 @@ TYPE
    LastCurPos: TPoint;
    NameW, Longest: Integer;           { cells for a name; those of the longest one, -1 when not counted }
    WidthOf: Pointer;
+   Whole: TRect;                      { its place, with the lines below it }
 
    constructor Init(var Bounds: TRect; ADrive: Integer; AScrBar: PScrollBar);
    constructor Load(var S: TStream);
@@ -151,11 +153,14 @@ uses
   stand side by side as the longest name allows. }
 procedure TFilePanelRoot.CountWidth;
 {$IFNDEF CPUI8086}
+const
+  More: array[0..2] of Word = (psShowSize + psShowDate + psShowTime, psShowSize + psShowDate, psShowSize);
 var
-  I, N, Room: Integer;
+  I, K, N, Room, High_: Integer;
   Brief: Boolean;
 {$ENDIF}
 begin
+  Eff := ShowFlags;
   LineLength := Drive^.CalcLength(ShowFlags);
   NameW := 12;
 {$IFNDEF CPUI8086}
@@ -171,22 +176,45 @@ begin
     end;
     WidthOf := Files;
   end;
-  if Longest <= 12 then Exit;
   Brief := LineLength = 13;
   Room := Size.X + 1;
+  High_ := Size.Y - Byte(FMSetup.Show and fmsColumnTitles <> 0);
+  if High_ < 1 then High_ := 1;
+  { so many columns show everything }
+  K := (Files^.Count + High_ - 1) div High_;
+  if K < 1 then K := 1;
   if Brief then
   begin
-    N := Room div (Longest + 1);
-    if N < Room div 20 then N := Room div 20;
-    if N < 1 then N := 1;
+    { size and time instead of empty columns, as soon as the whole list is seen with them }
+    if (Drive^.DriveType = dtDisk) {$IFNDEF CPUI8086} or (Drive^.DriveType = dtPlace) {$ENDIF} then
+      for I := 0 to High(More) do
+        { but a name keeps some room: with 12 cells it would be split like in the days of DOS }
+        if Brief and (Longest + 1 < Room) and (K * (Drive^.CalcLength(More[I]) + Max(Longest, 18) - 12) <= Room) then
+        begin
+          Eff := More[I];
+          N := K;
+          Brief := False;
+        end;
+    if Brief then
+    begin
+      N := Room div (Longest + 1);
+      if N < Room div 20 then N := Room div 20;
+      if N > K then N := K;
+      if N < 1 then N := 1;
+    end;
+    I := Drive^.CalcLength(Eff);
     LineLength := Room div N;
-    NameW := LineLength - 1;
+    if LineLength < 13 then LineLength := 13;
+    NameW := LineLength - I + 12;
   end
+  else if Longest <= 12 then Exit
   else begin
     { what does not fit is moved sideways there, so that names may be long }
     N := Room div LineLength;
+    if N > K then N := K;
     if N > 0 then N := Room div N - LineLength else N := 18;
-    if N > Longest - 12 then N := Longest - 12;
+    if (N > Longest - 12) and (K > 1) then N := Longest - 12;
+    if N < 0 then N := 0;
     Inc(NameW, N);
     Inc(LineLength, N);
   end;
@@ -201,7 +229,7 @@ var
   I: Integer;
 begin
   S := FileRecName(P);
-  if (P^.Attr and Directory <> 0) and (S <> '..') and (ShowFlags and psShowSize = 0) then S := S + DirectorySeparator;
+  if (P^.Attr and Directory <> 0) and (S <> '..') and ((Eff and psShowSize = 0) or (P^.Size > 0)) then S := S + DirectorySeparator;
   if StrCells(S) > Cells then
   begin
     E := '';
@@ -217,11 +245,11 @@ end;
 { The lines between the columns, for one line of the panel }
 procedure TFilePanelRoot.Lines(var B; C: Word);
 var
-  T: array[0..700] of TCell;
+  T: array[0..2 * MaxViewWidth] of TCell;
 begin
-  if (NameW = 12) or (LineLength > 600) then begin Drive^.GetEmpty(B, C, ShowFlags); Exit end;
+  if (NameW = 12) or (LineLength > 2 * MaxViewWidth - 40) then begin Drive^.GetEmpty(B, C, Eff); Exit end;
   Move(TCellArray(B)[NameW], T[12], (LineLength - NameW) * SizeOf(TCell));
-  Drive^.GetEmpty(T, C, ShowFlags);
+  Drive^.GetEmpty(T, C, Eff);
   Move(T[12], TCellArray(B)[NameW], (LineLength - NameW) * SizeOf(TCell));
 end;
 {$ENDIF}
@@ -390,6 +418,7 @@ procedure TFilePanelRoot.ChangeBounds;
  var R: TRect;
      I: Integer;
 begin
+ Whole := Bounds;
  I := Byte(( Drive^.DriveType = dtFind ) or ( Drive^.DriveType = dtTemp ) or ( Drive^.DriveType = dtArc ));
  I := Byte(FMSetup.Show and fmsDivider <> 0) +
       Byte(PanelFlags and fmiCurrent <> 0)*(1 + I) +
@@ -677,8 +706,13 @@ var
  procedure Rebound;
   var R: TRect;
  begin
-  GetBounds(R);
-  R.A.Y := 1; R.B.Y := Owner^.Size.Y - 1;
+  { not from the height of the window: another panel may be above it or below it }
+  R := Whole;
+  if R.B.Y <= R.A.Y then
+  begin
+   GetBounds(R);
+   R.A.Y := 1; R.B.Y := Owner^.Size.Y - 1;
+  end;
   ChangeBounds(R);
   Owner^.Redraw;
  end;

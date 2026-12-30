@@ -845,8 +845,8 @@ begin
     Rows := CSBI.srWindow.Bottom - CSBI.srWindow.Top + 1;
     if Cols < 40 then Cols := 80;
     if Rows < 12 then Rows := 25;
-    if Cols > 255 then Cols := 255;
-    if Rows > 120 then Rows := 120;
+    if Cols > 500 then Cols := 500;
+    if Rows > 250 then Rows := 250;
     W := Word(Cols);
     H := Word(Rows);
   end;
@@ -2023,12 +2023,12 @@ begin
     Rows := WS.ws_row;
     if Cols >= 40 then
     begin
-      if Cols > 255 then Cols := 255;
+      if Cols > 500 then Cols := 500;
       W := Word(Cols);
     end;
     if Rows >= 12 then
     begin
-      if Rows > 120 then Rows := 120;
+      if Rows > 250 then Rows := 250;
       H := Word(Rows);
     end;
   end;

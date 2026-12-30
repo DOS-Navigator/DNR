@@ -169,7 +169,8 @@ end;
 procedure TApp.GoPage(I: Integer);
 begin
   if (I < 0) or (I > High(Pages)) then Exit;
-  if Beside then
+  if Beside and PairAuto then begin PaneNow := Ord(I > 0); Panes[PaneNow] := Pages[I] end
+  else if Beside then
     if Panes[1 - PaneNow] = Pages[I] then PaneNow := 1 - PaneNow else Panes[PaneNow] := Pages[I];
   TakePage(I);
   Inc(UseClock);
@@ -261,6 +262,7 @@ begin
   { the next text is wrapped like the last one }
   if PgNow > 0 then Pages[0].Wrap := Gone.Wrap;
   Delete(Pages, PgNow, 1);
+  if PairAuto then Beside := False;
   if Beside and ((Panes[0] = Gone) or (Panes[1] = Gone)) and (Length(Pages) > 1) then
   begin
     { the other one keeps its place }
@@ -388,16 +390,31 @@ var
   I, J: Integer;
 begin
   Dirty := True;
-  if Beside then begin Beside := False; Exit end;
+  if Beside then begin Beside := False; if PairAuto and Wide_ then NoPair := True; PairAuto := False; Exit end;
   if Length(Pages) < 2 then begin Say('Open something first. Then ' + CmdKey(cmBeside) + ' shows it beside the panels.'); Exit end;
   J := -1;
   for I := 0 to High(Pages) do
     if (I <> PgNow) and ((J < 0) or (Pages[I].LastUse > Pages[J].LastUse)) then J := I;
-  Beside := True;
+  Beside := True; PairAuto := False; NoPair := False;
   { the panels are on the left, and what was opened later is on the right }
   PaneNow := Ord(PgNow > J);
   Panes[PaneNow] := Pages[PgNow];
   Panes[1 - PaneNow] := Pages[J];
+end;
+
+{ In a very wide window the files stay beside what was opened from them }
+procedure TApp.Pairing;
+const
+  Reads = [scView, scEdit, scPdf, scSheet, scPics, scWeb, scOutput];
+begin
+  if Beside and PairAuto and (not Wide_ or (PgNow > 0) and not (Screen in Reads)) then Beside := False;
+  if Beside then Exit;
+  PairAuto := False;
+  if NoPair or not Wide_ or (PgNow = 0) or not (Screen in Reads) then Exit;
+  Beside := True; PairAuto := True;
+  PaneNow := 1;
+  Panes[0] := Pages[0];
+  Panes[1] := Pages[PgNow];
 end;
 
 procedure TApp.OpenPages;
@@ -593,6 +610,7 @@ var
   Upright: Boolean;
 begin
   S := Win.Scale * Zoom;
+  Pairing;
   if (C.FW <> Win.W) or (C.FH <> Win.H) then C.Resize(Win.W, Win.H);
   C.Full;
   All := RectOf(0, 0, C.W, C.H);
@@ -616,6 +634,7 @@ begin
     end
     else begin
       R0.W := (All.W - D(1)) div 2;
+      if PairAuto then R0.W := EnsureRange(All.W div 3, D(560), D(820));
       R1.X := R0.X + R0.W + D(1); R1.W := All.X + All.W - R1.X;
     end;
     Mine := PgNow;

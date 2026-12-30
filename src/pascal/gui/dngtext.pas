@@ -27,6 +27,7 @@ type
   TTok = (tkText, tkComment, tkString, tkNumber, tkWord, tkType, tkFunc, tkProp, tkTitle);
   TSpan = record P, L: Integer; T: TTok end;      { byte range, 1-based }
   TSpans = array of TSpan;
+  TFolds = array of Integer;
 
   TUndo = record
     Line, NOld, NNew: Integer;
@@ -113,6 +114,10 @@ function  PrevLetter(const S: AnsiString; P: Integer): Integer;
 function  NextLetter(const S: AnsiString; P: Integer): Integer;
 function  ColOf(const S: AnsiString; P: Integer): Integer;    { byte offset -> screen column }
 function  AtCol(const S: AnsiString; Col: Integer): Integer;  { screen column -> byte offset }
+{ Where the parts of a line begin that is folded to Cols columns, between words where that is possible }
+function  Folds(const S: AnsiString; Cols: Integer): TFolds;
+{ Text with long lines to read, not a program or a table }
+function  Prose(D: TDoc): Boolean;
 { Expands tabs and hides control characters. }
 function  Printable(const S: AnsiString): AnsiString;
 function  ValidUtf8(const S: RawByteString): Boolean;
@@ -208,6 +213,51 @@ begin
     end;
     if C > Col then Exit;
     Result := N;
+  end;
+end;
+
+function Folds(const S: AnsiString; Cols: Integer): TFolds;
+var
+  All, At_, P, Q, From, N: Integer;
+begin
+  Result := nil;
+  if Cols < 1 then Cols := 1;
+  All := ColOf(S, Length(S));
+  SetLength(Result, All div Cols + 2);
+  N := 0; At_ := 0; From := 0;
+  repeat
+    if N > High(Result) then SetLength(Result, N * 2);
+    Result[N] := At_; Inc(N);
+    if All - At_ <= Cols then Break;
+    { a line of a hundred pages is not looked through for words }
+    if Length(S) > 20000 then begin Inc(At_, Cols); Continue end;
+    P := AtCol(S, At_ + Cols);
+    if (P < Length(S)) and (S[P + 1] = ' ') then Q := P + 1
+    else begin
+      Q := P;
+      while (Q > From) and (S[Q] <> ' ') do Dec(Q);
+      if Q <= From then Q := P;
+    end;
+    P := ColOf(S, Q);
+    if P <= At_ then begin P := At_ + Cols; Q := AtCol(S, P) end;
+    At_ := P; From := Q;
+  until All <= At_;
+  SetLength(Result, N);
+end;
+
+function Prose(D: TDoc): Boolean;
+const
+  Not_ = '|.csv|.tsv|.log|.ini|.cfg|.conf|.json|.xml|.html|.htm|.svg|.yml|.yaml|.toml|.sql|.reg|.lst|.dat|.diff|.patch|';
+var
+  I: Integer;
+  L: AnsiString;
+begin
+  Result := False;
+  if (D = nil) or (D.Kind = kCode) or (Pos('|' + LowerCase(ExtractFileExt(D.Path)) + '|', Not_) > 0) and (ExtractFileExt(D.Path) <> '') then Exit;
+  for I := 0 to Min(D.Count, 400) - 1 do
+  begin
+    L := D.Lines[I];
+    if (Length(L) > 90) and (Pos(' ', L) > 0) and (Pos(' ', L) < 40) and (Pos('  ', Trim(L)) = 0) and (Pos(#9, L) = 0) then Exit(True);
   end;
 end;
 

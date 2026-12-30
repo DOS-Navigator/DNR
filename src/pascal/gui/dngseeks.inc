@@ -237,7 +237,8 @@ end;
 
 procedure TApp.DrawSeek;
 var
-  Y, H_, W_: Integer;
+  Y, H_: Integer;
+  A, B: TRect;
   Info: AnsiString;
 begin
   Info := Sk.Progress;
@@ -250,12 +251,8 @@ begin
   Y := D(124);
   H_ := C.H - Y - D(52);
   if Msg <> '' then Dec(H_, D(32));
-  if C.W < D(820) then DrawSeekList(RectOf(D(12), Y, C.W - D(24), H_))
-  else begin
-    W_ := Round((C.W - D(32)) * 0.52);
-    DrawSeekList(RectOf(D(12), Y, W_, H_));
-    DrawSeekCard(RectOf(D(20) + W_, Y, C.W - D(32) - W_, H_));
-  end;
+  if Share(RectOf(D(12), Y, C.W - D(24), H_), 420, 360, 260, 240, 900, 0.52, A, B) <> arOne then DrawSeekCard(B);
+  DrawSeekList(A);
   if Msg <> '' then DrawShell(Y + H_ + D(5));
   if Sk.Part = spWhere then BarCells(['Esc', 'Tab', 'Space', 'Ctrl+N', 'Ctrl+R'], ['Close', 'Everything', 'Look here, or not', 'Another folder', 'Read again'])
   else if C.W < D(760) then BarCells(['Esc', 'Tab', 'Enter', 'F3', 'F9'], ['Close', 'Next', 'Open', 'View', 'Its folder'])

@@ -26,7 +26,7 @@ implementation
 
 uses
   { the views come last: both worlds have a TEvent and a TRect }
-  SysUtils, Math, dngfs, dngwin, dngtext, dngtool, dngspot, dngdiff, dnggit, Objects, Advance, DnHelp, Drivers, Views, Dialogs,
+  SysUtils, Math, dngfs, dngwin, dnglay, dngtext, dngtool, dngspot, dngdiff, dnggit, Objects, Advance, DnHelp, Drivers, Views, Dialogs,
   DnApp, DnMessages, Commands, DnPlat, TagMeta, ToolWin, MailView, Drives, FlPanelX, DiffView;
 
 const
@@ -41,6 +41,8 @@ type
     Line: AnsiString;                    { said at the bottom }
     Bad: Boolean;
     ListW, ListH: Integer;               { ListW: 0 when only the lines are to be seen }
+    PaneH: Integer;
+    Above: Boolean;                      { the list is above the lines, not beside them }
     TabX: array[0..3] of Integer;        { where the names of the parts begin }
     { the form for a commit; what was typed is still there the next time }
     Inp: TInput;
@@ -197,7 +199,7 @@ begin
   inherited Init(R);
   Options := Options or ofSelectable or ofFirstClick;
   HelpCtx := hcGit;
-  Gt := nil; Line := ''; Bad := False; ListW := 1; ListH := 1; Amend := False;
+  Gt := nil; Line := ''; Bad := False; ListW := 1; ListH := 1; PaneH := 1; Above := False; Amend := False;
   FillChar(TabX, SizeOf(TabX), 0);
   Inp := Default(TInput);
   Text_ := TDoc.Create; Text_.Eol := #10; Text_.Restore('');
@@ -527,11 +529,23 @@ begin
   U8On;
   ListH := Max(Size.Y - 2, 1);
   case Gt.Part of gpChanges: HelpCtx := hcGit; gpHistory: HelpCtx := hcGitLog; else HelpCtx := hcGitRefs end;
-  { on a narrow screen one after the other }
-  if Size.X < 70 then begin if Gt.InPane then ListW := 0 else ListW := Size.X end
-  else if Gt.Part = gpHistory then ListW := Size.X * 11 div 20 else ListW := Size.X * 2 div 5;
+  PaneH := ListH;
+  Above := False;
+  { the same question as in the window: see gui/dnglay.pas. A character is twice as high as it is wide }
+  case Arrange(Size.X, ListH, 30, 40, 8, 12, 150) of
+    arSide: if Gt.Part = gpHistory then ListW := Min(Size.X * 11 div 20, 130) else ListW := Min(Size.X * 2 div 5, 90);
+    arStack:
+      begin
+        Above := True;
+        ListW := Size.X;
+        PaneH := ListH;
+        ListH := PaneH * 2 div 5;
+        Dec(PaneH, ListH + 1);
+      end;
+  else if Gt.InPane then ListW := 0 else ListW := Size.X;      { one after the other }
+  end;
   X := ListW + 1;
-  if ListW = 0 then X := 0;
+  if (ListW = 0) or Above then X := 0;
   Gt.PWide := Max(Size.X - X - 1, 20);
   with Gt do
   begin
@@ -540,8 +554,8 @@ begin
     if Cur >= Top + ListH then Top := Cur - ListH + 1;
     Top := EnsureRange(Top, 0, Max(Length(Rows) - ListH, 0));
     if PCur < PTop then PTop := PCur;
-    if PCur >= PTop + ListH then PTop := PCur - ListH + 1;
-    PTop := EnsureRange(PTop, 0, Max(Length(Pane) - ListH, 0));
+    if PCur >= PTop + PaneH then PTop := PCur - PaneH + 1;
+    PTop := EnsureRange(PTop, 0, Max(Length(Pane) - PaneH, 0));
   end;
   Tabs;
   S := Nothing_;
@@ -560,6 +574,13 @@ begin
     if ListW < Size.X then Pane_(B, Gt.PTop + Y, X + Ord(ListW > 0), Size.X - X - 1 - Ord(ListW > 0));
     U8Off; WriteLine(0, 1 + Y, Size.X, 1, B); U8On;
   end;
+  if Above then
+    for Y := -1 to PaneH - 1 do
+    begin
+      if Y < 0 then MoveChar(B, #196, GetColor(5), Size.X) else MoveChar(B, ' ', GetColor(5), Size.X);
+      if Y >= 0 then Pane_(B, Gt.PTop + Y, 0, Size.X);
+      U8Off; WriteLine(0, 2 + ListH + Y, Size.X, 1, B); U8On;
+    end;
   MoveChar(B, ' ', GetColor(1), Size.X);
   if Line <> '' then begin if Bad then C := GetColor(3) else C := GetColor(1); S := Line end
   else begin
@@ -568,7 +589,7 @@ begin
     if S = '' then
       if Gt.NoRepo then S := ''
       else if Gt.InPane then S := T8('Left goes back to the list. ', 'Стрелка влево - к списку. ') + T8('F9 shows all that can be done', 'F9 - всё, что можно сделать')
-      else S := T8('Right goes to the lines beside it. ', 'Стрелка вправо - к строкам рядом. ') + T8('F9 shows all that can be done', 'F9 - всё, что можно сделать');
+      else S := T8('Right goes to its lines. ', 'Стрелка вправо - к строкам рядом. ') + T8('F9 shows all that can be done', 'F9 - всё, что можно сделать');
   end;
   Say8(B, 1, Size.X - 2, S, C);
   U8Off;
@@ -1031,7 +1052,7 @@ var
 begin
   if Bad and (K = kkEsc) and (M = 0) then begin Say(''); Exit end;
   Say('');
-  case Gt.Key(K, M, ListH, ListH, A) of
+  case Gt.Key(K, M, ListH, PaneH, A) of
     gyAct: Do_(A);
     gyMenu: Menu_;
     gyClose: PGitDlg(Owner)^.EndModal(cmCancel);
@@ -1048,8 +1069,8 @@ begin
     for I := 0 to 2 do if (X >= TabX[I]) and (X < TabX[I + 1]) then Gt.Go(TGitPart(I));
     Exit;
   end;
-  if (Y > ListH) or Gt.NoRepo then Exit;
-  if X < ListW then
+  if (Y > Size.Y - 2) or Gt.NoRepo then Exit;
+  if (X < ListW) and (Y <= ListH) then
   begin
     Gt.InPane := False;
     I := Gt.Top + Y - 1;
@@ -1061,7 +1082,8 @@ begin
     else if Twice then Key(kkEnter, 0);
     Exit;
   end;
-  if (Gt.Pane = nil) or (X = ListW) and (ListW > 0) then Exit;
+  if Above then Dec(Y, ListH + 1);
+  if (Gt.Pane = nil) or (X = ListW) and (ListW > 0) or (Y < 1) then Exit;
   Gt.InPane := True;
   I := Gt.PTop + Y - 1;
   if I > High(Gt.Pane) then Exit;

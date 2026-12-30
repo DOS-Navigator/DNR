@@ -111,7 +111,7 @@ uses
      DNFormat,
      Format,
 {$IFNDEF CPUI8086}
-       MusView, CodeView, LspView, SafeText, ToolWin, TermView, DayView, SeekView, DiffView, GitView, OwnView, SpotDrv, dngspot, DnPlat,
+       MusView, CodeView, LspView, SafeText, ToolWin, PeekView, TermView, DayView, SeekView, DiffView, GitView, OwnView, SpotDrv, dngspot, DnPlat,
 {$ENDIF}
 
 {$ifdef CdPlayer}
@@ -733,6 +733,7 @@ begin
 {$IFNDEF CPUI8086}
   MusicIdle;
   ToolsIdle;
+  PeekIdle;
   CodeIdle;
   LspIdle;
   SafeIdle;
@@ -758,7 +759,7 @@ begin
                Break;
              end;
 {$IFNDEF CPUI8086}
-             if MusicDue or ToolsDue or SafeDue or DayDue or LspDue then Break;
+             if MusicDue or ToolsDue or PeekDue or SafeDue or DayDue or LspDue then Break;
 {$ENDIF}
            until TimerExpired(L_Tmr);
            L_On;
@@ -1031,6 +1032,10 @@ begin
   W^.Select;
   Show(W^.RPanel, StartPath[2]);
   Show(W^.LPanel, StartPath[1]);
+{$IFNDEF CPUI8086}
+  { a small screen shows one of them: the first }
+  if (W^.Hid <> nil) and (W^.Hid = W^.LeftView) then W^.SwapOne;
+{$ENDIF}
   if W^.LeftView^.GetState(sfVisible) then W^.LeftView^.Select;
 end;
 

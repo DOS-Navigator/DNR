@@ -873,9 +873,49 @@ begin
   DisposeMenu(Menu);
 end;
 
+{ The names of a bar that is wider than the screen get shorter, and closer. The letter of a name stays }
+function MenuShown(Menu: PMenu; const Name: String; Room: Integer; var Gap: Integer): String;
+var
+  Most, Sum: Integer;
+  P: PMenuItem;
+
+  function Cut(const S: String): String;
+  var
+    I, N: Integer;
+    In_: Boolean;
+    R: String;
+  begin
+    R := ''; N := 0; In_ := False;
+    for I := 1 to Length(S) do
+      if S[I] = '~' then begin In_ := not In_; R := R + '~' end
+      else if (N < Most) or In_ then begin R := R + S[I]; Inc(N) end;
+    { a letter that had no room has left its two marks }
+    while Pos('~~', R) > 0 do Delete(R, Pos('~~', R), 2);
+    Cut := R;
+  end;
+
+begin
+  { the clock is at the end of it }
+  Dec(Room, 10);
+  Gap := 2; Most := 255;
+  repeat
+    Sum := 0;
+    P := Menu^.Items;
+    while P <> nil do
+    begin
+      if P^.Name <> nil then Inc(Sum, CStrLen(Cut(P^.Name^)) + Gap);
+      P := P^.Next;
+    end;
+    if (Sum <= Room) or (Most <= 2) then Break;
+    if Gap > 1 then begin Gap := 1; Most := 12 end else Dec(Most);
+  until False;
+  MenuShown := Cut(Name);
+end;
+
 procedure TMenuBar.Draw;
 var
-  X, L: Integer;
+  X, L, Gap: Integer;
+  S: String;
   CNormal, CSelect, CNormDisabled, CSelDisabled, Color: Word;
   P: PMenuItem;
   B: TDrawBuffer;
@@ -893,7 +933,8 @@ begin
     begin
       if P^.Name <> nil then
       begin
-        L := CStrLen(P^.Name^);
+        S := MenuShown(Menu, P^.Name^, Size.X, Gap);
+        L := CStrLen(S);
         if X + L < Size.X then
         begin
           if P^.Disabled then
@@ -903,11 +944,11 @@ begin
             if P = Current then
               Color := CSelect else
               Color := CNormal;
-          MoveChar(B[X], ' ', Byte(Color), 1);
-          MoveCStr(B[X + 1], P^.Name^, Color);
-          MoveChar(B[X + L + 1], ' ', Byte(Color), 1);
+          if Gap > 1 then MoveChar(B[X], ' ', Byte(Color), 1);
+          MoveCStr(B[X + Gap - 1], S, Color);
+          MoveChar(B[X + L + Gap - 1], ' ', Byte(Color), 1);
         end;
-        Inc(X, L + 2);
+        Inc(X, L + Gap);
       end;
       P := P^.Next;
     end;
@@ -918,13 +959,14 @@ end;
 procedure TMenuBar.GetItemRect(Item: PMenuItem; var R: TRect);
 var
   P: PMenuItem;
+  Gap: Integer;
 begin
   R.Assign(1, 0, 1, 1);
   P := Menu^.Items;
   while True do
   begin
     R.A.X := R.B.X;
-    if P^.Name <> nil then Inc(R.B.X, CStrLen(P^.Name^)+2);
+    if P^.Name <> nil then Inc(R.B.X, CStrLen(MenuShown(Menu, P^.Name^, Size.X, Gap)) + Gap);
     if P = Item then Exit;
     P := P^.Next;
   end;
@@ -1167,6 +1209,71 @@ begin
   TView.Done;
 end;
 
+{ A line of keys that is wider than the screen gets tighter: 1Help 2User, then shorter words }
+var
+  KeysTight: Boolean;
+  KeysMost, KeysCut, KeysAll: Integer;          { the longest word; how many keys before the last one are left out }
+
+function KeyShown(T: PStatusItem; Skip: Boolean): String;
+var
+  S, K: String;
+  P: Integer;
+begin
+  S := T^.Text^;
+  if Skip then Delete(S, 1, 1);
+  if KeysTight and (S[1] = '~') then
+  begin
+    P := PosChar('~', Copy(S, 2, 255)) + 1;
+    K := Copy(S, 1, P);
+    Delete(S, 1, P);
+    if (K[2] = 'F') and (K[3] in ['0'..'9']) then Delete(K, 2, 1);
+    { 1Help, but Tab Next }
+    if (S <> '') and (S[1] = ' ') and (K[Length(K) - 1] in ['0'..'9']) then Delete(S, 1, 1);
+    P := KeysMost + Byte((S <> '') and (S[1] = ' '));
+    if Length(S) > P then S := Copy(S, 1, P);
+    S := K + S;
+  end;
+  KeyShown := S;
+end;
+
+function KeyThere(T: PStatusItem; FirstChar: Char): Boolean;
+begin
+  KeyThere := (T^.Text <> nil) and ((FirstChar = ' ') and not (T^.Text^[1] in [':','+','-']) or (T^.Text^[1] = FirstChar));
+end;
+
+{ Counts in N, and says whether this key is seen. The last one always is: it is the menu or the way out }
+function KeyNext(T: PStatusItem; FirstChar: Char; var N: Integer): Boolean;
+begin
+  KeyNext := False;
+  if not KeyThere(T, FirstChar) then Exit;
+  Inc(N);
+  KeyNext := (KeysCut = 0) or (N >= KeysAll) or (N < KeysAll - KeysCut);
+end;
+
+procedure FitKeys(Items: PStatusItem; FirstChar: Char; Room: Integer);
+var
+  T: PStatusItem;
+  Sum, N: Integer;
+begin
+  KeysTight := False; KeysMost := 255; KeysCut := 0; KeysAll := 0;
+  T := Items;
+  while T <> nil do begin if KeyThere(T, FirstChar) then Inc(KeysAll); T := T^.Next end;
+  repeat
+    Sum := 0; N := 0;
+    T := Items;
+    while T <> nil do
+    begin
+      if KeyNext(T, FirstChar, N) then Inc(Sum, CStrLen(KeyShown(T, FirstChar <> ' ')) + 2 - Byte(KeysTight));
+      T := T^.Next;
+    end;
+    if Sum <= Room + 1 then Exit;
+    { a word of one or two letters says nothing: then rather fewer keys }
+    if not KeysTight then begin KeysTight := True; KeysMost := 12 end
+    else if KeysMost > 3 then Dec(KeysMost)
+    else Inc(KeysCut);
+  until KeysCut > KeysAll - 2;
+end;
+
 procedure TStatusLine.Draw;
 begin
   DrawSelect(nil);
@@ -1174,6 +1281,7 @@ end;
 
 procedure TStatusLine.DrawSelect(Selected: PStatusItem);
 var
+  N: Integer;
   B: TDrawBuffer;
   T: PStatusItem;
   I, L: Integer;
@@ -1193,12 +1301,13 @@ begin
    if OldKbdState and 4 <> 0 then FirstChar := '+' else
     if OldKbdState and 3 <> 0 then FirstChar := ':' else
       FirstChar := ' ';
+  FitKeys(Items, FirstChar, Size.X);
+  N := 0;
   while T <> nil do
   begin
-    if (T^.Text <> nil) and ((FirstChar = ' ') and not (T^.Text^[1] in [':','+','-'])
-      or (T^.Text^[1] = FirstChar)) then
+    if KeyNext(T, FirstChar, N) then
     begin
-      L := CStrLen(T^.Text^) - Byte(FirstChar <> ' ');
+      L := CStrLen(KeyShown(T, FirstChar <> ' ')) - Byte(KeysTight);
       if I + L < Size.X then
       begin
         if CommandEnabled(T^.Command) then
@@ -1209,7 +1318,7 @@ begin
             Color := CSelDisabled else
             Color := CNormDisabled;
         MoveChar(B[I], ' ', Byte(Color), 1);
-        MoveCStr(B[I + 1], Copy(T^.Text^,1+Byte(FirstChar<>' '), 255), Color);
+        MoveCStr(B[I + 1 - Byte(KeysTight)], KeyShown(T, FirstChar <> ' '), Color);
         MoveChar(B[I + L + 1], ' ', Byte(Color), 1);
       end;
       Inc(I, L + 2);
@@ -1256,6 +1365,7 @@ var
 function ItemMouseIsIn: PStatusItem;
 var
   I,K: Word;
+  N: Integer;
   T: PStatusItem;
   FirstChar: Char;
 begin
@@ -1267,12 +1377,13 @@ begin
    if OldKbdState and 4 <> 0 then FirstChar := '+' else
     if OldKbdState and 3 <> 0 then FirstChar := ':' else
      FirstChar := ' ';
+  FitKeys(Items, FirstChar, Size.X);
+  N := 0;
   while T <> nil do
   begin
-    if (T^.Text <> nil) and ((FirstChar = ' ') and not (T^.Text^[1] in [':','+','-'])
-      or (T^.Text^[1] = FirstChar)) then
+    if KeyNext(T, FirstChar, N) then
     begin
-      K := I + CStrLen(T^.Text^) - Byte(FirstChar <> ' ') + 2;
+      K := I + CStrLen(KeyShown(T, FirstChar <> ' ')) + 2 - Byte(KeysTight);
       if (Mouse.X >= I) and (Mouse.X < K) then
       begin
         ItemMouseIsIn := T;

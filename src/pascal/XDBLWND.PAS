@@ -68,7 +68,7 @@ const
 
 
 implementation
-uses Commands, Advance, DNApp;
+uses Commands, Advance, DNApp, DngLay;
 
 function TXDoubleWindow.GetPalette;
  const S: String[Length(CDoubleWindow)] = CDoubleWindow;
@@ -84,6 +84,10 @@ begin
   inherited SetState(AState, Enable);
   if (AState and sfDragging <> 0) or
     (AState and (sfSelected+sfActive) <> 0) then Separator^.Draw;
+  { the first time it is seen, and after it was read from the desktop file }
+  if Enable and (AState and (sfSelected + sfActive) <> 0) and (Owner <> nil) and (LeftView <> nil) and (RightView <> nil) and
+     not Relaid and ((Wanted(Size.X, Size.Y) <> Laid) or
+     (Third = nil) and not NoThird and MayThird(Size.X, Size.Y)) then LayOut;
   if AState = sfSelected then
   begin
     SetState(sfActive, Enable);
@@ -118,6 +122,7 @@ begin
                kbAltRight,
                     $1A1B,
                     $1B1D: begin HandleCommand(Event); CE := Off; end;
+               kbTab, kbShiftTab: if Hid <> nil then begin SwapOne; ClearEvent(Event); Exit end;
               end;
    evBroadcast: case Event.Command of
                   cmLookForPanels,
