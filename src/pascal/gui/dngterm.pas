@@ -1621,8 +1621,8 @@ begin
   Running := False;
   if Pid > 0 then
   begin
-    fpKill(-Pid, SIGHUP);
-    fpKill(-Pid, SIGCONT);
+    SignalAll(Pid, SIGHUP);
+    SignalAll(Pid, SIGCONT);
   end;
   if Fd > 0 then fpClose(Fd);
   Fd := -1;
@@ -1631,7 +1631,7 @@ begin
     { one that does not listen is ended }
     for I := 1 to 40 do
       if fpWaitPid(Pid, St, WNOHANG) = 0 then Sleep(5) else begin Pid := 0; Break end;
-    if Pid > 0 then begin fpKill(-Pid, SIGKILL); fpWaitPid(Pid, St, 0) end;
+    if Pid > 0 then begin SignalAll(Pid, SIGKILL); fpWaitPid(Pid, St, 0) end;
   end;
   Pid := 0;
   Rest := '';

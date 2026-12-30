@@ -836,7 +836,7 @@ end;
 
 procedure TProc.Kill_;
 begin
-  if Running then fpKill(-Pid, SIGTERM);
+  if Running then SignalAll(Pid, SIGTERM);
 end;
 {$ENDIF}
 
@@ -882,8 +882,22 @@ begin
 end;
 
 destructor TProc.Destroy;
+{$IFDEF UNIX}
+var
+  T0: QWord;
+{$ENDIF}
 begin
-  if Running then begin Kill_; Wait end;
+  if Running then
+  begin
+    Kill_;
+{$IFDEF UNIX}
+    { one that does not listen is ended }
+    T0 := NowMs;
+    while not Done and (NowMs - T0 < 2000) do SysUtils.Sleep(2);
+    if Running then SignalAll(Pid, SIGKILL);
+{$ENDIF}
+    Wait;
+  end;
   inherited Destroy;
 end;
 

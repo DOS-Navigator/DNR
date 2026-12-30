@@ -102,6 +102,10 @@ function  RunDir: AnsiString;
 function  ConfigDir: AnsiString;
 function  OpenWithSystem(const P: AnsiString): Boolean;
 function  NowMs: QWord;
+{$IFDEF UNIX}
+{ Sends a signal to a program that dn started and to all that it started }
+procedure SignalAll(Pid, Sig: LongInt);
+{$ENDIF}
 function  LocalOf(Unix: Int64): TDateTime;       { seconds since 1970 as a local time; 0 when it cannot be }
 
 function  LowerU(const S: AnsiString): AnsiString;
@@ -1031,6 +1035,14 @@ begin
   LastMs := Result;
 end;
 
+procedure SignalAll(Pid, Sig: LongInt);
+begin
+  if Pid <= 1 then Exit;
+  { the group is there only when the new process has made it, which takes a moment after the fork.
+    A signal that came too early was lost, and dn waited for an end that never came }
+  if fpKill(-Pid, Sig) <> 0 then fpKill(Pid, Sig);
+end;
+
 function TShellRun.Start(const Cmd, Dir: AnsiString): Boolean;
 var
   P: TFilDes;
@@ -1089,7 +1101,7 @@ end;
 
 procedure TShellRun.Kill_;
 begin
-  if Running then fpKill(-Pid, SIGTERM);     { the whole process group }
+  if Running then SignalAll(Pid, SIGTERM);
 end;
 {$ENDIF}
 
