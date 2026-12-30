@@ -631,13 +631,29 @@ begin
   end;
 end;
 
-{ Descriptions go with their files; Which: only of these (when they were shown) }
+{ Descriptions go with their files; Which: only of these (when they were shown).
+  One that cannot be written at its new place stays at the old one, and the errors of the job say so }
 procedure CarryNotes(J: TJob; Which: PCollection);
 var
   I: Integer;
-  A, B, Src, Dst, Note, Nm: AnsiString;
+  A, B, Src, Dst, Note, Nm, Told: AnsiString;
   T: RawByteString;
+
+  { Once for each file with descriptions, however many files were on their way }
+  procedure Stays;
+  var
+    Why: AnsiString;
+  begin
+    Why := LastErr;
+    if (Why <> '') and (Why[Length(Why)] <> '.') then Why := Why + '.';
+    if Pos(#0 + B + #0, Told) > 0 then Exit;
+    Told := Told + #0 + B + #0;
+    SetLength(J.Errors, Length(J.Errors) + 1);
+    J.Errors[High(J.Errors)] := B + ': ' + Why + ' ' + FromDos(Tr('The description was left behind.', 'Описание не перенесено.'));
+  end;
+
 begin
+  Told := '';
   for I := 0 to High(J.Sources) do
   begin
     if (J.Ends[I] = '') or not J.Fine(J.Sources[I]) then Continue;
@@ -652,11 +668,11 @@ begin
     Dst := '';
     if SameName(A, B) then begin if J.Kind = jkMove then Dst := Src else Dst := T end
     else if Exists(B) then
-      if LoadBytes(B, 4 * 1024 * 1024, T) then Dst := T else Continue;
+      if LoadBytes(B, 4 * 1024 * 1024, T) then Dst := T else begin Stays; Continue end;
     Nm := NameOf(J.Ends[I]);
     TakeNote(Dst, Nm);
     AddNote(Dst, Nm, Note);
-    SaveBytes(B, Dst);
+    if not SaveBytes(B, Dst) then begin Stays; Continue end;
     if (J.Kind = jkMove) and not SameName(A, B) and (FMSetup.Options and fmoPreserveDesc = 0) then
       if Trim(Src) = '' then RemoveFile(A) else SaveBytes(A, Src);
   end;

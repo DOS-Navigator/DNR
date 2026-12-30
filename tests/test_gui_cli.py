@@ -2404,6 +2404,37 @@ class TuiFiles(Tui):
         self.assertIn(moved, s.file(self.o / "descript.ion", lambda b: moved in b))
         self.assertEqual(s.file(self.t / "descript.ion", lambda b: b.strip() == b"b.txt Second").strip(), b"b.txt Second")
 
+    def test_a_description_that_cannot_follow(self):
+        """It stays where it is, and dn says so"""
+        if not WIN and os.geteuid() == 0:
+            self.skipTest("root may write everywhere")
+        self.put("b.txt", "c.txt")
+        here, there = b"b.txt Second" + os.linesep.encode(), b"z.txt Third" + os.linesep.encode()
+        (self.t / "descript.ion").write_bytes(here)
+        (self.o / "descript.ion").write_bytes(there)
+        # Windows replaces no read-only file; elsewhere it is one that cannot be read
+        os.chmod(self.o / "descript.ion", 0o444 if WIN else 0)
+        self.addCleanup(lambda: (self.o / "descript.ion").exists() and os.chmod(self.o / "descript.ion", 0o666))
+        s = self.open_()
+        s.send(HOME + DOWN * 2 + F6)
+        s.until("Rename or move file b.txt")
+        s.send("\r")
+        s.until("Not everything went well")
+        s.until(lambda: s.shows("descript.ion", "behind."))
+        s.send("\r")
+        s.until(lambda: not s.shows("Not everything went well"))
+        self.assertEqual(((self.o / "b.txt").read_text(), (self.t / "b.txt").exists()), ("b.txt", False), "the file itself was to move")
+        os.chmod(self.o / "descript.ion", 0o666)
+        self.assertEqual(((self.t / "descript.ion").read_bytes(), (self.o / "descript.ion").read_bytes()), (here, there))
+        # one without a description is moved without a word
+        os.chmod(self.o / "descript.ion", 0o444 if WIN else 0)
+        s.send(HOME + DOWN * 2 + F6)
+        s.until("Rename or move file c.txt")
+        s.send("\r")
+        s.until(lambda: (self.o / "c.txt").exists())
+        s.drain(0.6)
+        self.assertFalse(s.shows("Not everything went well"))
+
     def test_descriptions_seen_and_changed(self):
         self.put(self.LONG, self.ARAB, "b.txt")
         (self.t / "descript.ion").write_text('"%s" Harbour at noon\n%s Third\nb.txt Second\n' % (self.LONG, '"%s"' % self.ARAB), encoding="utf-8")
