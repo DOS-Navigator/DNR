@@ -23,6 +23,8 @@ end;
 procedure TApp.CodeNew;
 begin
   CdPicks := nil; CdAsked := False; CdPicking := False;
+  { a server that knows it gets it anew }
+  if (Lsp <> nil) and (Doc <> nil) then if Lsp.Find(Doc.Path) <> nil then Lsp.Find(Doc.Path).Rev := -1;
   if (Doc = nil) or not MayBeCode(Doc) then begin FreeAndNil(CdDoc); Exit end;
   if CdDoc = nil then CdDoc := TCode.Create(NameOf(Doc.Path)) else CdDoc.Reset(NameOf(Doc.Path));
 end;

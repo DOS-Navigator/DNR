@@ -140,7 +140,7 @@ assisted by councils and ideas, as well as all who did not obstruct.
   F7    {Mkdir      :MkDir}{Format      :Format}{UU Encode     :UUEncode}{Find file     :FileFind}
   F8    {Delete     :DeleteFiles}{Single Del  :_}{UU Decode     :UUDecode}{Cmd history   :CmdHistory}
   F9    {Next Wnd   :WindowsFeature}{Prev Wnd    :WindowsFeature}{Print         :PrintManager}{Game          :Game}
-  F10   {Main Menu  :MainMenu}{Ega Lines   :_}{VideoMode 1   :_}{VideoMode 2   :_}
+  F10   {Main Menu  :MainMenu}{Ega Lines   :_}{My commands   :Own}{VideoMode 2   :_}
   F11              {Sprdsheet   :SpreadSheet}{Music         :Music}{Your day      :Day}
 
 
@@ -1858,6 +1858,8 @@ and second the name of a file-list of files marked in this panel.
 
   and {Example of User Menu:MenuExample}.
 
+ With a few lines of Lua a command can do more: {My commands:Own}.
+
 .topic LUserMenu
 .title Local User Menu
 
@@ -3258,6 +3260,111 @@ scripts.
 DN.HGL is used for the languages that dn does not know, see
 {Editor Highlight:EditorHilite}.
 
+ To complete words, see problems and rename things dn works with
+{Language servers:Lsp}.
+
+.topic Lsp=48100
+.title Language servers
+
+ A language server is a program that knows one language well, such as
+rust-analyzer, gopls, clangd or pylsp. dn has none in it. When one
+that you have installed fits the file, dn says so below the text.
+
+ F12 then asks whether to start it for this project. It reads the
+project, and may run programs that belong to it, so start it only for
+projects that you trust. dn remembers the answer for each project.
+
+  Ctrl-Space   Complete the word. Words also appear while you type:
+               Tab takes the chosen one, Esc closes them. Alt-/ does
+               the same where Ctrl-Space means something else
+  Alt-F12      What is this? Up and Down read on
+  F12          Go to where the name is defined
+  Alt-Left     Back to where you were
+  Shift-F12    Where the name is used
+  Alt-F8       Next problem. Errors are red in the text, warnings
+               yellow. Below the text is what is wrong in this line
+  Alt-Enter    Mend or improve this
+  Shift-F6     Rename it in the whole project. dn first says how many
+               places that changes
+
+ The menu Code has all of it, and also finds a name in the project,
+lays out the text, and stops the server for this project.
+
+ The file lsp.ini beside the other settings can name a server that dn
+does not know, or switch one off:
+
+  [servers]
+  lua zig = my-server --stdio
+  py = off
+
+ dn starts servers only from the folders of PATH and the usual places
+for them, and never from the project itself.
+
+.topic Own=48101
+.title My commands
+
+ Alt-F10 shows commands of your own, those that make sense for the
+panel or for the text in the editor. Each is a file with a few lines
+of Lua in the folder `commands' beside the settings.
+
+  Enter        Run it. Esc stops one that takes long
+  F4           Change it
+  Ins          Make a new one, with an example in it
+  F8           Delete it. The file goes to the trash
+
+ The first lines of the file say what it is:
+
+  -- name: Number the lines
+  -- about: Puts a number before each line
+  -- key: ctrl+alt+n
+  -- for: text
+
+ The key works when dn does not use it itself. `for' is text for the
+editor; files; folder; or endings such as jpg png.
+
+ What is on the screen
+
+  dn.files            The marked files, or the one at the cursor
+  dn.file             The one at the cursor
+  dn.folder, dn.other The folders of this and the other panel
+  dn.text             In the editor: the whole text
+  dn.chosen           In the editor: the marked part, or nil
+  dn.edited           In the editor: the path of the file
+
+ Questions. The answer is nil when Esc was pressed
+
+  dn.ask(title, text)      A line of text
+  dn.choose(title, list)   One of a list, and its number
+  dn.confirm(text)         true or false
+
+ What dn does when the command has ended
+
+  dn.say(text)             A line
+  dn.show(text, title)     A page of text. print does the same
+  dn.open(path, line)      Open a file, to edit it when there is
+                           a line
+  dn.go(path)              The panel goes there
+  dn.replace(text)         Instead of the marked part, or of the
+                           whole text
+  dn.insert(text)          At the cursor
+
+ Files and programs
+
+  dn.read(path), dn.write(path, text)
+  dn.list(folder)          Each has name, path, ext, folder, size
+                           and time
+  dn.info(path)            The same for one of them, or nil
+  dn.exists(path), dn.mkdir(path), dn.join(folder, name)
+  dn.copy(from, to, over), dn.move(from, to, over)
+                           over: true replaces what is there
+  dn.trash(path)
+  dn.run(program, ...)     Its ok, code, out and err
+  dn.progress(text, part, whole)
+
+ The rest of Lua 5.5 is there too. A command may do all that you may
+do yourself, so read one that you got from somebody else before you
+run it.
+
 .topic RenameMany=48092
 .title Many names at once
 
@@ -3408,6 +3515,66 @@ that was scanned is a picture, and its words are not read.
 
  Letters are looked for on the server of your accounts in dn, when
 dn knows the password. Your day needs no folder: it is always found.
+
+.topic Git=48096, GitLog=48098, GitRefs=48099
+.title Git
+
+ Ctrl-F8 shows the repository that the folder of the panel is in.
+Nothing has to be installed. At the left are the rows, at the right
+is what the row under the cursor is about: Right and Left go there
+and back, Tab goes from the changes to the history and the branches.
+
+  Space        Changes: put a file into the next commit, or take it
+               out. At the right: only this one difference
+  Ctrl-A       All of them
+  F2           Commit. With no file chosen, all changed ones go in
+  Enter        Changes, and a file of a commit: compare both versions
+               History: look at it. Branches: switch to it
+  F3, F4       View and edit the file
+  F5, F6       Pull from the server, push to it
+  Shift-F5     Only fetch
+  F7           Find in the history; there you can just type
+  F8           Discard the changes, or delete the branch
+  Ctrl-Z       Bring back what was discarded
+  Ctrl-N       A new branch, Ctrl-T - a tag for this commit
+  Ctrl-H       The history of this file
+  Ctrl-B       Who wrote each line
+  Ctrl-L       The history of all branches together
+  F9           All that can be done here: merge, put changes away,
+               take a commit back and more
+  Esc          Back; close
+
+ After a merge, files with a conflict stand at the top. Edit them,
+or take one of the two versions with F9, then press Space on them,
+and F2 ends the merge.
+
+ For servers dn uses the keys and the agent of ssh. It asks for a
+name and a password or token when the server wants one, and gives
+them to the program git to keep, when that is installed.
+
+ Utilities - Copy a repository from a server makes a new folder in
+the panel with it.
+
+.topic Diff=48097
+.title Compare files
+
+ Ctrl-F7 shows two files side by side: the two that are marked, or
+the one under the cursor and the file with the same name in the
+other panel, or else the one under the cursor there. The letters
+that differ in a line are marked.
+
+  Space        The next difference; Backspace - the previous one
+  Tab          The other side
+  F5           Copy this difference from this side to the other one
+  Alt-Left     Copy it to the left, Alt-Right - to the right
+  Ctrl-Z       Undo
+  F2           Save
+  F4           Edit the file of this side
+  F9           Only the differences, or everything
+  Shift-F9     Do not count spaces
+  Ctrl-C       Copy the lines to the clipboard
+  Ctrl-R       Read both files again
+  Esc          Close
 
 .topic Music=48089
 .title Music

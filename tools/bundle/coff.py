@@ -334,19 +334,21 @@ def table(used, machine):
 def build(out, roots, objects, libs, assemble):
     """Writes the library. assemble(source, object) runs the assembler."""
     order, used = collect(roots, objects, libs)
-    seen, files = {}, []
+    seen, files, twice = {}, [], []
     for k, obj in enumerate(order):
         obj.drop_debug()
         for s, (_, sect) in list(obj.defined.items()):
             if s in seen:
                 if not obj.comdat(sect) and s not in obj.was_weak:
-                    raise SystemExit(f"{s.decode()} is in {seen[s]} and in {obj.name}")
+                    twice.append(f"{s.decode()} is in {seen[s]} and in {obj.name}")
                 obj.forget(s)
             else:
                 seen[s] = obj.name
         obj.no_comdat()
         obj.own_names()
         files.append((f"m{k}.o", bytes(obj.data), [brief(s) for s in obj.defined]))
+    if twice:
+        raise SystemExit("\n".join(twice[:40]))
     source, imports = out.with_suffix(".s"), out.with_suffix(".o")
     source.write_text(table(used, order[0].machine))
     assemble(source, imports)

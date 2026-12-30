@@ -22,7 +22,7 @@ procedure PrintCommandHelp;
 implementation
 
 uses
-  SysUtils, Advance, TagMeta, dngfs, dngapp, dngcmd, dngtheme, dngfont, dngtool, dngpdf, dngmail, dngspot
+  SysUtils, Advance, TagMeta, dngfs, dngapp, dngcmd, dngtheme, dngfont, dngtool, dngpdf, dngmail, dngspot, dngdiff
 {$IFDEF MSWINDOWS}, Windows{$ENDIF};
 
 procedure PrintCommandHelp;
@@ -156,7 +156,8 @@ begin
     else if S = '--selftest' then
     begin
       Code := CheckCmds + CheckThemes;
-      if Code = 0 then WriteLn('commands and themes: ok');
+      if DiffSelfTest <> '' then begin WriteLn('comparing: ', DiffSelfTest); Inc(Code) end;
+      if Code = 0 then WriteLn('commands, themes and comparing: ok');
       Halt(Ord(Code > 0));
     end
     else if S = '--gui' then Gui := True

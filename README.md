@@ -8,7 +8,7 @@
 
 DNR compiles directly from pure portable Free Pascal into **standalone monolithic single-binary executables** for modern operating systems and CPU architectures — with **zero proprietary tools, zero external runtime libraries (no ncurses, no libc requirement on Linux), zero NASM, and zero external `.DLG`/`.LNG`/`.HLP` files required at runtime**.
 
-One file is two programs: `dn` is the classic terminal interface and `dn --gui` opens a window. File search, tags, metadata, web pages, mail, PDF documents and Office files are built in, so nothing has to be installed beside it.
+One file is two programs: `dn` is the classic terminal interface and `dn --gui` opens a window. Search, tags, metadata, web pages, mail, a calendar, PDF documents, Office files, archives, SFTP and Git are built in, so nothing has to be installed beside it.
 
 ![The graphical interface, Night Watch theme](docs/images/gui-night-watch.png)
 
@@ -29,7 +29,9 @@ One file is two programs: `dn` is the classic terminal interface and `dn --gui` 
 - **PDF documents** in both interfaces: read them, and join, move, turn, delete and copy out pages, with PDFium built in, see [below](#pdf-documents).
 - **Word, Excel and PowerPoint files** in both interfaces, new and old formats, without Office, see [below](#word-excel-and-powerpoint).
 - **Pictures** in both interfaces: look at them, cut, resize, turn and correct them, also in a terminal, see [below](#pictures).
-- **An editor for programs** in both interfaces: it knows about 40 languages, lists what a file defines, and chooses or comments whole pieces, see [below](#programs).
+- **An editor for programs** in both interfaces: it knows about 40 languages, lists what a file defines, and chooses or comments whole pieces, and works with the language servers you have, see [below](#programs).
+- **Git and comparing files** in both interfaces: changes, commits, history, branches and servers, without Git being installed, see [below](#git-and-comparing-files).
+- **Commands of your own** in both interfaces, a few lines of Lua each, see [below](#commands-of-your-own).
 - **Music** in both interfaces: it plays the songs of a folder, one after the other without a gap, and goes on while you work, see [below](#music).
 - **Cross-Platform & Architecture-Agnostic (`src/pascal/DNPLAT.PAS`)**:
   - **Windows** (`x86_64` / `i386` / `aarch64`): native Win32/Win64 Console API (`WriteConsoleOutputW` with Unicode CP437/CP866 glyph rendering, `ReadConsoleInputA` keyboard + mouse + wheel + resize, 64-bit `GetDiskFreeSpaceExA`, Win32 clipboard).
@@ -405,12 +407,88 @@ Word and PowerPoint files become pages and have the keys of [PDF documents](#pdf
 | Back to the smaller piece | Alt+Down |
 | Make the chosen lines a comment, and back | Ctrl+/ |
 
+**Language servers.** When a server for the language is installed, such as rust-analyzer, gopls, clangd or typescript-language-server, `dn` offers it. It asks once for each project before it starts one, because a server reads the project and may run programs that belong to it.
+
+![Words to complete, and what is wrong](docs/images/gui-code.png)
+
+| | Key |
+| :--- | :--- |
+| Complete the word. Words also appear while you type; Tab takes one | Ctrl+Space or Alt+/ |
+| What is this? | Alt+F12 |
+| Go to where it is defined, and back | F12, Alt+Left |
+| Where it is used | Shift+F12 |
+| The next problem | Alt+F8 |
+| Mend or improve this | Alt+Enter |
+| Rename it in the whole project | Shift+F6 |
+| Lay out the text | Alt+Shift+F in the window, menu Code in the terminal |
+| All of it, and starting or stopping the server | F9 in the window, menu Code in the terminal |
+
+`lsp.ini` in the folder with the settings names a server that `dn` does not know, or switches one off:
+
+```ini
+[servers]
+lua zig = my-server --stdio
+py = off
+```
+
 - The name of a file says what language it is, or its first line in a script without a name ending.
 - Code inside a Markdown or HTML file, and scripts and styles in a page, have the colours of their own language.
 - Saving changes only the lines that you changed. The others stay as they were to the last byte, with their tabs, line ends and blanks, and a script that can be run stays one.
 - A text of more than 6 MB is shown without this. Typing never waits for the colours.
 - Perl, Scala and Haskell are not among the languages. The window still colours a few others, such as Perl, in a simple way.
 - The editor in the terminal holds lines of 254 letters and up to 25,000 of them. It asks before it breaks a longer line that you changed, and does not open a longer file.
+
+### Git and comparing files
+
+![The history of a repository and what a commit changed](docs/images/gui-git.png)
+
+**Ctrl+F8** opens the repository that the folder of the panel is in, and **Ctrl+F7** compares two files: the two that are marked, or the one under the cursor with the one of the same name in the other panel. Git is built in with [libgit2](https://libgit2.org) and does not have to be installed.
+
+| In the repository | Key | Between two files | Key |
+| :--- | :--- | :--- | :--- |
+| Changes, history, branches | Tab | The next difference, the one before | Space, Backspace |
+| The lines beside the list, and back | Right, Left | Copy this difference to the other side | F5 |
+| Put into the next commit, or take out | Space | Copy it to the left, to the right | Alt+Left, Alt+Right |
+| Commit | F2 | Undo, save | Ctrl+Z, F2 |
+| Compare, look at a commit, switch to a branch | Enter | Edit this file | F4 |
+| Pull, push, only fetch | F5, F6, Shift+F5 | Only the differences, or everything | F9 |
+| Find in the history | F7 | Do not count spaces | Shift+F9 |
+| Discard, and bring back what was discarded | F8, Ctrl+Z | | |
+| New branch, tag | Ctrl+N, Ctrl+T | | |
+| History of this file, who wrote each line | Ctrl+H, Ctrl+B | | |
+| Everything else: merge, revert, put changes away | F9 | | |
+
+- Single differences of a file go into a commit too: go to the lines with Right and press Space on them.
+- After a merge the files with conflicts stand at the top. Edit them, or take one of the two versions with F9; F2 ends the merge.
+- Servers are reached with https and SSH. `dn` uses your SSH keys and agent, or asks for a name and a password or token, and gives those to `git` to keep when that is installed.
+- **Ctrl+Shift+F8** shows the history of the file under the cursor. In the terminal interface it is in the menu Utilities, where a repository can also be copied from a server.
+- Hooks of the repository, signed commits and large files (LFS) are done by the program `git` where it is installed; without it `dn` says so and changes nothing. Rebasing and submodules are left to `git` altogether.
+
+### Commands of your own
+
+![The commands that fit a text](docs/images/gui-mine.png)
+
+**Alt+F10** shows commands that you wrote yourself, in the panels and in the editor. Each is a file with a few lines of [Lua](https://www.lua.org) in the folder `commands` beside the settings. **Ins** makes a new one with an example in it, **F4** changes one, **F8** deletes it and **F1** lists everything a command can do.
+
+```lua
+-- name: Number the lines
+-- about: Puts a number before each line
+-- key: ctrl+alt+n
+-- for: text
+
+local n = 0
+dn.replace(((dn.chosen or dn.text):gsub("[^\n]+", function(line)
+  n = n + 1
+  return n .. ". " .. line
+end)))
+```
+
+A command gets the marked files and the folders of both panels, or the text of the editor. It can ask for a line, let you choose from a list, read, write, copy and move files, run other programs, and then tell `dn` what to show, to open or to put into the text. A mistake names its line, and `dn` leads you there.
+
+- `for` says where it makes sense: `text` for the editor, `files`, `folder`, or endings such as `jpg png`.
+- The key works where `dn` does not use it itself. Ctrl+Alt with a letter is always free.
+- Commands run beside `dn`, so one that hangs does not stop it. **Esc** ends it.
+- A command may do everything that you may do yourself. Read one that you got from somebody else before you run it.
 
 ---
 
@@ -423,7 +501,7 @@ python3 tests/test_gui_cli.py dist/dn-linux-x86_64       # behaviour, needs no d
 python3 tests/test_gui_window.py dist/dn-linux-x86_64    # a real window
 ```
 
-They also drive the terminal interface in a pseudo-terminal, which on Windows needs `pywinpty`. Tests of searching, tags, metadata, web pages, mail, PDF documents, Office files, pictures, music and programs are skipped when `dn` was built without those programs. The mail tests use servers on your own computer, need `openssl` for a certificate, and run against a real IMAP server where Dovecot is installed. The music tests write what is heard to a file and compare it, and play to a PulseAudio server without loudspeakers where `pulseaudio` is installed.
+They also drive the terminal interface in a pseudo-terminal, which on Windows needs `pywinpty`. Tests of searching, tags, metadata, web pages, mail, PDF documents, Office files, pictures, music, programs, Git and your own commands are skipped when `dn` was built without those programs. The mail tests use servers on your own computer, need `openssl` for a certificate, and run against a real IMAP server where Dovecot is installed. The music tests write what is heard to a file and compare it, and play to a PulseAudio server without loudspeakers where `pulseaudio` is installed.
 
 The TUI is verified headlessly in real pseudo-terminals using [`tools/surfaces/dn_surface.py`](tools/surfaces/dn_surface.py) (powered by `surfacekit.py`):
 

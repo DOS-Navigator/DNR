@@ -436,6 +436,8 @@ begin
       Send(#27 + C);
       Exit;
     end;
+    C := PlatCtrlAlt(E.KeyCode);
+    if C in ['A'..'Z'] then begin Send(#27 + Chr(Ord(C) - 64)); Exit end;
     if E.KeyCode = kbShiftIns then begin Paste; Exit end;
     K := KeyOf(E, M, Ch);
   end;

@@ -19,7 +19,7 @@ unit CodeView;
 
 interface
 
-uses Objects, SBlocks;
+uses Objects, SBlocks, TagMeta;
 
 type
   { how each kind of text looks, see TTok in dngtext.pas }
@@ -47,12 +47,20 @@ function  CodeLess(H: Pointer; var X0, Y0, X1, Y1: LongInt): Boolean;
 function  CodeComment(H: Pointer; Old, New_: PCollection): Boolean;
 { Whenever dn has nothing to do }
 procedure CodeIdle;
+{ A list where typing a part of a name leaves the rows that have it. The chosen row, or -1 }
+function  PickRow(const Title, Go, Hint: ShortString; Wide: Integer; const Names, Rows: TShorts; Now_: Integer; Help: Word): Integer;
+{ The same with several buttons. Cmd: what was chosen, tcFirst..tcLast, or cmCancel; the first button is Enter }
+type
+  TPickBtn = record Text: ShortString; Key, Cmd: Word end;
+function  PickBtn(const Text: ShortString; Key, Cmd: Word): TPickBtn;
+function  PickMore(const Title, Hint: ShortString; Wide: Integer; const Names, Rows: TShorts; Now_: Integer; Help: Word;
+                   const Btns: array of TPickBtn; out Cmd: Word): Integer;
 
 implementation
 
 uses
   { the views come last: both worlds have a TEvent and a TRect }
-  SysUtils, dngfs, dngtext, dngpdf, dngcode, Advance, Drivers, Views, Dialogs, DnApp, DnHelp, Commands, TagMeta;
+  SysUtils, dngfs, dngtext, dngpdf, dngcode, Advance, Drivers, Views, Dialogs, DnApp, DnHelp, Commands;
 
 type
   PString = Objects.PString;             { SysUtils has another one }
@@ -78,6 +86,7 @@ type
     Names, Rows: TShorts;
     Which: array of Integer;             { the row in the list is this one of Rows }
     Typed: ShortString;
+    Btns: array of TPickBtn;
     procedure Show_(At: Integer);
     procedure Go_(Rows_: Integer);
     procedure HandleEvent(var Event: TEvent); virtual;
@@ -289,8 +298,13 @@ begin
 end;
 
 procedure TCodeDlg.HandleEvent(var Event: TEvent);
+var
+  I: Integer;
 begin
   if Event.What = evKeyDown then
+  begin
+    for I := 0 to High(Btns) do
+      if (Btns[I].Key <> 0) and (Btns[I].Key = Event.KeyCode) then begin EndModal(Btns[I].Cmd); ClearEvent(Event); Exit end;
     case Event.KeyCode of
       kbUp, kbDown, kbPgUp, kbPgDn:
         { the line for the name keeps the cursor, and these keys mean the list all the same }
@@ -312,6 +326,7 @@ begin
         end;
       kbAltF1: begin EndModal(cmCancel); ClearEvent(Event) end;
     end;
+  end;
   inherited HandleEvent(Event);
   if Line^.Data^ <> Typed then begin Typed := Line^.Data^; Show_(-1) end;
 end;
@@ -332,11 +347,59 @@ begin
   if I > 0 then Result := Copy(P^, I, Length(Name));
 end;
 
+function Min_(A, B: Integer): Integer;
+begin
+  if A < B then Min_ := A else Min_ := B;
+end;
+
+function PickRow(const Title, Go, Hint: ShortString; Wide: Integer; const Names, Rows: TShorts; Now_: Integer; Help: Word): Integer;
+var
+  Cmd: Word;
+begin
+  Result := PickMore(Title, Hint, Wide, Names, Rows, Now_, Help, [PickBtn(Go, 0, tcGoto)], Cmd);
+  if Cmd <> tcGoto then Result := -1;
+end;
+
+function PickBtn(const Text: ShortString; Key, Cmd: Word): TPickBtn;
+begin
+  Result.Text := Text; Result.Key := Key; Result.Cmd := Cmd;
+end;
+
+function PickMore(const Title, Hint: ShortString; Wide: Integer; const Names, Rows: TShorts; Now_: Integer; Help: Word;
+                  const Btns: array of TPickBtn; out Cmd: Word): Integer;
+var
+  W: PCodeDlg;
+  Hi_, I: Integer;
+begin
+  Result := -1;
+  Hi_ := Length(Rows) + 9;
+  if Hi_ < 14 then Hi_ := 14;
+  W := New(PCodeDlg, Init(Title, Min_(Wide, Desktop^.Size.X - 2), Min_(Hi_, Desktop^.Size.Y - 2), Tr('~N~ame', '~И~мя'), Hint));
+  W^.Enter_ := tcGoto;
+  W^.HelpCtx := Help;
+  SetLength(W^.Btns, Length(Btns));
+  for I := 0 to High(Btns) do
+  begin
+    W^.Btns[I] := Btns[I];
+    if I = 0 then W^.Button(Btns[I].Text, Btns[I].Cmd, bfDefault) else W^.Button(Btns[I].Text, Btns[I].Cmd, bfNormal);
+  end;
+  W^.Button(Tr('Close', 'Закрыть'), cmCancel, bfNormal);
+  W^.Names := Names; W^.Rows := Rows;
+  W^.Typed := '';
+  W^.Show_(Now_);
+  W^.Line^.Select;
+  Cmd := Desktop^.ExecView(W);
+  if Cmd <> cmCancel then
+    if (W^.List^.Focused >= 0) and (W^.List^.Focused < W^.List^.Range) then Result := W^.Which[W^.List^.Focused];
+  W^.List^.Rows := nil; W^.Rows := nil; W^.Names := nil; W^.Which := nil; W^.Btns := nil;
+  Dispose(W, Done);
+end;
+
 function CodeChoose(H: Pointer; Lines: PCollector; At: LongInt): LongInt;
 var
   T: TText absolute H;
-  W: PCodeDlg;
-  I, Hi_, Now_, Wide: Integer;
+  Names, Rows: TShorts;
+  I, Now_, Wide: Integer;
   S, E: ShortString;
 begin
   Result := -1;
@@ -353,23 +416,15 @@ begin
     end;
   end;
   if T.Code.List = nil then begin Fail_(Tr('Nothing is defined in this file', 'В этом файле ничего не определено')); Exit end;
-  Hi_ := Length(T.Code.List) + 9;
-  if Hi_ < 14 then Hi_ := 14;
-  if Hi_ > Desktop^.Size.Y - 2 then Hi_ := Desktop^.Size.Y - 2;
-  Wide := 72;
-  if Wide > Desktop^.Size.X - 2 then Wide := Desktop^.Size.X - 2;
-  W := New(PCodeDlg, Init(Tr(' Definitions ', ' Определения '), Wide, Hi_, Tr('~N~ame', '~И~мя'), Tr('Type a part of a name. Enter goes there', 'Введите часть имени. Enter - перейти')));
-  W^.Enter_ := tcGoto;
-  W^.HelpCtx := hcPrograms;
-  W^.Button(Tr('~G~o', '~П~ерейти'), tcGoto, bfDefault);
-  W^.Button(Tr('Close', 'Закрыть'), cmCancel, bfNormal);
+  Wide := Min_(72, Desktop^.Size.X - 2);
   Now_ := 0;
-  SetLength(W^.Rows, Length(T.Code.List));
-  SetLength(W^.Names, Length(T.Code.List));
+  Rows := nil; Names := nil;
+  SetLength(Rows, Length(T.Code.List));
+  SetLength(Names, Length(T.Code.List));
   for I := 0 to High(T.Code.List) do
     with T.Code.List[I] do
     begin
-      if Line < Lines^.Count then W^.Names[I] := NameIn(Lines^.At(Line), Name) else W^.Names[I] := Name;
+      if Line < Lines^.Count then Names[I] := NameIn(Lines^.At(Line), Name) else Names[I] := Name;
       E := KindName(Kind);
       while Length(E) < 11 do E := E + ' ';
       S := Num(Line + 1);
@@ -377,21 +432,13 @@ begin
       E := E + S;
       S := '';
       while (Length(S) < Depth * 2) and (Length(S) < 16) do S := S + ' ';
-      S := S + Cut(W^.Names[I], Wide - 9 - Length(E) - Length(S));
+      S := S + Cut(Names[I], Wide - 9 - Length(E) - Length(S));
       while Length(S) + Length(E) < Wide - 8 do S := S + ' ';
-      W^.Rows[I] := S + E;
+      Rows[I] := S + E;
       if Line <= At then Now_ := I;
     end;
-  W^.Typed := '';
-  W^.Show_(Now_);
-  W^.Line^.Select;
-  if Desktop^.ExecView(W) = tcGoto then
-  begin
-    I := W^.List^.Focused;
-    if (I >= 0) and (I < W^.List^.Range) then Result := T.Code.List[W^.Which[I]].Line;
-  end;
-  W^.List^.Rows := nil; W^.Rows := nil; W^.Names := nil; W^.Which := nil;
-  Dispose(W, Done);
+  I := PickRow(Tr(' Definitions ', ' Определения '), Tr('~G~o', '~П~ерейти'), Tr('Type a part of a name. Enter goes there', 'Введите часть имени. Enter - перейти'), Wide, Names, Rows, Now_, hcPrograms);
+  if I >= 0 then Result := T.Code.List[I].Line;
 end;
 
 { ---- pieces and comments ---- }

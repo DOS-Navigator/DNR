@@ -55,6 +55,12 @@ const
   hcPlaces               = 48093;
 hcDay                  = 48094;
 hcSeek                 = 48095;
+hcGit                  = 48096;
+hcDiff                 = 48097;
+hcGitLog               = 48098;
+hcGitRefs              = 48099;
+   hcLsp                  = 48100;
+   hcOwn                  = 48101;
   hcDBSearch             = 16574;
   hcDBView               = 48048;
   hcDeleteFiles          = 25;

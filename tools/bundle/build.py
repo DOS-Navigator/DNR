@@ -264,7 +264,9 @@ def cargo(name, t, src, what, zigexe, *options, flags="", result=None):
     env = dict(os.environ, **{var + "_LINKER": str(cc), "CC_" + low: str(cc), "AR_" + low: str(ar),
                               "CARGO_TARGET_DIR": str(WORK / f"{what}-{name}"),
                               # every target is little-endian, but SQLite can take the __ppc__ of Clang for another machine
-                              "LIBSQLITE3_FLAGS": "-DSQLITE_BYTEORDER=1234"})
+                              "LIBSQLITE3_FLAGS": "-DSQLITE_BYTEORDER=1234",
+                              # Perl brings a zlib too, in which only this name is the same
+                              "CFLAGS_" + low: "-Dz_errmsg=dnr_z_errmsg"})
     if "musl" in rust:
         # Zig brings the C start files, Rust must not add its own
         env[var + "_RUSTFLAGS"] = "-C link-self-contained=no -C target-feature=+crt-static"
@@ -746,8 +748,25 @@ def crates(src, rust, apache):
         short = [f for f in files if "apache" not in f.name.lower()] if " OR " in licence or "/" in licence else files
         texts = tuple(f.read_text("utf-8", "replace").strip() for f in short or files)
         same.setdefault((licence, texts), []).append((f"{name} {version[1:]}", short or files))
+    # the C that some of them bring has terms of its own
+    lock = tomllib.loads((src / "Cargo.lock").read_text("utf-8"))["package"]
+    parts = []
+    for name, title, url, where in (
+            ("libgit2-sys", "libgit2, with what it contains", "https://github.com/libgit2/libgit2", "libgit2/COPYING"),
+            ("libz-sys", "zlib", "https://zlib.net", "src/zlib/LICENSE"),
+            ("lua-src", "Lua", "https://www.lua.org", "lua-5.5*/lua.h")):
+        for p in lock:
+            if p["name"] == name:
+                file = next(home.glob(f"registry/src/*/{name}-{p['version']}/{where}"))
+                if file.suffix == ".h":
+                    text = file.read_text("utf-8")
+                    text = text[text.rindex("Copyright (C)"):].split("*****")[0]
+                    file = WORK / "licences" / f"{name}.txt"
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.write_text("\n".join(s.lstrip("* ").rstrip() for s in text.splitlines()).strip() + "\n", "utf-8")
+                parts.append((title, url, [file]))
     return [(", ".join(n for n, _ in found) + f" ({licence})", "https://crates.io", found[0][1])
-            for (licence, _), found in same.items()]
+            for (licence, _), found in same.items()] + parts
 
 
 def elinks_file(zigexe):

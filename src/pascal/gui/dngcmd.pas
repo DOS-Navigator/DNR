@@ -19,7 +19,7 @@ type
     cmMark, cmMarkAll, cmMarkNone, cmMarkInvert, cmMarkMask, cmUnmarkMask, cmCompare, cmDirSize,
     cmSwitch, cmUp, cmBack, cmForward, cmRoot, cmHome, cmPlacesL, cmPlacesR, cmGoto, cmConnect, cmBookmark,
     cmSwap, cmMirror,
-    cmPalette, cmFind, cmSeek, cmByTag, cmTags, cmMeta, cmWeb, cmMail, cmMailTo, cmDay, cmMusic, cmMusPlay, cmMusNext, cmShell, cmOutput, cmRefresh,
+    cmPalette, cmOwn, cmFind, cmSeek, cmDiff, cmGit, cmGitFile, cmClone, cmByTag, cmTags, cmMeta, cmWeb, cmMail, cmMailTo, cmDay, cmMusic, cmMusPlay, cmMusNext, cmShell, cmOutput, cmRefresh,
     cmBrief, cmHidden, cmFilter, cmSortName, cmSortExt, cmSortSize, cmSortTime,
     cmTheme, cmBigger, cmSmaller, cmNormalSize,
     cmPages, cmNextPage, cmPrevPage, cmBeside, cmTerm, cmNewTerm);
@@ -34,7 +34,7 @@ type
 
   TMenu = record
     Title: AnsiString;           { first letter is the mnemonic }
-    Items: array[0..20] of TCmd; { cmNone after the first gap = separator / end }
+    Items: array[0..21] of TCmd; { cmNone after the first gap = separator / end }
     Count: Integer;
   end;
 
@@ -93,8 +93,13 @@ const
     (Title: 'Show this folder in other panel'; Bar: 'Mirror'; Key: Ord('M'); Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'same equal sync'),
 
     (Title: 'Search commands'; Bar: 'Commands'; Key: Ord('P'); Mods: kmCtrl; Key2: Ord('K'); Mods2: kmCtrl; Words: 'palette actions'),
+    (Title: 'My commands'; Bar: 'Mine'; Key: kkF10; Mods: kmAlt; Key2: 0; Mods2: 0; Words: 'script lua macro own user extend automate plugin program new'),
     (Title: 'Find files'; Bar: 'Find files'; Key: kkF7; Mods: kmAlt; Key2: Ord('F'); Mods2: kmCtrl; Words: 'search locate'),
     (Title: 'Search everything'; Bar: 'Search'; Key: kkF7; Mods: kmShift; Key2: Ord('F'); Mods2: kmCtrl + kmShift; Words: 'find words contents text full index documents pdf word excel mail notes everything'),
+    (Title: 'Compare files'; Bar: 'Compare'; Key: kkF7; Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'diff difference merge side by side text changes'),
+    (Title: 'Git'; Bar: 'Git'; Key: kkF8; Mods: kmCtrl; Key2: 0; Mods2: 0; Words: 'commit changes history branches repository version control push pull stage'),
+    (Title: 'History of this file'; Bar: 'History'; Key: kkF8; Mods: kmCtrl + kmShift; Key2: 0; Mods2: 0; Words: 'git log blame versions who'),
+    (Title: 'Copy a repository from a server'; Bar: 'Clone'; Key: 0; Mods: 0; Key2: 0; Mods2: 0; Words: 'git clone github gitlab download'),
     (Title: 'Find by tag'; Bar: 'By tag'; Key: kkF12; Mods: kmAlt; Key2: kkF6; Mods2: kmAlt; Words: 'tmsu search label query'),
     (Title: 'Edit tags'; Bar: 'Tags'; Key: kkF12; Mods: 0; Key2: kkF5; Mods2: kmAlt; Words: 'tmsu label add remove'),
     (Title: 'Show or change metadata'; Bar: 'Metadata'; Key: kkF12; Mods: kmShift; Key2: kkF3; Mods2: kmAlt; Words: 'exiftool exif iptc xmp info photo keywords author gps'),
@@ -130,15 +135,15 @@ const
 
   Menus: array[0..4] of TMenu = (
     (Title: 'File'; Items: (cmOpen, cmView, cmEdit, cmNone, cmCopy, cmMove, cmRename, cmRenameAll, cmDuplicate, cmPack, cmPackLock, cmUnpack, cmTestArc, cmPdfJoin,
-                            cmDelete, cmTrashNow, cmUndo, cmNone, cmMkDir, cmNewFile, cmQuit); Count: 21),
+                            cmDelete, cmTrashNow, cmUndo, cmNone, cmMkDir, cmNewFile, cmQuit, cmNone); Count: 21),
     (Title: 'Mark'; Items: (cmMark, cmMarkAll, cmMarkNone, cmMarkInvert, cmNone, cmMarkMask, cmUnmarkMask,
-                            cmCompare, cmNone, cmClipCopy, cmClipCut, cmClipPaste, cmCopyPath, cmNone, cmNone, cmNone, cmNone, cmNone, cmNone, cmNone, cmNone); Count: 13),
+                            cmCompare, cmNone, cmClipCopy, cmClipCut, cmClipPaste, cmCopyPath, cmNone, cmNone, cmNone, cmNone, cmNone, cmNone, cmNone, cmNone, cmNone); Count: 13),
     (Title: 'Go'; Items: (cmPlacesL, cmPlacesR, cmConnect, cmGoto, cmBookmark, cmNone, cmUp, cmBack, cmForward,
-                          cmRoot, cmHome, cmNone, cmSwitch, cmSwap, cmMirror, cmNone, cmNone, cmNone, cmNone, cmNone, cmNone); Count: 15),
+                          cmRoot, cmHome, cmNone, cmSwitch, cmSwap, cmMirror, cmNone, cmNone, cmNone, cmNone, cmNone, cmNone, cmNone); Count: 15),
     (Title: 'View'; Items: (cmPreview, cmBrief, cmHidden, cmFilter, cmNone, cmSortName, cmSortExt, cmSortSize,
-                            cmSortTime, cmNone, cmTheme, cmBigger, cmSmaller, cmNormalSize, cmNone, cmPages, cmBeside, cmNone, cmNone, cmNone, cmNone); Count: 17),
-    (Title: 'Tools'; Items: (cmPalette, cmSeek, cmFind, cmNone, cmMail, cmMailTo, cmDay, cmWeb, cmMusic, cmTags, cmByTag, cmMeta, cmNone, cmTerm, cmDirSize,
-                             cmShell, cmOutput, cmRefresh, cmNone, cmHelp, cmNone); Count: 20)
+                            cmSortTime, cmNone, cmTheme, cmBigger, cmSmaller, cmNormalSize, cmNone, cmPages, cmBeside, cmNone, cmNone, cmNone, cmNone, cmNone); Count: 17),
+    (Title: 'Tools'; Items: (cmPalette, cmSeek, cmFind, cmNone, cmMail, cmMailTo, cmDay, cmWeb, cmMusic, cmTags, cmByTag, cmMeta, cmNone, cmDiff, cmGit, cmTerm,
+                             cmShell, cmOutput, cmOwn, cmDirSize, cmRefresh, cmHelp); Count: 22)
   );
 
 function FindCmd(Key: Word; Mods: Byte): TCmd;
@@ -284,7 +289,7 @@ begin
   for A := Succ(cmNone) to High(TCmd) do
   begin
     { few keys are free in both interfaces, so these are only in the menu and the palette }
-    if (Cmds[A].Title = '') or (Cmds[A].Bar = '') or ((Cmds[A].Key = 0) and not (A in [cmMailTo, cmPdfJoin, cmPackLock, cmTestArc, cmConnect])) then
+    if (Cmds[A].Title = '') or (Cmds[A].Bar = '') or ((Cmds[A].Key = 0) and not (A in [cmMailTo, cmPdfJoin, cmPackLock, cmTestArc, cmConnect, cmClone])) then
     begin Inc(Result); WriteLn('incomplete command #', Ord(A)) end;
     if A < High(TCmd) then
       for B := Succ(A) to High(TCmd) do

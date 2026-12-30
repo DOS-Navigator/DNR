@@ -45,6 +45,7 @@ except ImportError:      # some systems keep it apart from Python
     sqlite3 = None
 
 import davserver
+import gitserver
 import mailserver
 import offices
 import pdfs
@@ -69,6 +70,8 @@ os.environ[CONFIG] = os.path.join(CACHE, "config")
 # nor are appointments
 os.environ["DNR_DAY"] = os.path.join(CACHE, "Day")
 os.environ["DNR_SEEK"] = os.path.join(CACHE, "Seek")
+# and no language server of this computer is asked
+os.environ["DNR_LSP"] = "off"
 # a zone with summer time, for dn and for the tests; Windows has only the one of the computer
 if not WIN:
     os.environ["TZ"] = "Europe/Amsterdam"
@@ -2233,6 +2236,7 @@ SHIFT_F2, SHIFT_F4, SHIFT_F7 = "\x1b[1;2Q", "\x1b[1;2S", "\x1b[18;2~"
 F2, F3, F4, F5, F7 = "\x1bOQ", "\x1bOR", "\x1bOS", "\x1b[15~", "\x1b[18~"
 F8, F9, F11, CTRL_RIGHT, ALT_F1 = "\x1b[19~", "\x1b[20~", "\x1b[23~", "\x1b[1;5C", "\x1b[1;3P"
 F10 = "\x1b[21~"
+CTRL_F7, CTRL_F8 = "\x1b[18;5~", "\x1b[19;5~"
 END, HOME, DOWN, DEL, INS = "\x1b[F", "\x1b[H", "\x1b[B", "\x1b[3~", "\x1b[2~"
 
 
@@ -4718,7 +4722,7 @@ class GuiSongs(Songs):
 
     def test_by_itself(self):
         self.album(1)
-        s = self.gui("text:2.flac", "f3", "wait", "dump", "pause:1500", "wait", "dump", "pause:1500", "wait", "dump", "space", "pause:200", "dump")
+        s = self.gui("text:2.flac", "f3", "wait", "dump", "await:title=Three", "dump", "await:ended=1", "dump", "space", "pause:200", "dump")
         self.assertEqual((s["title"][:3], s["ended"][:3]), (["Two", "Three", "Three"], ["0", "0", "1"]))
         self.assertEqual((s["playing"][3], s["ended"][3]), ("1", "0"))
         self.assertEqual(sum(x.startswith("open") for x in self.log()), 1, "the second one did not begin where the first ended")
@@ -6700,6 +6704,1505 @@ class GuiSeekImap(GuiSeekMail):
     def test_nobody_is_asked_for_a_password(self):
         s = self.gui("shift+f7", "wait", "text:" + self.words(), "wait")
         self.assertEqual((s["screen"], s["overlay"]), (["search"], ["none"]))
+
+
+class GitTool(DayTool):
+    TOOL = "git"
+
+
+class Gits(Case):
+    """A repository, made with the program git, which also judges what dn did"""
+
+    def setUp(self):
+        super().setUp()
+        if not shutil.which("git"):
+            self.assertFalse(os.environ.get("DNR_REQUIRE_TOOLS"), "git is missing")
+            self.skipTest("needs git")
+        said = subprocess.run([str(DN), "--licenses"], capture_output=True, timeout=60).stdout.decode("utf-8", "replace").lower()
+        if "libgit2" not in said and not os.environ.get("DNR_DAYTOOL"):
+            self.assertFalse(os.environ.get("DNR_REQUIRE_TOOLS"), "this dn has no git")
+            self.skipTest("this dn was built without git")
+        # nobody's own settings are read or written
+        home = self.tmp / "home"
+        home.mkdir()
+        (home / ".gitconfig").write_text("[user]\n\tname = Anna Berg\n\temail = anna@example.org\n[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n[protocol \"file\"]\n\tallow = always\n")
+        drive, rest = os.path.splitdrive(home)
+        new = {"HOME": home, "USERPROFILE": home, "HOMEDRIVE": drive, "HOMEPATH": rest, "XDG_CONFIG_HOME": home / "xdg", "GIT_CONFIG_NOSYSTEM": "1", "DNR_KEYRING": "off"}
+        p = mock.patch.dict(os.environ, {k: str(v) for k, v in new.items()})
+        p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(self.free)
+        self.when = 1800000000
+        self.repo = self.l / "boat"
+        self.repo.mkdir()
+        self.git("init", "-q")
+        self.put("hull.txt", "oak\npine\nelm\n")
+        self.put("sails/main.txt", "white\n")
+        self.done("First plank")
+
+    def free(self):
+        """git makes its files so that Windows does not delete them"""
+        for p in self.tmp.rglob("*"):
+            if WIN and p.is_file():
+                p.chmod(0o666)
+
+    def git(self, *a, at=None):
+        self.when += 60
+        env = dict(os.environ, GIT_AUTHOR_DATE="%d +0100" % self.when, GIT_COMMITTER_DATE="%d +0100" % self.when)
+        p = subprocess.run(["git", "-C", str(at or self.repo), *a], capture_output=True, text=True, encoding="utf-8", env=env)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout
+
+    def put(self, name, text, at=None):
+        p = (at or self.repo) / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(text.encode())
+        return p
+
+    def done(self, text, at=None):
+        self.git("add", "-A", at=at)
+        self.git("commit", "-q", "-m", text, at=at)
+
+    def tool(self, at=None, **k):
+        t = GitTool(at or self.repo, **k)
+        self.addCleanup(t.close)
+        return t
+
+
+class GuiCompare(Case):
+    def pair(self, a, b, name="a.txt"):
+        (self.l / name).write_bytes(a.encode())
+        (self.r / name).write_bytes(b.encode())
+
+    def look(self, *steps, **more):
+        return self.gui("ctrl+f7", "wait", *steps, **more)
+
+    def on(self, name, *steps, **more):
+        return self.gui("text:" + name, "ctrl+f7", "wait", *steps, **more)
+
+    def test_side_by_side(self):
+        self.pair("one\ntwo\nthree\nfour\n", "one\n2\nthree\nfour\nfive\n")
+        s = self.on("a.txt", "dump", "space", "dump", "space")
+        self.assertEqual((s["screen"][0], s["differences"][0]), ("compare", "2"))
+        self.assertEqual(s["row"][:6], ["= one | one", "* two | 2 [here]", "= three | three", "= four | four", "+  | five", "=  | "])
+        self.assertIn("+  | five [here]", s["row"])
+        self.assertIn("last difference", s["message"][-1])
+        self.assertTrue(s["left"][0].endswith("a.txt") and str(self.l.name) in s["left"][0], s["left"])
+
+    def test_take_undo_save(self):
+        self.pair("one\r\ntwo\r\nthree\r\n", "one\n2\nthree\nfour\n")
+        s = self.on("a.txt", "alt+right", "dump", "alt+left", "dump", "ctrl+z", "alt+left", "f2")
+        self.assertEqual(s["differences"], ["1", "0", "0"])
+        self.assertEqual((self.l / "a.txt").read_bytes(), b"one\r\ntwo\r\nthree\r\nfour\r\n", "the ends of lines stay")
+        self.assertEqual((self.r / "a.txt").read_bytes(), b"one\ntwo\nthree\nfour\n")
+
+    def test_unsaved_is_asked_about(self):
+        self.pair("one\n", "two\n")
+        s = self.on("a.txt", "alt+right", "esc", "dump", "esc", "dump", "esc", "right", "enter", "dump")
+        self.assertEqual((s["overlay"][:2], s["screen"][1:]), (["confirm", "none"], ["compare", "panels", "panels"]))
+        self.assertEqual((self.r / "a.txt").read_text(), "two\n")
+        s = self.on("a.txt", "alt+right", "esc", "enter")
+        self.assertEqual((s["screen"], (self.r / "a.txt").read_text()), (["panels"], "one\n"))
+
+    def test_only_differences_and_spaces(self):
+        many = [str(i) for i in range(60)]
+        self.pair("\n".join(many), "\n".join(["0 "] + many[1:30] + ["new"] + many[30:]))
+        s = self.on("a.txt", "f9", "dump", "shift+f9", "dump", "f9")
+        self.assertEqual([r for r in s["row"] if r.startswith("...")][:2], ["... 23", "... 27"])
+        self.assertEqual(s["differences"], ["2", "1", "1"])
+
+    def test_which_files(self):
+        (self.l / "p.txt").write_text("a\nb\n")
+        (self.l / "q.txt").write_text("a\nc\n")
+        for f in self.r.iterdir():
+            f.unlink() if f.is_file() else None
+        s = self.gui("text:p.txt", "ins", "ins", "ctrl+f7", "wait")
+        self.assertEqual([Path(x).name for x in s["left"] + s["right"]], ["p.txt", "q.txt"])
+        self.pair("\0\1\2\3", "\0\1\2\4", "x.bin")
+        s = self.on("x.bin")
+        self.assertEqual(s["screen"], ["panels"])
+        self.assertIn("differ from byte 3", s["message"][-1])
+        self.pair("a\n", "a\r\n", "same.txt")
+        self.assertIn("Only the ends of lines", self.on("same.txt")["message"][-1])
+
+    def test_the_editor_and_its_file(self):
+        self.pair("one\ntwo\n", "x")
+        s = self.gui("text:a.txt", "f4", "text:new ", "ctrl+f7", "dump", "esc", "dump")
+        self.assertEqual((s["screen"], s["row"][0]), (["compare", "edit", "edit"], "* one | new one [here]"))
+        self.assertTrue(s["left"][0].startswith("Saved: "))
+
+    def test_edit_and_back(self):
+        self.pair("one\ntwo\n", "one\nzwei\n")
+        s = self.on("a.txt", "tab", "f4", "dump", "end", "text: drei", "ctrl+s", "esc", "wait")
+        self.assertEqual((s["screen"], s["row"][1]), (["edit", "compare"], "* two | zwei drei [here]"))
+
+    def test_narrow(self):
+        self.pair("one\n" + "x" * 300 + "\n", "one\n" + "y" * 300 + "\n")
+        self.assertEqual(self.on("a.txt", "right", "right", "end", size="480x320")["screen"], ["compare"])
+
+
+class GuiGit(Gits):
+    def setUp(self):
+        super().setUp()
+        self.l = self.repo
+
+    def see(self, *steps, **more):
+        s = self.gui("ctrl+f8", "wait", *steps, **more)
+        s["names"] = [r.replace(" [here]", "") for r in s.get("row", [])]
+        return s
+
+    def test_stage_and_commit(self):
+        self.put("hull.txt", "oak\npine\nash\n")
+        self.put("oars.txt", "two\n")
+        s = self.see("dump", "space", "wait", "dump", "f2", "text:Ash is better", "tab", "text:It bends.", "enter", "text:Often.", "dump", "f2", "wait", "wait")
+        self.assertEqual(s["head"][:2] + s["row"][:2], ["Changed", "New", "M hull.txt [here]", "A oars.txt"])
+        self.assertIn("- elm", s["line"])
+        self.assertIn("+ ash", s["line"])
+        self.assertIn("Staged", s["head"])
+        self.assertEqual((s["subject"], s["details"]), (["Ash is better"], ["It bends.|Often."]))
+        self.assertEqual(self.git("log", "-1", "--format=%an|%B").strip(), "Anna Berg|Ash is better\n\nIt bends.\nOften.")
+        self.assertEqual(self.git("status", "--short").strip(), "?? oars.txt")
+
+    def test_commit_without_choosing(self):
+        self.put("hull.txt", "oak\n")
+        self.put("sails/main.txt", "red\n")
+        self.see("f2", "enter", "dump", "text:Simple", "enter", "wait", "wait")
+        self.assertEqual(self.git("log", "-1", "--format=%s", "--name-only").split(), ["Simple", "hull.txt", "sails/main.txt"])
+        s = self.see("f2")
+        self.assertEqual(s["overlay"], ["none"])
+        self.assertIn("Nothing has changed", s["message"][-1])
+        self.put("hull.txt", "teak\n")
+        s = self.see("f2", "alt+a", "wait", "wait", "dump", "enter", "wait", "wait")
+        self.assertEqual((s["amend"], s["subject"]), (["1"], ["Simple"]))
+        self.assertEqual(self.git("log", "--format=%s").split("\n")[:2], ["Simple", "First plank"])
+
+    def test_a_part_of_a_file(self):
+        text = [str(i) for i in range(40)]
+        self.put("n.txt", "\n".join(text) + "\n")
+        self.done("Numbers")
+        text[3], text[30] = "three", "thirty"
+        self.put("n.txt", "\n".join(text) + "\n")
+        s = self.see("right", "space", "wait", "wait")
+        self.assertEqual(s["names"], ["M n.txt", "M n.txt"])
+        staged = self.git("diff", "--cached")
+        self.assertTrue("+three" in staged and "+thirty" not in staged, staged)
+        # that part is taken back, and the other one discarded and had again
+        self.see("right", "space", "wait", "wait")
+        self.assertNotIn("+three", self.git("diff", "--cached"))
+        s = self.see("right", "end", "up", "up", "up", "up", "f8", "wait", "wait", "dump", "ctrl+z", "wait")
+        self.assertIn("three", (self.repo / "n.txt").read_text())
+        self.assertIn("thirty", (self.repo / "n.txt").read_text())
+        self.assertNotIn("+ thirty", s["line"][len(s["line"]) // 2 + 100 :])
+
+    def test_discard_and_back(self):
+        self.put("hull.txt", "mine\n")
+        s = self.see("f8", "dump", "enter", "wait", "wait", "dump")
+        self.assertEqual(s["overlay"][0], "confirm")
+        self.assertEqual((self.repo / "hull.txt").read_text(), "oak\npine\nelm\n")
+        self.put("hull.txt", "mine\n")
+        self.see("f8", "enter", "wait", "ctrl+z", "wait", "wait")
+        self.assertEqual((self.repo / "hull.txt").read_text(), "mine\n")
+
+    def test_compare_and_stage_there(self):
+        self.put("hull.txt", "oak\npine\nash\nteak\n")
+        s = self.see("enter", "wait", "dump", "alt+left", "f2", "wait", "dump", "esc", "wait")
+        self.assertEqual(s["screen"], ["compare", "compare", "git"])
+        self.assertTrue(s["left"][0].startswith("Staged: "), s["left"])
+        self.assertIn("+ash", self.git("diff", "--cached"))
+        self.assertEqual(s["head"], ["Staged"])
+
+    def test_history(self):
+        self.put("hull.txt", "teak\n")
+        self.done("Dearer wood\n\nIt lasts longer.")
+        self.put("sails/main.txt", "red\n")
+        self.done("Red sails")
+        s = self.see("tab", "wait", "dump", "down", "wait", "dump", "enter", "enter", "wait", "dump", "esc", "wait")
+        self.assertEqual(s["row"][:3], ["Red sails (main) [here]", "Dearer wood", "First plank"])
+        self.assertIn("It lasts longer.", s["line"])
+        self.assertIn("M hull.txt", s["line"])
+        self.assertEqual(s["screen"], ["git", "git", "compare", "git"])
+        self.assertIn("* oak | teak [here]", s["row"])
+        s = self.see("tab", "wait", "text:dearer", "wait", "dump", "esc", "wait")
+        self.assertEqual(s["row"], ["Dearer wood [here]", "Red sails (main)", "Dearer wood [here]", "First plank"])
+        s = self.gui("text:hull", "ctrl+shift+f8", "wait", "dump", "ctrl+b", "wait", "dump", "enter", "wait")
+        self.assertEqual((s["only"][0], s["row"][:2]), ("hull.txt", ["Dearer wood [here]", "First plank"]))
+        self.assertIn("Anna Berg| teak [here]", s["line"])
+        self.assertEqual(s["row"][-1], "Dearer wood [here]")
+
+    def test_branches(self):
+        s = self.see("tab", "tab", "wait", "ctrl+n", "text:new rudder", "enter", "wait", "wait", "dump")
+        self.assertIn("new-rudder [now]", " ".join(s["row"]))
+        self.put("rudder.txt", "x")
+        self.done("Rudder")
+        self.git("switch", "-q", "main")
+        s = self.see("tab", "tab", "wait", "down", "f9", "dump", "esc", "enter", "wait", "wait", "dump")
+        self.assertIn("Merge it into main", s["choice"])
+        self.assertEqual(self.git("branch", "--show-current").strip(), "new-rudder")
+        s = self.see("tab", "tab", "wait", "f2", "ctrl+a", "text:helm", "enter", "wait", "wait")
+        self.assertEqual(self.git("branch", "--show-current").strip(), "helm")
+        self.git("switch", "-q", "main")
+        s = self.see("tab", "tab", "wait", "down", "f8", "enter", "wait", "dump", "esc", "wait")
+        self.assertEqual((s["overlay"], s["asks"][0]), (["confirm", "none"], "Delete helm although it is nowhere else?"))
+        self.assertIn("helm", self.git("branch"))
+
+    def test_a_conflict(self):
+        self.git("switch", "-qc", "other")
+        self.put("hull.txt", "oak\nfir\nelm\n")
+        self.done("Fir")
+        self.git("switch", "-q", "main")
+        self.put("hull.txt", "oak\nyew\nelm\n")
+        self.done("Yew")
+        s = self.see("tab", "tab", "wait", "down", "f9", "down", "enter", "wait", "wait", "dump", "space", "dump", "esc", "f9", "dump", "esc")
+        self.assertEqual((s["part"][0], s["head"][0], s["overlay"][1]), ("Changes", "In conflict", "confirm"))
+        self.assertIn("in a merge", s["about"][0])
+        self.assertIn("Take their version", s["choice"])
+        n = s["choice"].index("Take their version") - next(i for i, c in enumerate(s["choice"]) if c.endswith("[here]"))
+        s = self.see("f9", *["down"] * n, "enter", "wait", "wait", "f2", "dump", "enter", "wait", "wait")
+        self.assertEqual((self.repo / "hull.txt").read_text(), "oak\nfir\nelm\n")
+        self.assertEqual(len(self.git("log", "-1", "--format=%P").split()), 2)
+
+    def test_push_and_pull(self):
+        far = self.tmp / "far.git"
+        self.git("init", "-q", "--bare", str(far))
+        s = self.see("f6", "wait", "dump", "text:" + str(far), "enter", "wait", "wait")
+        self.assertEqual(s["prompt"][0] if "prompt" in s else s["overlay"][0], s.get("prompt", ["prompt"])[0])
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.git("rev-parse", "main", at=far))
+        two = self.tmp / "two"
+        subprocess.run(["git", "clone", "-q", str(far), str(two)], check=True, capture_output=True)
+        self.put("keel.txt", "iron\n", at=two)
+        self.done("Keel", at=two)
+        self.git("push", "-q", at=two)
+        s = self.see("f5", "wait", "wait")
+        self.assertIn("Pulled", s["message"][-1])
+        self.assertTrue((self.repo / "keel.txt").exists())
+
+    def test_first_commit_of_a_new_one(self):
+        self.l = self.tmp / "empty"
+        self.l.mkdir()
+        (self.l / "a.txt").write_text("a\n")
+        s = self.see("dump", "enter", "wait", "wait", "dump", "space", "wait", "wait", "f2", "text:Begin", "enter", "wait", "wait")
+        self.assertEqual((s["overlay"][0], s["names"][0]), ("confirm", "A a.txt"))
+        self.assertEqual(self.git("log", "--format=%s", at=self.l).strip(), "Begin")
+
+    def test_who_are_you(self):
+        (self.tmp / "home" / ".gitconfig").write_text("[core]\n\tautocrlf = false\n")
+        self.put("hull.txt", "x\n")
+        self.see("f2", "text:Me", "enter", "wait", "wait", "text:Bo", "enter", "text:bo@example.org", "enter", "wait", "wait")
+        self.assertEqual(self.git("log", "-1", "--format=%an %ae %s").strip(), "Bo bo@example.org Me")
+
+    def test_clone(self):
+        self.l = self.r
+        s = self.gui("ctrl+f8", "wait", "right", "enter", "text:" + str(self.repo), "enter", "wait", "wait")
+        self.assertEqual(s["screen"], ["git"], s)
+        self.assertTrue((self.r / "boat/hull.txt").exists())
+
+    def test_narrow(self):
+        self.put("hull.txt", "x\n")
+        s = self.see("right", "wait", "left", "f9", "esc", "f2", "esc", "tab", "wait", "right", "left", "tab", "wait", size="500x360")
+        self.assertEqual((s["screen"], s["part"]), (["git"], ["Branches"]))
+
+class TuiCompare(InTerminal, Case):
+    def test_compare_copy_and_save(self):
+        (self.l / "a.txt").write_bytes(b"oak\npine\nelm\nash\n")
+        (self.r / "a.txt").write_bytes(b"oak\npines\nelm\nash\nyew\n")
+        s = Terminal(self.exe, self.l, self.l, self.r)
+        self.addCleanup(s.close)
+        s.until(lambda: s.shows("F10", "a.txt"))
+        s.drain(0.5)
+        s.send(END)
+        s.send(CTRL_F7)
+        s.until(lambda: s.shows("Compare", "pine", "pines", "yew", "1 of 2"))
+        s.send(" ")
+        s.until("2 of 2")
+        s.send("\x7f")
+        s.until("1 of 2")
+        s.send(F5)
+        s.until("1 of 1")
+        s.send("\x1a")
+        s.until("1 of 2")
+        s.send(F5)
+        s.until("1 of 1")
+        s.send("\t" + F5)
+        s.until("no differences")
+        self.assertEqual((self.l / "a.txt").read_bytes(), b"oak\npine\nelm\nash\n")
+        s.send("\x1b")
+        s.until("Save the changes?")
+        s.send("\r")
+        s.until(lambda: not s.shows("no differences"))
+        self.assertEqual((self.l / "a.txt").read_bytes(), b"oak\npine\nelm\nash\nyew\n")
+        self.assertEqual((self.r / "a.txt").read_bytes(), b"oak\npine\nelm\nash\nyew\n")
+        self.assertTrue(s.close())
+
+    def test_two_marked_and_what_others_change(self):
+        (self.l / "one.txt").write_bytes(b"oak\n" + b"same\n" * 40 + b"elm\n")
+        (self.l / "two.txt").write_bytes(b"oak\n" + b"same\n" * 40 + b"ash\n")
+        s = Terminal(self.exe, self.l)
+        self.addCleanup(s.close)
+        s.until(lambda: s.shows("F10", "one.txt", "two.txt"))
+        s.drain(0.5)
+        s.send(HOME + DOWN + INS + INS)
+        s.drain(0.3)
+        s.send(CTRL_F7)
+        s.until(lambda: s.shows("one.txt", "two.txt", "1 of 1", "elm", "ash"))
+        s.send(F9)
+        s.until("equal lines")
+        (self.l / "two.txt").write_bytes(b"oak\n" + b"same\n" * 40 + b"willow\n")
+        s.until("willow")
+        s.send("\x1b")
+        s.until(lambda: not s.shows("willow"))
+        s.send(HOME + DOWN + INS + INS + HOME)
+        s.send(CTRL_F7)
+        s.until("Mark two files")
+        s.send("\r")
+        self.assertTrue(s.close())
+
+
+class TuiGit(InTerminal, Gits):
+    def git_(self, *words):
+        s = self.s = Terminal(self.exe, self.repo)
+        self.addCleanup(s.close)
+        s.until(lambda: s.shows("F10", "hull"))
+        s.drain(0.5)
+        s.send(CTRL_F8)
+        s.until(lambda: s.shows("Git - boat", *words))
+        s.drain(0.3)
+        return s
+
+    def row(self, s):
+        """What the row under the cursor of the list says: it has the colour of the page that is open"""
+        pens = [s.screen.pens.get((y, 6), "") for y in range(30)]
+        here = s.screen.pens.get((1, 28), "")
+        return next((x for x, p in zip(str(s.screen).splitlines(), pens) if p == here and x.strip()), "")
+
+    def choose(self, s, what):
+        """Something in the list of all that can be done"""
+        s.send(F9)
+        s.until(lambda: s.shows("Do it", " Git "))
+        s.drain(0.3)
+        lines = [x for x in str(s.screen).splitlines()]
+        top = next((i for i, x in enumerate(lines) if " Git " in x and i > 0), None)
+        self.assertIsNotNone(top, "\n".join(lines))
+        top += 2
+        at = next((i for i, x in enumerate(lines) if what in x), None)
+        self.assertIsNotNone(at, "\n".join(lines))
+        s.send(DOWN * (at - top) + "\r")
+
+    def test_stage_and_commit(self):
+        self.put("hull.txt", "oak\npine\nelm\nash\n")
+        self.put("keel.txt", "iron\n")
+        s = self.git_("Changed 1", "New 1", "+ash")
+        s.send(" ")
+        s.until(lambda: s.shows("Staged 1", "[x]"))
+        s.send("\x01")
+        s.until("Staged 2")
+        s.send(F2)
+        s.until("staged files: 2 to main")
+        s.send("Ash and iron\tFor the storm\r")
+        s.send("of spring")
+        s.until("of spring")
+        s.send(F2)
+        s.until("Nothing has changed")
+        self.assertEqual(self.git("log", "-1", "--format=%B").strip(), "Ash and iron\n\nFor the storm\nof spring")
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        s.send("\t")
+        s.until(lambda: s.shows("Ash and iron", "First plank", "Anna Berg"))
+        s.send("\r")
+        s.drain(0.4)
+        s.send("\r")
+        s.until(lambda: s.shows("Before: hull.txt", "ash"))
+        s.send("\x1b")
+        s.until("Git - boat")
+        # and what another program does is seen
+        s.send("\x1b")
+        s.drain(0.2)
+        s.send("\x1b[Z")
+        s.until("Nothing has changed")
+        self.put("hull.txt", "oak\n")
+        s.until("Changed 1")
+        self.assertTrue(s.close())
+
+    def test_discard_and_bring_back(self):
+        self.put("hull.txt", "oak\n")
+        s = self.git_("Changed 1")
+        s.send(F8)
+        s.until("Discard the changes to")
+        s.send("\r")
+        s.until("Nothing has changed")
+        self.assertEqual((self.repo / "hull.txt").read_text(), "oak\npine\nelm\n")
+        s.send("\x1a")
+        s.until("Changed 1")
+        self.assertEqual((self.repo / "hull.txt").read_text(), "oak\n")
+
+    def test_branches_and_a_conflict(self):
+        self.git("switch", "-qc", "summer")
+        self.put("hull.txt", "oak\nyew\nelm\n")
+        self.done("Yew")
+        self.git("switch", "-q", "main")
+        self.put("hull.txt", "oak\nash\nelm\n")
+        self.done("Ash")
+        s = self.git_("Nothing has changed")
+        s.send("\x1b[Z")
+        s.until(lambda: s.shows("* main", "summer"))
+        s.send("\x0e")
+        s.until("New branch")
+        s.send("winter\r")
+        s.until("* winter")
+        self.assertEqual(self.git("branch", "--show-current").strip(), "winter")
+        s.send(HOME)
+        while not any("summer" in x and chr(0x25ba) not in x for x in [self.row(s)]):
+            s.send(DOWN)
+        self.choose(s, "Merge it into winter")
+        s.until(lambda: s.shows("In conflict 1", " ! ", "hull.txt"))
+        s.send(F2)
+        s.until("First solve the conflicts")
+        s.send(HOME + " ")
+        s.until("Is the conflict solved?")
+        s.send("\x1b")
+        s.drain(0.3)
+        self.choose(s, "Take their version")
+        s.until("Staged 1")
+        self.assertEqual((self.repo / "hull.txt").read_text(), "oak\nyew\nelm\n")
+        s.send(F2)
+        s.until("Commit")
+        s.send(F2)
+        s.until("Nothing has changed")
+        self.assertEqual(len(self.git("log", "-1", "--format=%P").split()), 2)
+
+    def test_a_folder_that_is_no_repository(self):
+        d = self.l / "loose"
+        d.mkdir()
+        (d / "hull.txt").write_text("x")
+        s = self.s = Terminal(self.exe, d)
+        self.addCleanup(s.close)
+        s.until(lambda: s.shows("F10", "hull"))
+        s.drain(0.5)
+        s.send(CTRL_F8)
+        s.until("keep every version")
+        s.send("\r")
+        s.until("New 1")
+        self.assertTrue((d / ".git").is_dir())
+
+    def test_a_clone_that_asks_and_a_restart(self):
+        up = self.tmp / "server" / "harbour.git"
+        up.parent.mkdir()
+        self.git("clone", "-q", "--bare", str(self.repo), str(up))
+        h = gitserver.Server(up.parent)
+        self.addCleanup(h.close)
+        s = self.s = Terminal(self.exe, self.repo)
+        self.addCleanup(s.close)
+        s.until(lambda: s.shows("F10", "hull"))
+        s.drain(0.5)
+        s.send("\x1bu")
+        s.until("Copy a repository")
+        s.send("a")
+        s.until("Address")
+        s.send(h.url + "/harbour.git\r")
+        s.until("Your name at")
+        s.send(h.NAME + "\r")
+        s.until("assword for")
+        s.send(h.PASSWORD + "\r")
+        s.until(lambda: s.shows("Git - harbour", "Nothing has changed"))
+        self.assertEqual((self.repo / "harbour" / "hull.txt").read_text(), "oak\npine\nelm\n")
+        self.assertTrue(s.close())
+        s = Terminal(self.exe, self.repo)
+        self.addCleanup(s.close)
+        s.until("Git - harbour")
+
+
+class GitEngine(Gits):
+    def short(self, t):
+        return ["%s%s %s" % (r[0], r[1], r[2]) for r in t("status")]
+
+    def test_status_and_commit(self):
+        t = self.tool(self.repo / "sails")
+        root, branch, head, up, ahead, behind, state, name, mail, stashes, remotes = t("about")[0]
+        self.assertEqual((Path(root).name, branch, len(head), up, state, name, mail, stashes, remotes), ("boat", "main", 40, "", "", "Anna Berg", "anna@example.org", "0", "0"))
+        self.assertEqual(t("status"), [])
+        self.put("hull.txt", "oak\npine\nash\n")
+        self.put("new & odd %09 \u00e9.txt", "x")
+        self.put("oars/a.txt", "x")
+        (self.repo / "sails/main.txt").rename(self.repo / "sails/big.txt")
+        self.assertEqual(self.short(t), ["wM hull.txt", "wR sails/big.txt", "nA new & odd %09 \u00e9.txt", "nA oars/"])
+        t("stage", "hull.txt", "oars/")
+        self.assertEqual(self.short(t)[:2], ["sM hull.txt", "sA oars/a.txt"])
+        t("unstage", "oars/a.txt")
+        self.assertEqual(self.git("diff", "--cached", "--name-only").split(), ["hull.txt"])
+        i = t("commit", "Ash is lighter\n\nand cheaper\n")[0][0]
+        self.assertEqual(self.git("log", "-1", "--format=%H|%an|%ae|%B").strip(), i + "|Anna Berg|anna@example.org|Ash is lighter\n\nand cheaper")
+        t("stage")
+        self.assertEqual(self.git("status", "--porcelain").count("??"), 0)
+        t("commit", "Oars", "")
+        t("commit", "Oars and sails", "amend")
+        self.assertEqual(self.git("log", "--format=%s").splitlines(), ["Oars and sails", "Ash is lighter", "First plank"])
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        for text, code in (("  \n", "notext"), ("again", "nothing")):
+            with self.assertRaisesRegex(GitTool.No, code):
+                t("commit", text)
+
+    def test_a_part_of_a_file(self):
+        self.put("hull.txt", "OAK\npine\nELM\n")
+        t = self.tool()
+        self.assertEqual((t.raw("text", "HEAD", "hull.txt"), t.raw("text", "index", "hull.txt")), ("oak\npine\nelm\n",) * 2)
+        t("put", "hull.txt", "OAK\npine\nelm\n")
+        self.assertEqual(self.short(t), ["sM hull.txt", "wM hull.txt"])
+        t("commit", "Half")
+        self.assertEqual(self.git("show", "HEAD:hull.txt"), "OAK\npine\nelm\n")
+        self.assertEqual(self.git("diff").count("\n+"), 2)
+
+    def test_discard_and_back(self):
+        p = self.put("hull.txt", "my long work\n")
+        (self.repo / "sails/main.txt").unlink()
+        t = self.tool()
+        rows = t("discard", "hull.txt", "sails/main.txt")
+        self.assertEqual((p.read_text(), (self.repo / "sails/main.txt").read_text(), self.short(t)), ("oak\npine\nelm\n", "white\n", []))
+        for r in rows:
+            t("restore", *r)
+        self.assertEqual((p.read_text(), self.short(t)), ("my long work\n", ["wM hull.txt", "wD sails/main.txt"]))
+
+    def test_log_and_show(self):
+        self.git("switch", "-qc", "keel")
+        self.put("keel.txt", "iron\n")
+        self.done("Keel")
+        self.git("switch", "-q", "main")
+        self.put("hull.txt", "oak\n")
+        self.done("Shorter hull")
+        self.git("merge", "-q", "--no-edit", "keel")
+        self.git("tag", "v1")
+        t = self.tool()
+        rows = t("log", "0", "50", "", "", "")
+        # of two lines beside each other either may come first, but nothing comes before what was made of it
+        ids = [r[0] for r in rows]
+        self.assertEqual(sorted(ids), sorted(self.git("log", "--format=%H").split()))
+        for l in self.git("log", "--format=%H %P").splitlines():
+            c, *of = l.split()
+            self.assertTrue(all(ids.index(c) < ids.index(o) for o in of))
+        self.assertEqual((rows[0][4], rows[0][5:]), ("main #v1", ["0", "0>0,0>1", "2"]))
+        self.assertEqual(rows[-1][7], "0")
+        self.assertEqual({r[5] for r in rows}, {"0", "1"}, "two lines beside each other")
+        self.assertEqual([r[3] for r in t("log", "1", "1", "", "", "")], [rows[1][3]])
+        self.assertEqual([r[3] for r in t("log", "0", "9", "", "keel.txt", "")], ["Keel"])
+        self.assertEqual([r[3] for r in t("log", "0", "9", "", "hull.txt", "")], ["Shorter hull", "First plank"])
+        self.assertEqual([r[3] for r in t("log", "0", "9", "keel", "", "PLANK")], ["First plank"])
+        s = t("show", next(r[0] for r in rows if r[3] == "Shorter hull"))
+        self.assertEqual((s[0][2], s[0][5], s[1:]), ("Anna Berg", "Shorter hull", [["M", "hull.txt", "", "0", "2"]]))
+        self.assertEqual([r[1] for r in t("show", rows[-1][0])[1:]], ["hull.txt", "sails/main.txt"])
+
+    def test_branches(self):
+        t = self.tool()
+        t("branch", "rudder")
+        t("switch", "rudder")
+        self.assertEqual(self.git("branch", "--show-current").strip(), "rudder")
+        self.put("rudder.txt", "teak\n")
+        t("stage")
+        t("commit", "Rudder")
+        self.put("hull.txt", "mine\n")
+        t("switch", "main")
+        self.assertEqual((self.repo / "hull.txt").read_text(), "mine\n", "what is not committed comes along")
+        self.assertFalse((self.repo / "rudder.txt").exists())
+        self.assertEqual([(r[0], r[1], r[5]) for r in t("branches")], [("l", "main", "1"), ("l", "rudder", "0")])
+        for w, code in ((("drop", "l", "rudder"), "unmerged"), (("branch", "a..b"), "name"), (("branch", "rudder"), "exists")):
+            with self.assertRaisesRegex(GitTool.No, code):
+                t(*w)
+        t("rename", "rudder", "helm")
+        t("drop", "l", "helm", "anyway")
+        t("tag", "v2")
+        self.assertEqual((self.git("branch").split(), self.git("tag").split()), (["*", "main"], ["v2"]))
+        self.git("switch", "-qc", "other")
+        self.put("hull.txt", "theirs\n")
+        self.done("Theirs")
+        self.git("switch", "-q", "main")
+        self.put("hull.txt", "mine\n")
+        with self.assertRaisesRegex(GitTool.No, "changes"):
+            t("switch", "other")
+        self.assertEqual((self.repo / "hull.txt").read_text(), "mine\n")
+
+    def test_merge(self):
+        t = self.tool()
+        self.git("switch", "-qc", "keel")
+        self.put("hull.txt", "oak\npine\niron\n")
+        self.done("Iron")
+        self.git("switch", "-q", "main")
+        self.assertEqual(t("merge", "keel"), [["forward"]])
+        self.assertEqual(t("merge", "keel"), [["same"]])
+        self.git("switch", "-q", "keel")
+        self.put("hull.txt", "oak\npine\nsteel\n")
+        self.done("Steel")
+        self.git("switch", "-q", "main")
+        self.put("sails/main.txt", "red\n")
+        self.done("Red")
+        self.assertEqual(t("merge", "keel"), [["merged"]])
+        self.assertEqual(self.git("log", "-1", "--format=%s|%P").count(" "), 4)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.git("switch", "-q", "keel")
+        self.put("hull.txt", "oak\npine\nlead\n")
+        self.done("Lead")
+        self.git("switch", "-q", "main")
+        self.put("hull.txt", "oak\npine\ncopper\n")
+        self.done("Copper")
+        self.put("sails/main.txt", "not yet committed\n")
+        self.assertEqual(t("merge", "keel"), [["conflicts"]])
+        self.assertEqual((t("about")[0][6], self.short(t)[0]), ("merge", "cU hull.txt"))
+        self.assertEqual((t.raw("text", "ours", "hull.txt"), t.raw("text", "theirs", "hull.txt")), ("oak\npine\ncopper\n", "oak\npine\nlead\n"))
+        with self.assertRaisesRegex(GitTool.No, "conflicts"):
+            t("commit", "x")
+        t("abort")
+        self.assertEqual((self.git("status", "--porcelain").strip(), t("about")[0][6]), ("M sails/main.txt", ""))
+        self.assertEqual((self.repo / "hull.txt").read_text(), "oak\npine\ncopper\n")
+        self.assertEqual((self.repo / "sails/main.txt").read_text(), "not yet committed\n")
+        t("merge", "keel")
+        t("side", "theirs", "hull.txt")
+        t("commit", "Lead it is")
+        self.assertEqual((self.git("show", "HEAD:hull.txt"), len(self.git("log", "-1", "--format=%P").split())), ("oak\npine\nlead\n", 2))
+
+    def test_pick_revert_stash(self):
+        self.git("switch", "-qc", "keel")
+        self.put("keel.txt", "iron\n")
+        self.done("Keel")
+        i = self.git("rev-parse", "HEAD").strip()
+        self.git("switch", "-q", "main")
+        t = self.tool()
+        self.assertEqual(t("pick", i), [["merged"]])
+        self.assertEqual(self.git("show", "HEAD:keel.txt"), "iron\n")
+        self.assertEqual(t("revert", "HEAD"), [["merged"]])
+        self.assertEqual(self.git("log", "-1", "--format=%s").strip(), 'Revert "Keel"')
+        self.put("hull.txt", "later\n")
+        self.put("note.txt", "new\n")
+        t("stash", "for later")
+        self.assertEqual((self.git("status", "--porcelain"), t("about")[0][9]), ("", "1"))
+        self.assertIn("for later", next(r[4] for r in t("branches") if r[0] == "s"))
+        t("unstash", "0")
+        self.assertEqual(self.short(t), ["wM hull.txt", "nA note.txt"])
+
+    def test_blame(self):
+        self.put("hull.txt", "oak\nash\nelm\n")
+        self.done("Ash")
+        self.put("hull.txt", "oak\nash\nelm\nmine\n")
+        rows = self.tool()("blame", "hull.txt")
+        self.assertEqual([(r[0], r[1], r[5]) for r in rows], [("1", "1", "First plank"), ("2", "1", "Ash"), ("3", "1", "First plank"), ("4", "1", "")])
+
+    def test_nobody_and_no_repository(self):
+        (self.tmp / "home" / ".gitconfig").write_text("[init]\n\tdefaultBranch = main\n")
+        self.put("a.txt", "x")
+        t = self.tool()
+        t("stage")
+        with self.assertRaisesRegex(GitTool.No, "nobody"):
+            t("commit", "x")
+        t("who", "Bo Li", "bo@example.org")
+        t("commit", "x")
+        self.assertEqual(self.git("log", "-1", "--format=%an %ae").strip(), "Bo Li bo@example.org")
+        self.assertIn("defaultBranch", (self.tmp / "home" / ".gitconfig").read_text())
+        t = self.tool(self.r)
+        with self.assertRaisesRegex(GitTool.No, "norepo"):
+            t("about")
+        t("init")
+        self.assertEqual((t("about")[0][2], t("status"), t("log", "0", "9", "", "", "")), ("", [], []))
+        self.put("b.txt", "x", at=self.r)
+        t("stage", "b.txt")
+        t("unstage", "b.txt")
+        t("stage")
+        t("commit", "Begin")
+        self.assertEqual(self.git("log", "--format=%s", at=self.r).strip(), "Begin")
+
+    def test_hooks_are_not_passed_over(self):
+        h = self.repo / ".git/hooks/pre-commit"
+        h.write_bytes(b"#!/bin/sh\necho too heavy >&2\nexit 1\n")
+        h.chmod(0o755)
+        self.put("a.txt", "x")
+        t = self.tool()
+        t("stage")
+        with self.assertRaisesRegex(GitTool.No, "too heavy"):
+            t("commit", "x")
+        self.assertEqual(self.git("log", "--format=%s").splitlines(), ["First plank"])
+
+    def far(self, url, *words, **k):
+        """Fetch, push and clone, with this address"""
+        bare = self.tmp / "srv" / "boat.git"
+        t = self.tool(**k)
+        t("remote", "origin", url)
+        t("push")
+        self.assertEqual(self.git("log", "--format=%s", "main", at=bare).strip(), "First plank")
+        self.assertEqual(t("about")[0][3:6], ["origin/main", "0", "0"])
+        c = self.tool(self.r / "copy", **k)
+        c("clone", url)
+        self.assertEqual((self.r / "copy" / "hull.txt").read_text(), "oak\npine\nelm\n")
+        self.put("hull.txt", "ash\n", at=self.r / "copy")
+        c("stage")
+        c("commit", "From the copy")
+        c("push")
+        t("fetch")
+        self.assertEqual(t("about")[0][3:6], ["origin/main", "0", "1"])
+        self.put("mast.txt", "pine\n")
+        t("stage")
+        t("commit", "Mast")
+        with self.assertRaisesRegex(GitTool.No, "behind"):
+            t("push")
+        self.assertEqual(t("pull"), [["merged"]])
+        t("push")
+        self.assertEqual(c("pull"), [["forward"]])
+        self.assertEqual((self.r / "copy" / "mast.txt").read_text(), "pine\n")
+        return t
+
+    def bare(self):
+        b = self.tmp / "srv" / "boat.git"
+        b.parent.mkdir()
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(b)], check=True)
+        self.git("config", "http.receivepack", "true", at=b)
+        return b
+
+    def test_a_folder_as_the_server(self):
+        self.far(str(self.bare()))
+
+    def test_http(self):
+        self.bare()
+        s = gitserver.Server(self.tmp / "srv")
+        self.addCleanup(s.close)
+        asked = []
+
+        def say(kind, text):
+            asked.append(kind)
+            return {"name": s.NAME, "password": s.PASSWORD if asked.count("password") != 1 else "wrong"}[kind]
+
+        t = self.far(s.url + "/old/boat.git", answer=say)
+        self.assertEqual(asked[:4], ["name", "password", "name", "password"])
+        t("remote", "origin", s.url + "/nowhere.git")
+        with self.assertRaisesRegex(GitTool.No, "nothere"):
+            t("fetch")
+        t = self.tool(answer=lambda *a: "")
+        t("remote", "origin", s.url + "/boat.git")
+        with self.assertRaisesRegex(GitTool.No, "stopped"):
+            t("fetch")
+        t("remote", "origin", "http://example.invalid/boat.git")
+        with self.assertRaisesRegex(GitTool.No, "plain"):
+            t("fetch")
+
+    def test_ssh(self):
+        b = self.bare()
+        if not sshserver.here():
+            self.skipTest("this computer has no sshd")
+        s = sshserver.Server(self.tmp / "server")
+        self.addCleanup(s.close)
+        p = mock.patch.dict(os.environ, {"DNR_SSH": str(s.ssh)})
+        p.start()
+        self.addCleanup(p.stop)
+        kind, b64 = (self.tmp / "server" / "host.pub").read_text().split()[:2]
+        (s.ssh / "known_hosts").write_text("[127.0.0.1]:%d %s %s\n" % (s.port, kind, b64))
+        self.far("ssh://" + s.address + sshserver.there(b))
+
+
+class LspTool(DayTool):
+    TOOL = "lsp"
+
+
+class Lsps(Case):
+    """A project in a little language, and a language server that knows it"""
+
+    def setUp(self):
+        super().setUp()
+        said = subprocess.run([str(DN), "--help"], capture_output=True, timeout=60)
+        if said.returncode or not (os.environ.get("DNR_DAYTOOL") or self.has_engine()):
+            self.assertFalse(os.environ.get("DNR_REQUIRE_TOOLS"), "this dn has no engine")
+            self.skipTest("this dn was built without its engine")
+        self.log = self.tmp / "server.log"
+        self.log.write_text("")
+        self.ship = self.l / "ship"
+        (self.ship / "hull").mkdir(parents=True)
+        (self.ship / ".git").mkdir()
+        self.main = self.ship / "main.boat"
+        self.main.write_bytes("def deck\ndef mast\n\u00e9\U0001f600 mast leak\nuse deck  twice\n".encode())
+        self.keel = self.ship / "hull" / "keel.boat"
+        self.keel.write_bytes(b"def keel\r\nmast on keel\r\n")
+        self.ini = self.tmp / "lsp.ini"
+        self.config()
+
+    def has_engine(self):
+        said = subprocess.run([str(DN), "--licenses"], capture_output=True, timeout=60).stdout.decode("utf-8", "replace").lower()
+        return "libgit2" in said
+
+    def config(self, how="", may="yes"):
+        server = Path(__file__).with_name("lspserver.py")
+        text = '[servers]\nboat = "%s" "%s" "%s" %s\n' % (sys.executable, server, self.log, how)
+        self.ini.write_text(text + ("\n[folders]\n%s = %s\n" % (self.ship, may) if may else ""), "utf-8")
+
+
+class LspEngine(Lsps):
+    def tool(self, *files):
+        t = LspTool(self.ini)
+        self.addCleanup(t.close)
+        for f in files:
+            t("open", str(f), f.read_bytes().decode())
+        return t
+
+    def news(self, t, want):
+        """Rows, until there is one like that"""
+        out, end = [], time.time() + 20
+        while time.time() < end:
+            out += t("news")
+            if want(out):
+                return out
+            time.sleep(0.05)
+        self.fail(out)
+
+    def test_consent_and_settings(self):
+        self.config(may="")
+        t = LspTool(self.ini)
+        self.addCleanup(t.close)
+        about = t("about", str(self.main))[0]
+        self.assertEqual((about[2], about[3]), (str(self.ship), "ask"))
+        with self.assertRaises(LspTool.No) as e:
+            t("open", str(self.main), "")
+        self.assertEqual(e.exception.args[0], "ask")
+        self.assertEqual(self.log.read_text(), "")
+        t("allow", str(self.ship), "yes")
+        self.assertIn("boat = ", self.ini.read_text("utf-8"))
+        t("open", str(self.main), "")
+        self.assertEqual(t("about", str(self.keel))[0][3], "yes")
+        t("allow", str(self.ship), "no")
+        with self.assertRaises(LspTool.No) as e:
+            t("open", str(self.main), "")
+        self.assertEqual(e.exception.args[0], "off")
+        self.assertEqual(self.ini.read_text("utf-8").count(str(self.ship)), 1)
+        with self.assertRaises(LspTool.No) as e:
+            t("about", str(self.ship / "x.unheard"))
+        self.assertEqual(e.exception.args[0], "unknown")
+
+    def test_a_program_of_the_project_is_not_started(self):
+        mine = self.ship / ("gopls.exe" if WIN else "gopls")
+        mine.write_bytes(b"x")
+        mine.chmod(0o755)
+        (self.ship / "go.mod").write_text("module x")
+        with mock.patch.dict(os.environ, {"PATH": "." + os.pathsep + str(self.tmp / "nothing"), "HOME": str(self.tmp), "USERPROFILE": str(self.tmp)}):
+            old = os.getcwd()
+            os.chdir(self.ship)
+            try:
+                t = LspTool(self.ini)
+            finally:
+                os.chdir(old)
+            self.addCleanup(t.close)
+            with self.assertRaisesRegex(LspTool.No, "gopls") as e:
+                t("about", str(self.ship / "a.go"))
+            self.assertEqual(e.exception.args[0], "missing")
+
+    def test_what_is_wrong(self):
+        t = self.tool(self.main)
+        rows = self.news(t, lambda r: any(x[0] == "p" for x in r))
+        self.assertEqual(next(x for x in rows if x[0] == "p"), ["p", "2", "8", "2", "12", "1", "boat", "The hull has a leak"])
+        self.assertIn("ready", [x[3] for x in rows if x[0] == "s"])
+        t("text", str(self.main), "def deck\nall is tight\n")
+        rows = self.news(t, lambda r: any(x[0] == "d" and x[2] == "0" for x in r))
+        self.assertFalse([x for x in rows if x[0] == "p"])
+        t("saved", str(self.main))
+        t("close", str(self.main))
+        with self.assertRaises(LspTool.No):
+            t("hover", str(self.main), "0", "5")
+        t.close()
+        said = self.log.read_text("utf-8")
+        for x in ("initialized", "didOpen", "language boat", "didChange", "didSave", "didClose", "answer [null, null]", "shutdown", "exit"):
+            self.assertIn(x, said)
+
+    def test_questions(self):
+        t = self.tool(self.main)
+        f = str(self.main)
+        self.assertEqual(t.raw("hover", f, "2", "4"), "def mast\n\nA part of the boat")
+        self.assertEqual(t("def", f, "2", "4"), [[f, "1", "4", "1", "8", "def mast", ""]])
+        self.assertEqual(sorted((Path(r[0]).name, r[1], r[2]) for r in t("uses", f, "1", "5")), [("keel.boat", "1", "0"), ("main.boat", "1", "4"), ("main.boat", "2", "3")])
+        self.assertEqual([(Path(r[0]).name, r[5], r[6]) for r in t("find", f, "kee")], [("keel.boat", "keel", "function")])
+        with self.assertRaises(LspTool.No) as e:
+            t("impl", f, "1", "5")
+        self.assertEqual(e.exception.args[0], "cannot")
+
+    def test_completing(self):
+        t = self.tool(self.main)
+        f = str(self.main)
+        text = self.main.read_bytes().decode()
+        t("text", f, text + "\u00e9 de")
+        rows = t("complete", f, "4", "4")
+        self.assertEqual((rows[0], [r[1:] for r in rows[1:]]), (["2"], [["deck", "function", "a part"]]))
+        n = self.log.read_text().count("textDocument/completion")
+        t("text", f, text + "\u00e9 dec")
+        self.assertEqual(len(t("complete", f, "4", "5")), 2)
+        self.assertEqual(self.log.read_text().count("textDocument/completion"), n, "it asked again")
+        self.assertEqual(t("pick", rows[1][0], f, "4", "5"), [["e", f, "4", "2", "4", "5", "deck"]])
+        t("text", f, text + "\u00e9 an")
+        rows = t("complete", f, "4", "4")
+        self.assertEqual(t("pick", rows[1][0], f, "4", "4"), [["e", f, "4", "2", "4", "4", "anchor()"], ["e", f, "0", "0", "0", "0", "use anchor\n"]])
+
+    def test_changing(self):
+        t = self.tool(self.main)
+        f = str(self.main)
+        self.assertEqual(sorted((Path(r[0]).name, r[1]) for r in t("rename", f, "1", "5", "pole")), [("keel.boat", "1"), ("main.boat", "2")])
+        self.assertEqual(self.keel.read_bytes(), b"def keel\r\nmast on keel\r\n")
+        rows = t("apply")
+        self.assertEqual([r for r in rows if r[0] == "e"], [["e", f, "2", "3", "2", "7", "pole"], ["e", f, "1", "4", "1", "8", "pole"]])
+        self.assertEqual([r for r in rows if r[0] == "w"], [["w", str(self.keel)]])
+        self.assertEqual(self.keel.read_bytes(), b"def keel\r\npole on keel\r\n")
+        self.assertEqual([p.name for p in self.keel.parent.iterdir()], ["keel.boat"])
+        with self.assertRaisesRegex(LspTool.No, "This is no name"):
+            t("rename", f, "1", "5", "a b")
+        self.assertEqual(t("format", f, "4", "yes"), [["e", f, "3", "8", "3", "10", " "]])
+        self.news(t, lambda r: any(x[0] == "p" for x in r))
+        rows = t("fixes", f, "2", "9", "2", "9")
+        self.assertEqual([r[1] for r in rows], ["Mend the leak", "Paint it"])
+        self.assertEqual(t("fix", rows[0][0]), [[f, "1"]])
+        self.assertEqual(t("apply"), [["e", f, "2", "8", "2", "12", "tight"]])
+        self.assertEqual(t("fix", rows[1][0]), [[f, "1"]])
+        self.assertEqual(t("apply"), [["e", f, "0", "0", "0", "0", "# painted\n"]])
+
+    def test_one_that_dies_and_one_that_is_slow(self):
+        self.config("dead")
+        t = self.tool(self.main)
+        rows = self.news(t, lambda r: any(x[0] == "s" and x[3] == "dead" for x in r))
+        self.assertIn("The boat has sunk", [x[4] for x in rows if x[0] == "s"])
+        with self.assertRaises(LspTool.No) as e:
+            t("hover", str(self.main), "1", "5")
+        self.assertEqual(e.exception.args[0], "dead")
+        self.config("slow")
+        t = self.tool(self.main)
+        began = time.time()
+        t("news")
+        self.assertLess(time.time() - began, 1, "it waits for the server")
+        t.write("hover", str(self.main), "1", "5")
+        time.sleep(0.2)
+        t.p.stdin.write(b"stop\n")
+        t.p.stdin.flush()
+        self.assertEqual(t.p.stdout.readline().split(), [b"no", b"stopped"])
+        self.assertLess(time.time() - began, 1.4)
+        self.assertIn("def mast", t.raw("hover", str(self.main), "1", "5"))
+
+
+class GuiLsp(Lsps):
+    ON = "await:given=1"
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(os.environ.__setitem__, "DNR_LSP", os.environ["DNR_LSP"])
+        os.environ["DNR_LSP"] = str(self.ini)
+
+    def code(self, *steps, name="main", **more):
+        return self.gui("text:ship", "enter", *(["text:hull", "enter"] if name == "keel" else []), "text:" + name, "f4", "wait", *steps, **more)
+
+    def test_the_first_time(self):
+        self.config(may="")
+        s = self.code("dump", "down", "f12", "dump", "enter", "wait", "await:wrong=", "await:line=2", "dump", "esc", "text:keel")
+        self.assertTrue(s["server"][0].startswith("1 "), s["server"])
+        self.assertIn("F12", s["message"][0])
+        self.assertIn("Start ", s["asks"][0])
+        self.assertIn("ship = yes", self.ini.read_text("utf-8"))
+        self.assertEqual(self.log.read_text().count("root "), 1)
+        self.config(may="")
+        s = self.code("f12", "right", "enter", "wait", "dump", "f12")
+        self.assertIn("ship = no", self.ini.read_text("utf-8"))
+        self.assertIn("is not used", s["message"][-1])
+        self.assertTrue(s["server"][-1].startswith("3 "))
+
+    def test_what_is_wrong(self):
+        s = self.code("await:wrong=", "dump", "alt+f8", "dump", "f9", "text:problems", "enter", "dump", "esc", "del", "wait", "pause:600")
+        self.assertEqual(s["wrong"], ["1 3:9 The hull has a leak"] * 3)
+        self.assertEqual((s["line"][1], s["column"][1]), ("3", "13"))
+        self.assertEqual((s["title"], s["choice"]), (["1 problem"], ["The hull has a leak (boat) | main.boat:3 [here]"]))
+        self.assertEqual(self.main.read_bytes().count(b"leak"), 1)
+
+    def test_going_there_and_back(self):
+        s = self.code("await:wrong=", "ctrl+l", "text:2:6", "enter", "shift+f12", "await:overlay=code", "dump", "text:keel", "dump", "enter", "dump", "f12", "await:line=2", "wait", "dump", "alt+left", "dump", "alt+left", "dump")
+        self.assertEqual(s["title"][0], "Used in 3 places")
+        self.assertEqual(len([c for c in s["choice"][:3] if "main.boat:" in c]), 2, s["choice"])
+        self.assertEqual(s["choice"][3], "mast on keel | keel.boat:2 [here]")
+        self.assertEqual(s["line"][-4:-1], ["2", "2", "2"])
+        self.assertIn("keel", " ".join(o for o in s["opened"] if "[here]" in o))
+
+    def test_what_is_this(self):
+        s = self.code("await:wrong=", "down", "end", "alt+f12", "await:overlay=words", "dump", "text:x", "dump")
+        self.assertEqual(s["about"], ["def mast", "", "A part of the boat"])
+        self.assertEqual(s["overlay"], ["words", "none", "none"])
+
+    def test_completing(self):
+        s = self.code("await:wrong=", "ctrl+end", "text:d", "text:e", "wait", "dump", "text:c", "wait", "dump", "enter", "dump", "text:dec", "wait", "down", "enter", "wait", "f2")
+        self.assertEqual(s["word"], ["deck [here]", "deck [here]"])
+        self.assertTrue(self.main.read_bytes().decode().endswith("twice\ndec\ndeck"), self.main.read_bytes())
+        s = self.code("await:wrong=", "ctrl+end", "enter", "text:an", "ctrl+space", "wait", "tab", "wait", "f2", "dump", "ctrl+z", "f2")
+        text = self.main.read_bytes().decode()
+        self.assertTrue(text.startswith("def deck") and text.endswith("deck\nan"), text)
+
+    def test_what_is_added_elsewhere(self):
+        self.code("await:wrong=", "ctrl+end", "text:an", "ctrl+space", "wait", "enter", "wait", "text:!", "f2")
+        self.assertEqual(self.main.read_bytes().decode(), "use anchor\ndef deck\ndef mast\n\u00e9\U0001f600 mast leak\nuse deck  twice\nanchor()!")
+
+    def test_renaming(self):
+        s = self.code("await:wrong=", "ctrl+l", "text:2:6", "enter", "shift+f6", "dump", "ctrl+a", "text:pole", "enter", "await:overlay=confirm", "dump", "enter", "wait", "dump", "f2")
+        self.assertEqual((s["asks"][0], s["typed"][0]), ("Rename mast", "mast"))
+        self.assertEqual(s["asks"][1], "Change 3 places in 2 files?")
+        self.assertIn("Renamed in 2 files", s["message"][2])
+        self.assertEqual(self.main.read_bytes().decode(), "def deck\ndef pole\n\u00e9\U0001f600 pole leak\nuse deck  twice\n")
+        self.assertEqual(self.keel.read_bytes(), b"def keel\r\npole on keel\r\n")
+
+    def test_mending_and_laying_out(self):
+        s = self.code("await:wrong=", "alt+f8", "alt+enter", "await:overlay=code", "dump", "enter", "wait", "alt+shift+f", "wait", "f2", "dump", "ctrl+z", "ctrl+z", "f2")
+        self.assertEqual(s["choice"], ["Mend the leak |  [here]", "Paint it | "])
+        self.assertEqual(self.main.read_bytes().decode(), "def deck\ndef mast\n\u00e9\U0001f600 mast leak\nuse deck  twice\n")
+        self.code("await:wrong=", "alt+f8", "alt+enter", "await:overlay=code", "enter", "wait", "alt+shift+f", "wait", "f2")
+        self.assertEqual(self.main.read_bytes().decode(), "def deck\ndef mast\n\u00e9\U0001f600 mast tight\nuse deck twice\n")
+
+    def test_the_menu(self):
+        s = self.code("await:wrong=", "f9", "dump", "text:find", "enter", "text:ke", "enter", "await:overlay=code", "dump", "enter", "dump", "wait", "f9", "text:do not", "enter", "wait")
+        self.assertIn("F12", " ".join(s["choice"]))
+        self.assertIn("keel | keel.boat:1 [here]", s["choice"])
+        self.assertIn("ship = no", self.ini.read_text("utf-8"))
+
+    def test_one_that_dies(self):
+        self.config("dead")
+        s = self.code("pause:2500", "dump", "text:x", "f12")
+        self.assertIn("The boat has sunk", s["message"][0])
+        self.assertIn("The boat has sunk", s["message"][1])
+
+    def test_a_slow_one_does_not_hold_up_the_window(self):
+        self.config("slow")
+        began = time.time()
+        s = self.code("down", "end", "alt+f12", "text:x", "text:y", "f2")
+        self.assertLess(time.time() - began, 12)
+        self.assertIn(b"mastxy", self.main.read_bytes())
+
+    def test_other_files_have_none(self):
+        (self.l / "a.txt").write_text("a\n")
+        s = self.gui("text:a.txt", "f4", "wait", "f9", "dump", "f12")
+        self.assertNotIn("server", s)
+        self.assertIn("no language server", s["message"][0])
+
+
+class TuiLsp(InTerminal, Lsps):
+    F12, SF12, AF12, AF8, SF6 = "\x1b[24~", "\x1b[24;2~", "\x1b[24;3~", "\x1b[19;3~", "\x1b[17;2~"
+    UP, ALT_LEFT, ALT_ENTER, COMPLETE, UNDO, CTRL_END = "\x1b[A", "\x1b[1;3D", "\x1b\r", "\x00", "\x1b\x7f", "\x1b[1;5F"
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(os.environ.__setitem__, "DNR_LSP", os.environ["DNR_LSP"])
+        os.environ["DNR_LSP"] = str(self.ini)
+        # the panels begin in the folder of the project
+        self.l = self.ship
+
+    def edit(self, wait="leak (boat)"):
+        s = self.open_(F4, "Edit - ", "def mast", name="main")
+        s.send(DOWN * 2)
+        s.until(lambda: s.shows(wait))      # it may have been there before
+        return s
+
+    def saved(self, s, text, f=None):
+        s.send(F2)
+        end = time.time() + 10
+        while time.time() < end and (f or self.main).read_bytes().decode() != text:
+            s.drain(0.1)
+        self.assertEqual((f or self.main).read_bytes().decode(), text)
+
+    def test_the_first_time(self):
+        self.config(may="")
+        s = self.edit("F12 starts it")
+        s.send(self.F12)
+        s.until(lambda: s.shows("Start python", "for ship?"))
+        s.send("\r")
+        s.until("Nothing was found")
+        s.send(HOME)
+        s.until("leak (boat)")
+        self.assertIn("ship = yes", self.ini.read_text("utf-8"))
+        self.assertTrue(s.close())
+
+    def test_what_is_wrong(self):
+        s = self.edit()
+        # the wide letter before it takes two places
+        self.assertEqual(s.screen.colour("eak"), s.screen.colour("The hull has"))
+        self.assertNotEqual(s.screen.colour("eak"), s.screen.colour("mast leak"))
+        s.send(HOME + self.AF8)
+        s.until("3:10 [")
+        s.send(DOWN)
+        s.until(lambda: not s.shows("leak (boat)"))
+
+    def test_there_and_back(self):
+        s = self.edit()
+        s.send(self.UP + END + self.SF12)
+        s.until(lambda: s.shows("Where it is used", "keel.boat:2", "main.boat:3"))
+        s.send("keel")
+        s.until(lambda: not s.shows("main.boat:3"))
+        s.send("\r")
+        s.until(lambda: s.shows("def keel", "2:1 ["))
+        s.send(self.F12)
+        s.until(lambda: s.shows("use deck", "2:5 ["))
+        s.send(self.ALT_LEFT)
+        s.until(lambda: s.shows("mast on keel", "2:1 ["))
+
+    def test_what_is_this(self):
+        s = self.edit()
+        s.send(self.UP + END + self.AF12)
+        s.until("A part of the boat")
+        s.send(END)
+        s.until(lambda: not s.shows("A part of the boat"))
+
+    def test_completing(self):
+        s = self.edit()
+        s.send(self.CTRL_END)
+        for c in "de":
+            s.send(c)
+        s.until(lambda: s.shows("deck", "a part", "function"))
+        s.send("\t")
+        s.until(lambda: not s.shows("a part"))
+        s.send("\r")
+        s.send("an" + self.COMPLETE)
+        s.until("anchor")
+        s.send("\r")
+        s.until("anchor()")
+        self.saved(s, "use anchor\ndef deck\ndef mast\n\u00e9\U0001f600 mast leak\nuse deck  twice\ndeck\nanchor()")
+        s.send(self.UNDO)
+        s.until(lambda: not s.shows("anchor()"))
+        self.saved(s, "def deck\ndef mast\n\u00e9\U0001f600 mast leak\nuse deck  twice\ndeck\nan")
+
+    def test_renaming(self):
+        s = self.edit()
+        s.send(self.UP + END + self.SF6)
+        s.until("New name")
+        s.send(HOME + "\x19pole\r")
+        s.until("Places to change: 3, files: 2")
+        s.send("\r")
+        s.until("Renamed. Files: 2")
+        self.assertEqual(self.keel.read_bytes(), b"def keel\r\npole on keel\r\n")
+        self.saved(s, "def deck\ndef pole\n\u00e9\U0001f600 pole leak\nuse deck  twice\n")
+
+    def test_mending(self):
+        s = self.edit()
+        s.send(self.AF8)
+        s.until("3:10 [")
+        s.send(self.ALT_ENTER)
+        s.until(lambda: s.shows("Mend the leak", "Paint it"))
+        s.send("\r")
+        s.until("mast tight")
+        self.saved(s, "def deck\ndef mast\n\u00e9\U0001f600 mast tight\nuse deck  twice\n")
+
+
+class ScriptTool(DayTool):
+    TOOL = "script"
+
+    @staticmethod
+    def args(home):
+        return []
+
+
+class Scripts(Case):
+    """The user's own commands"""
+
+    def setUp(self):
+        super().setUp()
+        said = subprocess.run([str(DN), "--licenses"], capture_output=True, timeout=60).stdout.decode("utf-8", "replace").lower()
+        if "mlua" not in said and not os.environ.get("DNR_DAYTOOL"):
+            self.assertFalse(os.environ.get("DNR_REQUIRE_TOOLS"), "this dn runs no scripts")
+            self.skipTest("this dn was built without its engine")
+        self.own = self.tmp / "commands"
+        self.own.mkdir()
+        self.addCleanup(os.environ.pop, "DNR_COMMANDS", None)
+        os.environ["DNR_COMMANDS"] = str(self.own)
+        for n, t in (("a.txt", "one\n"), ("b.txt", "two\n"), ("c.jpg", "x")):
+            (self.l / n).write_bytes(t.encode())
+
+    def script(self, text, called="try", **head):
+        f = self.own / (called + ".lua")
+        f.write_bytes(("".join("-- %s: %s\n" % (k.rstrip("_"), v) for k, v in head.items()) + text).encode())
+        return f
+
+
+class ScriptEngine(Scripts):
+    def run_(self, text, *files, answers=(), edited="", body="", chosen="", **more):
+        answers = list(answers)
+        self.asked = []
+
+        def answer(kind, what):
+            self.asked.append((kind, what))
+            return answers.pop(0)
+
+        t = ScriptTool("", answer)
+        self.addCleanup(t.close)
+        return t("run", str(self.script(text, **more)), str(self.l), str(self.r), str(files[0]) if files else "", edited, body, chosen, *map(str, files))
+
+    def bad(self, text, *files, **more):
+        with self.assertRaises(ScriptTool.No) as e:
+            self.run_(text, *files, **more)
+        self.assertEqual(e.exception.args[0], "script")
+        return e.exception.args[1]
+
+    def test_what_it_knows(self):
+        s = self.run_('for k, v in ipairs(dn.files) do dn.say(k, v) end dn.say(dn.folder) dn.say(dn.other) dn.say(dn.file) dn.say(dn.text) dn.say(_VERSION)', self.l / "a.txt", self.l / "b.txt")
+        self.assertEqual([r[1:] for r in s], [["1", str(self.l / "a.txt")], ["2", str(self.l / "b.txt")], [str(self.l)], [str(self.r)], [str(self.l / "a.txt")], ["nil"], ["Lua 5.5"]])
+        s = self.run_('dn.replace(dn.text:upper()) dn.insert(dn.chosen .. "\\t%") dn.say(dn.edited)', edited="x y.txt", body="a\nb\u00e9", chosen="b")
+        self.assertEqual(s, [["text", "A\nB\u00e9"], ["put", "b\t%"], ["say", "x y.txt"]])
+
+    def test_questions(self):
+        text = 'local a = dn.ask("Your name", "Ada") local b, n = dn.choose("Which", {"x", {name = "y", v = 5}}) local c = dn.confirm("Really?") dn.say(tostring(a) .. tostring(b and b.v) .. tostring(n) .. tostring(c))'
+        self.assertEqual(self.run_(text, answers=["+Bo", "+1", "+"]), [["say", "Bo52true"]])
+        self.assertEqual(self.asked, [("line", "Your name\nAda"), ("choose", "Which\nx\ny"), ("yes", "Really?")])
+        self.assertEqual(self.run_(text, answers=["-", "-", "-"]), [["say", "nilnilnilfalse"]])
+
+    def test_files(self):
+        s = self.run_("""
+            local t = dn.read("a.txt") .. dn.read(dn.join(dn.folder, "b.txt"))
+            dn.mkdir("new/deep")
+            dn.write("new/deep/\u00fc.txt", t)
+            dn.copy("new", "again")
+            dn.move("again/deep/\u00fc.txt", "z.txt")
+            for _, f in ipairs(dn.list()) do print(f.name, f.folder, f.folder or f.size, f.ext) end
+            dn.say(dn.info("nothing"), dn.exists("a.txt"), dn.exists("nothing"))
+            local f = io.open("b.txt") dn.say(f:read("a")) f:close()
+            dn.open("a.txt", 3) dn.go("new")
+        """)
+        self.assertEqual(s[0], ["say", "nil", "true", "false"])
+        self.assertEqual(s[1:4], [["say", "two\n"], ["open", str(self.l / "a.txt"), "3"], ["go", str(self.l / "new"), "0"]])
+        self.assertEqual((s[4][:2]), ["show", "try"])
+        self.assertIn("a.txt\tfalse\t%d\ttxt\n" % (self.l / "a.txt").stat().st_size, s[4][2])
+        self.assertIn("again\ttrue\ttrue\t\n", s[4][2])
+        self.assertEqual((self.l / "z.txt").read_text(), "one\ntwo\n")
+        self.assertEqual((self.l / "new" / "deep" / "\u00fc.txt").read_text(), "one\ntwo\n")
+        self.assertIn("is there already", self.bad('dn.copy("a.txt", "b.txt")'))
+        self.assertEqual((self.l / "b.txt").read_text(), "two\n")
+        self.run_('dn.copy("a.txt", "b.txt", true) dn.move("c.jpg", "C.JPG")')
+        self.assertEqual(((self.l / "b.txt").read_text(), sorted(x.name for x in self.l.iterdir() if x.suffix.lower() == ".jpg")), ("one\n", ["C.JPG"]))
+        self.run_('dn.copy("b.txt", "b.txt", true)')
+        self.assertEqual(((self.l / "b.txt").read_text(), [x.name for x in self.l.iterdir() if ".dn-" in x.name]), ("one\n", []))
+        # two files where large and small letters differ
+        if not (self.l / "A.TXT").exists():
+            (self.l / "A.TXT").write_text("another")
+            self.assertIn("is there already", self.bad('dn.move("a.txt", "A.TXT")'))
+            self.assertEqual((self.l / "A.TXT").read_text(), "another")
+        self.assertEqual(self.run_('dn.trash("a.txt") dn.say("gone")', answers=["+"]), [["say", "gone"]])
+        self.assertEqual(self.asked, [("trash", str(self.l / "a.txt"))])
+        self.assertIn("no room", self.bad('dn.trash("a.txt")', answers=["-no room"]))
+
+    def test_programs(self):
+        s = self.run_('local r = dn.run([[%s]], {"-c", "import sys, os; print(sys.argv[1:], os.getcwd()); sys.exit(3)"}, "a b", 5) dn.say(r.ok, r.code, r.out)' % sys.executable)
+        self.assertEqual(s[0][1:3], ["false", "3"])
+        self.assertIn("['a b', '5'] " + str(self.l), s[0][3])
+        s = self.run_('dn.say(select(3, os.execute("echo hello"))) io.write("x", 1) io.stdout:write("y"):write("z") io.stderr:write("e")')
+        self.assertEqual((s[0], s[1][2].split()), (["say", "0"], ["hello", "x1yze"]))
+        self.assertIn("nothing-like-it", self.bad('dn.run("nothing-like-it")'))
+
+    def test_mistakes(self):
+        self.assertTrue(self.bad("local x = 1\nlocal y = x.z.a").startswith("try.lua:2: attempt to index"))
+        self.assertTrue(self.bad("x = = 1").startswith("try.lua:1: "))
+        self.assertTrue(self.bad('\n\ndn.read("nothing")').startswith("try.lua:3: nothing: "))
+        self.assertTrue(self.bad('error("My own words")').startswith("try.lua:1: My own words"))
+        self.assertEqual(self.run_('dn.say("a") os.exit(1) dn.say("b")'), [["say", "a"]])
+        # what reads from dn itself is not there
+        self.assertIn("nil", self.bad("io.read()"))
+
+    def test_the_one_of_the_readme(self):
+        text = (Path(__file__).parent.parent / "README.md").read_text("utf-8").split("```lua\n")[1].split("```")[0]
+        self.assertEqual(self.run_(text, edited="x", body="a\n\nb"), [["text", "1. a\n\n2. b"]])
+
+    def test_shared_parts_and_stopping(self):
+        (self.own / "lib").mkdir()
+        (self.own / "lib" / "words.lua").write_text("return {shout = function(x) return x:upper() end}")
+        self.assertEqual(self.run_('dn.say(require("words").shout("hi"))'), [["say", "HI"]])
+        t = ScriptTool("")
+        self.addCleanup(t.close)
+        t.write("run", str(self.script("while true do end")), str(self.l))
+        time.sleep(0.5)
+        t.p.stdin.write(b"stop\n")
+        t.p.stdin.flush()
+        self.assertEqual(t.p.stdout.readline().split(), [b"no", b"stopped"])
+
+
+class GuiScripts(Scripts):
+    COUNT = 'dn.say(#dn.files .. " files, " .. #dn.read(dn.files[1]) .. " bytes")'
+
+    def test_the_first_one(self):
+        s = self.gui("alt+f10", "dump", "ins", "text:Count: them all!", "enter", "wait", "dump", "esc", "text:a.txt", "alt+f10", "dump", "enter", "wait")
+        self.assertEqual(s["overlay"][:2], ["commands", "none"])
+        self.assertEqual((s["screen"][1], s["file"]), ("edit", [str(self.own / "count--them-all!.lua")]))
+        self.assertIn("Count: them all! | What it does, in a few words |  [here]", s["choice"])
+        self.assertEqual(s["message"][-1], "1 files, 4 bytes")
+
+    def test_keys_and_where_they_fit(self):
+        self.script(self.COUNT, "count", name="Count", key="ctrl+alt+k", for_="txt")
+        self.script("dn.say('copied')", "taken", name="Mine", key="f5")
+        self.script("dn.replace(dn.text:upper())", "loud", name="Loud", key="ctrl+alt+l", for_="text")
+        s = self.gui("text:a.txt", "ins", "ins", "ctrl+alt+k", "wait", "dump", "alt+f10")
+        self.assertEqual(s["message"][0], "2 files, 4 bytes")
+        self.assertEqual(s["choice"], ["Count |  | Ctrl+Alt+K [here]", "Mine |  | F5"])
+        self.assertEqual(self.gui("text:c.jpg", "alt+f10")["choice"], ["Mine |  | F5 [here]"])
+        self.assertEqual(self.gui("text:a.txt", "f5", "dump")["overlay"][0], "prompt")
+        self.gui("text:a.txt", "f4", "wait", "ctrl+alt+l", "wait", "f2")
+        self.assertEqual((self.l / "a.txt").read_text(), "ONE\n")
+
+    def test_in_a_text(self):
+        self.script('dn.replace((dn.chosen or dn.text):gsub("%w+", "<%0>"))', "mark", for_="text")
+        s = self.gui("text:a.txt", "f4", "wait", "end", "enter", "text:two three", "shift+home", "alt+f10", "enter", "wait", "f2", "dump", "ctrl+z", "ctrl+a", "right", "alt+f10", "enter", "wait", "f2")
+        self.assertEqual((self.l / "a.txt").read_text().split(), ["<one>", "<two>", "<three>"])
+        self.assertEqual(s["overlay"], ["none"] * 2)
+
+    def test_questions(self):
+        self.script("""
+            local name = dn.ask("Who?", "Ada")
+            local how = dn.choose("How", {"softly", "loudly"})
+            if dn.confirm("Say it?") then dn.say(tostring(name) .. " " .. tostring(how)) else dn.say("nothing") end
+        """, "greet")
+        s = self.gui("alt+f10", "enter", "await:asks=Who?", "text:Bo", "enter", "await:title=How", "text:loud", "dump", "enter", "await:asks=greet", "dump", "enter", "wait")
+        self.assertEqual(s["choice"], ["loudly |  [here]"])
+        self.assertEqual(s["detail"], ["Say it?"])
+        self.assertEqual(s["message"][-1], "Bo loudly")
+        s = self.gui("alt+f10", "enter", "await:asks=Who?", "esc", "await:title=How", "esc", "await:asks=greet", "enter", "wait")
+        self.assertEqual((s["message"][-1], s["overlay"][-1]), ("nil nil", "none"))
+
+    def test_what_it_prints_and_opens(self):
+        self.script('print("a\\tb") for i = 1, 3 do print(i) end', "print", name="Three of them")
+        s = self.gui("text:a.txt", "alt+f10", "enter", "wait", "dump", "esc", "dump")
+        self.assertEqual((s["screen"][0], s["out"][1:4]), ("output", ["1", "2", "3"]))
+        self.script('dn.write("made.txt", "1\\n2\\n3\\n") dn.open("made.txt", 2)', "print")
+        s = self.gui("alt+f10", "enter", "wait")
+        self.assertEqual((s["screen"], s["line"]), (["edit"], ["2"]))
+        (self.l / "sub").mkdir()
+        self.script('dn.go(dn.join(dn.folder, "sub"))', "print")
+        self.assertEqual(self.gui("alt+f10", "enter", "wait")["path0"], [str(self.l / "sub")])
+        s = self.gui("alt+f10", "f1", "dump")
+        self.assertIn("  dn.files                    the marked files, or the one under the cursor", s["out"])
+
+    def test_mistakes_and_deleting(self):
+        f = self.script("\n\ndn.say(x.y)", "wrong", name="Wrong")
+        s = self.gui("alt+f10", "enter", "wait", "dump", "enter", "dump")
+        self.assertIn("gone wrong", s["asks"][0])
+        self.assertTrue(s["detail"][0].startswith("Line 4: "), s["detail"])
+        self.assertEqual((s["file"][0], s["line"][0]), (str(f), "4"))
+        s = self.gui("alt+f10", "f8", "dump", "enter", "dump")
+        self.assertEqual((s["asks"][0], s["overlay"][1], f.exists()), ("Delete Wrong?", "commands", True))
+        s = self.gui("alt+f10", "f8", "right", "enter", "dump")
+        self.assertEqual((s["overlay"][0], s.get("choice"), f.exists()), ("commands", None, False))
+
+    def test_stopping_and_the_palette(self):
+        self.script("while true do end", "forever", name="Go on forever")
+        began = time.time()
+        s = self.gui("ctrl+p", "text:forever", "enter", "pause:500", "dump", "esc", "wait")
+        self.assertEqual((s["overlay"][0], s["message"][-1]), ("running", "Go on forever was stopped"))
+        self.assertLess(time.time() - began, 15)
+
+
+class TuiScripts(InTerminal, Scripts):
+    MINE, F8, CTRL_ALT = "\x1b[21;3~", "\x1b[19~", "\x1b"
+
+    def panel(self, name="c.jpg"):
+        for f in self.exe.parent.glob("*.DSK"):
+            f.unlink()
+        s = self.s = Terminal(self.exe, self.l)
+        self.addCleanup(s.close)
+        s.until(lambda: s.shows("F10", name))
+        s.drain(0.5)
+        return s
+
+    def saved(self, s, f, text):
+        s.send(F2)
+        end = time.time() + 10
+        while time.time() < end and f.read_bytes().decode() != text:
+            s.drain(0.1)
+        self.assertEqual(f.read_bytes().decode(), text)
+
+    def test_the_first_one(self):
+        s = self.panel()
+        s.send(self.MINE)
+        s.until("Ins makes the first one")
+        s.send(INS)
+        s.until("What is it called?")
+        s.send("Sizes\r")
+        s.until(lambda: s.shows("-- name: Sizes", "Edit - "))
+        self.assertTrue((self.own / "sizes.lua").exists())
+        s.send("\x1b")
+        s.until(lambda: not s.shows("-- name: Sizes"))
+        s.send(END)
+        s.send(self.MINE)
+        s.until("What it does, in a few words")
+        s.send("\r")
+        s.until("1 files, 4 bytes")
+
+    def test_keys_and_questions(self):
+        self.script("""
+            local name = dn.ask("Who is it?", "Ada")
+            local how, n = dn.choose("How loud", {"softly", "loudly"})
+            if dn.confirm("Say it?") then dn.write("said.txt", tostring(name) .. " " .. tostring(how) .. " " .. n .. " " .. #dn.files) end
+        """, "greet", name="Greet", key="ctrl+alt+k", for_="files")
+        s = self.panel()
+        s.send(END)
+        s.send("\x1b\x0b")
+        s.until(lambda: s.shows("Greet", "Who is it?", "Ada"))
+        s.send("Bo\r")
+        s.until("How loud")
+        s.send("loud")
+        s.until(lambda: not s.shows("softly"))
+        s.send("\r")
+        s.until("Say it?")
+        s.send("\r")
+        s.until("said.txt")
+        self.assertEqual((self.l / "said.txt").read_text(), "Bo loudly 2 1")
+
+    def test_in_a_text(self):
+        self.script('dn.replace((dn.chosen or dn.text):gsub("%w+", "<%0>"))', "mark", name="Mark the words", key="ctrl+alt+k", for_="text")
+        self.script('dn.insert("1\\n\u00e9") dn.say("Put in: " .. dn.edited:match("[^/\\\\]+$"))', "put", name="Put", for_="text")
+        self.script("", "other", name="For files", for_="files")
+        f = self.l / "z.txt"
+        f.write_bytes(b"one two\nthree\n")
+        s = self.open_(F4, "Edit - ", "one two", name="z.txt")
+        s.send(self.MINE)
+        s.until("Mark the words")
+        self.assertFalse(s.shows("For files"))
+        s.send("Mark\r")
+        s.until(lambda: s.shows("<one> <two>", "<three>"))
+        s.send("\x1b\x7f")
+        s.until(lambda: s.shows("one two") and not s.shows("<one>"))
+        # a marked part
+        s.send(HOME + "\x0bB" + "\x1b[C" * 3 + "\x0bK" + "\x1b\x0b")
+        s.until("<one> two")
+        s.send(END + self.MINE)
+        s.until("My commands")
+        s.send("Put\r")
+        s.until("Put in: z.txt")
+        self.saved(s, f, "<one> two1\n\u00e9\nthree\n")
+
+    def test_what_it_prints_and_opens(self):
+        (self.l / "sub").mkdir()
+        (self.l / "sub" / "inside.txt").write_text("x")
+        self.script('print("a\\tb") print(#dn.list())', "print", name="Print")
+        self.script('dn.go("sub")', "go", name="Go there")
+        self.script('dn.write("made.txt", ("line\\n"):rep(40) .. "here\\n") dn.open("made.txt", 41)', "make", name="Make")
+        s = self.panel()
+        s.send(self.MINE)
+        s.until("My commands")
+        s.send("Print\r")
+        s.until(lambda: s.shows("a       b", "4", "Close"))
+        s.send("\r" + self.MINE)
+        s.until("My commands")
+        s.send("Make\r")
+        s.until(lambda: s.shows("here", "41:1 ["))
+        s.send("\x1b")
+        s.until("made.txt")
+        s.send(self.MINE)
+        s.until("My commands")
+        s.send("Go\r")
+        s.until("inside")
+
+    def test_mistakes_stopping_deleting(self):
+        f = self.script("\n\ndn.say(x.y)", "wrong", name="Wrong")
+        self.script('dn.progress("Counting the waves", 1, 4) while true do end', "waves", name="Waves")
+        s = self.panel()
+        s.send(self.MINE)
+        s.until("Wrong")
+        s.send("Wrong\r")
+        s.until(lambda: s.shows("Line 4: ", "change it?"))
+        s.send("\r")
+        s.until(lambda: s.shows("dn.say(x.y)", "4:1 ["))
+        s.send("\x1b")
+        s.until("c.jpg")
+        s.send(self.MINE)
+        s.until("Waves")
+        s.send("Waves\r")
+        s.until(lambda: s.shows("Counting the waves", "25%", "Esc stops it"))
+        s.send("\x1b")
+        s.until(lambda: not s.shows("Counting the waves"))
+        s.send(self.MINE)
+        s.until("Waves")
+        s.send("Wrong" + self.F8)
+        s.until("Delete Wrong?")
+        s.send("\r")
+        s.until(lambda: s.shows("Waves") and not s.shows("Wrong"))
+        self.assertFalse(f.exists())
+        s.send("\x1bOP")
+        s.until("Alt-F10 shows commands of your own")
 
 
 class Code(Case):

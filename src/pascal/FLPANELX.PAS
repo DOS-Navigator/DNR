@@ -141,7 +141,7 @@ uses
 
   CmdLine, ArcView, Archiver, UUcode, DiskImg, DiskInfo,
   FileCopy, DnUtil
-  {$IFNDEF CPUI8086}, TagMeta, MailView, PdfView, PicView, MusView, SeekView, FileJob, SpotDrv {$ENDIF}
+  {$IFNDEF CPUI8086}, TagMeta, MailView, PdfView, PicView, MusView, SeekView, DiffView, GitView, OwnView, FileJob, SpotDrv {$ENDIF}
   {DNApp, Startup, Memory, FileCopy, DnMessages, Menus, DiskInfo, Validate,
   Dialogs, Commands, HistList, Tree, FBB, RStrings, UUCode, Swe,
   ArcView, CmdLine, Histries, Archiver, Gauges, Gauge, FileFind, FlPanel,
@@ -1771,6 +1771,11 @@ begin
               cmPdfJoin: begin CM_PdfJoin(@Self); CE end;
               cmMusic: begin CM_Music(@Self); CE end;
               cmSeek: begin CM_Seek(@Self); CE end;
+              cmCompareFiles: begin CM_Compare(@Self); CE end;
+              cmGit: begin CM_Git(@Self); CE end;
+              cmGitFile: begin CM_GitFile(@Self); CE end;
+              cmClone: begin CM_Clone(@Self); CE end;
+              cmOwn, cmOwnKey: begin CM_Own(@Self, Event.Command = cmOwnKey); CE end;
 {$ENDIF}
               cmPanelLongCopy: begin CM_LongCopy(@Self); CE end;
               cmEnableView: begin ViewEnabled := On; SendLocated; end;

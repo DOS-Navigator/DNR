@@ -23,6 +23,7 @@ begin
   TermEnd;
   FreeAndNil(WbProc);
   FreeAndNil(Bk); FreeAndNil(Pd); FreeAndNil(Pict);
+  FreeAndNil(Cmr); FreeAndNil(Gt);
   FreeAndNil(CdDoc); FreeAndNil(Doc);
   inherited Destroy;
 end;
@@ -45,6 +46,8 @@ begin
     scMusic: Result := 'Music';
     scDay: Result := 'Your day';
     scSeek: Result := 'Search';
+    scDiff: if Cmr <> nil then begin Result := NameOf(Cmr.Name[1]); if not SameName(Result, NameOf(Cmr.Name[0])) then Result := NameOf(Cmr.Name[0]) + ' and ' + Result end;
+    scGit: if Gt <> nil then begin if Gt.Root <> '' then Result := NameOf(Gt.Root) else Result := NameOf(Gt.Folder); Result := Result + ' (git)' end;
     scTerm:
       begin
         if Tm <> nil then Result := Trim(Tm.Title);
@@ -67,6 +70,7 @@ begin
     scWeb: Result := WbUrl;
     scPdf, scSheet: if Pd <> nil then Result := Pd.Path;
     scPics: if Pict <> nil then Result := Pict.Doc.Path;
+    scGit: if Gt <> nil then if Gt.Root <> '' then Result := Gt.Root else Result := Gt.Folder;
     scTerm: begin if Tm <> nil then Result := Tm.Folder; if Result = '' then Result := TmDir end;
   end;
 end;
@@ -84,6 +88,8 @@ begin
     scPanels: Result := icFolder;
     scDay: Result := icCalendar;
     scSeek: Result := icSearch;
+    scDiff: Result := icCompare;
+    scGit: Result := icBranch;
   else Result := icDoc;
   end;
 end;
@@ -94,6 +100,7 @@ begin
   case Screen of
     scEdit: Result := (Doc <> nil) and Doc.Modified;
     scPdf: Result := (Pd <> nil) and Pd.Modified;
+    scDiff: Result := (Cmr <> nil) and Cmr.Modified;
     scPics: Result := (Pict <> nil) and Pict.Dirty;
     scTerm: Result := (Pt <> nil) and Pt.Working;
     scWrite: Result := (DrTouched or (Doc <> nil) and Doc.Modified) and not DrBusy;
@@ -104,7 +111,7 @@ end;
 { It waits for something, also while nobody looks at it }
 function TPage.Loading: Boolean;
 begin
-  Result := (WbProc <> nil) or
+  Result := (WbProc <> nil) or ((Gt <> nil) and Gt.Working) or
             ((Pd <> nil) and (not Pd.Idle or PdReady and ((PdMiss <> pwNone) or (PdLeftOver > 0) or PdSelAsk))) or
             ((Pict <> nil) and Pict.Busy);
 end;
@@ -168,10 +175,29 @@ begin
   Inc(UseClock);
   LastUse := UseClock;
   if I = 0 then Refresh;
+  if Ov = ovNone then PageBack;
   { a note may have been written meanwhile }
   if (Screen = scDay) and (Agd <> nil) then Agd.Reload;
   AltTap := False;
   Dirty := True;
+end;
+
+{ One comes back to this page: what it shows may have changed meanwhile }
+procedure TApp.PageBack;
+begin
+  if (Screen = scGit) and (Gt <> nil) and Gt.Known then Gt.Arrive;
+  if (Screen = scDiff) and (Cmr <> nil) and not Cmr.Modified and Cmr.Stale then begin Cmr.Reload; Say('Read again, it has changed') end;
+end;
+
+{ The folder whose repository is meant }
+function TApp.GitPlace: AnsiString;
+begin
+  Result := P[Act].Path;
+  case Screen of
+    scView, scEdit: if Doc <> nil then Result := ParentOf(Doc.Path);
+    scTerm: Result := Where_;
+    scDiff: if (Cmr <> nil) and (Cmr.Doc[1].Time <> 0) then Result := ParentOf(Cmr.Doc[1].Path) else if (Cmr <> nil) and (Cmr.Root <> '') then Result := Cmr.Root;
+  end;
 end;
 
 { To the panels, only to open something there: closing it leads back to where one was }
@@ -256,6 +282,7 @@ begin
   SwapWith(Pages[PgNow]);
   C.View(PaneR);
   Gone.Free;
+  if Ov = ovNone then PageBack;
   Dirty := True;
 end;
 
@@ -310,6 +337,8 @@ begin
     scMusic: CloseMusic;
     scDay: CloseDay;
     scSeek: CloseSeek;
+    scDiff: CloseCompare;
+    scGit: CloseGit;
     scTerm:
       if Pt.Working then Confirm(cfTermEnd, 'End what runs in this terminal?', [StillRuns], ['End it', 'Keep it'], True)
       else CloseTerm;
@@ -543,6 +572,8 @@ begin
     scMusic: DrawMusic;
     scDay: DrawDay;
     scSeek: DrawSeek;
+    scDiff: DrawCompare;
+    scGit: DrawGit;
     scTerm: DrawTerm;
   end;
   InFront := True;
@@ -685,7 +716,7 @@ var
 begin
   Result := ((Job <> nil) and (Job.State <> jsAsk)) or FindOn or (Sh <> nil) or
             (Lanes[tlTmsu].Q <> nil) or (Lanes[tlExif].Q <> nil) or (PvAsk <> 0) or
-            CodeBusy or (PvPdfAt <> 0) or ((PvPdf <> nil) and (PvBook = nil)) or ((Mu <> nil) and not Mu.Settled) or (MsNew <> nil) or
+            CodeBusy or LspWaits or ((Own <> nil) and not OwAsked) or (PvPdfAt <> 0) or ((PvPdf <> nil) and (PvBook = nil)) or ((Mu <> nil) and not Mu.Settled) or (MsNew <> nil) or
             ((Agd <> nil) and Agd.Working) or ((Sk <> nil) and (KindOpen([scSeek]) >= 0) and Sk.Working) or
             ((Ml <> nil) and (Ml.Busy or (MlStart and (Ov = ovNone) and (KindOpen([scMail]) >= 0))));
   if not Result then for I := 0 to High(Pages) do if PageAt(I).Loading then Exit(True);
@@ -698,6 +729,7 @@ begin
   if WbProc <> nil then WebTick;
   if Pd <> nil then PdTick;
   if Pict <> nil then PxTick;
+  if (Gt <> nil) and (Screen = scGit) then GitTick;
   if (Pt <> nil) and (Screen = scTerm) then TermTick;
   CodeTick;
 end;
@@ -712,6 +744,7 @@ var
   function Visit_(J, What: Integer): Boolean;
   begin
     TakePage(J);
+    AwayTick := True;
     case What of
       0: PageTick;
       1: MailTick;
@@ -719,6 +752,7 @@ var
       3: DayTick;
       4: SeekTick;
     end;
+    AwayTick := False;
     Result := (Ov = ovNone) or (Pages[PgNow] = Here);
     if not Result then begin GoPage(PgNow); Exit end;
     if (PgNow > 0) and (Screen = scPanels) and (Pages[PgNow] <> Here) then DropPage(Here)
@@ -769,6 +803,8 @@ begin
     if (I < 0) or (I = PgNow) or (Ov <> ovNone) then SeekTick else if not Visit_(I, 4) then Exit;
   end;
   LaneTick;
+  LspTick;
+  OwnTick;
   GuardTexts;
   if Ov = ovNone then
     for I := High(Pages) downto 1 do
@@ -788,9 +824,14 @@ begin
   Result := Wait;
   if ((Agd <> nil) or (DyLook > 0)) and ((Result < 0) or (Result > 5000)) then Result := 5000;
   if SpotLent and ((Result < 0) or (Result > 800)) then Result := 800;
+  { servers tell on their own what is wrong }
+  if ((Lsp <> nil) and (Lsp.Texts <> nil) or (Lsp = nil) and (Screen = scEdit) and (CdDoc <> nil) and LspHere) and ((Result < 0) or (Result > 250)) then Result := 250;
   for I := 0 to High(Pages) do
   begin
     A := PageAt(I);
+    { what other programs do to a repository is seen soon }
+    if (A.Gt <> nil) and ((I = PgNow) or Beside and (Pages[I] = Panes[1 - PaneNow])) and ((Result < 0) or (Result > 700)) then Result := 700;
+    if A.Cmr <> nil then for J := 0 to 1 do begin N := A.Cmr.Doc[J].GuardIn; if (J <> A.Cmr.PutSide) and (N >= 0) and ((Result < 0) or (Result > N)) then Result := N end;
     if (A.Doc <> nil) and (A.Screen in [scEdit, scWrite]) then
     begin
       J := A.Doc.GuardIn;
@@ -812,12 +853,13 @@ end;
 
 procedure TApp.GuardTexts;
 var
-  I: Integer;
+  I, J: Integer;
   A: TPage;
 begin
   for I := 0 to High(Pages) do
   begin
     A := PageAt(I);
+    if A.Cmr <> nil then for J := 0 to 1 do if (J <> A.Cmr.PutSide) and not A.Cmr.Fixed[J] then A.Cmr.Doc[J].Guard;
     if A.Doc = nil then Continue;
     if A.Screen = scEdit then A.Doc.Guard
     else if (A.Screen = scWrite) and (A.Doc.GuardIn = 0) then
@@ -929,6 +971,7 @@ begin
     scMail: K := 'mail';
     scDay: K := 'day';
     scSeek: K := 'search';
+    scGit: K := 'git';
     scTerm: K := 'terminal';
   else Exit;
   end;
@@ -967,6 +1010,7 @@ begin
       'mail': OpenMail;
       'day': OpenDay;
       'search': OpenSeek;
+      'git': OpenGit(F, 0, '');
       'terminal': OpenTerm(F);
     end;
     Ov := ovNone;

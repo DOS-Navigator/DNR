@@ -369,6 +369,12 @@ fn answer(place: &mut Place, words: &[Vec<u8>]) -> Res<Vec<u8>> {
 
 /// Reads requests and answers them until there are no more
 pub fn serve(answer: &mut dyn FnMut(&[Vec<u8>]) -> Res<Vec<u8>>) -> i32 {
+    // a program that ends while it is spoken to is an answer, and not the end of this one. In a Rust program that is
+    // always so, but dn is none
+    #[cfg(unix)]
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+    }
     let (into, from) = channel();
     let _ = LINES.set(Mutex::new(from));
     std::thread::spawn(move || {

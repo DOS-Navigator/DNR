@@ -23,7 +23,7 @@ type
            icInfo, icCopy, icMove, icTrash, icPencil, icTerminal, icCompass, icEye,
            icClock, icPlus, icKey, icMail, icClip, icStar, icReply,
            icPlay, icPause, icPrev, icNext, icList, icRepeat, icMixed, icLoud,
-           icCalendar, icBox, icTicked, icPerson, icBell, icGift, icBefore);
+           icCalendar, icBox, icTicked, icPerson, icBell, icGift, icBefore, icBranch, icCompare, icScript);
 
   TFit = (fitEnd, fitMiddle);
 
@@ -690,7 +690,10 @@ const
     'O12 8.2 3.9 M4.5 20 Q4.5 14.6 12 14.6 Q19.5 14.6 19.5 20',
     'M5.5 17 Q7.2 15.5 7.2 11 Q7.2 5.8 12 5.8 Q16.8 5.8 16.8 11 Q16.8 15.5 18.5 17 Z M10.2 19.8 Q12 21 13.8 19.8 M12 3.8 L12 5.8',
     'R4 9 16 3.6 0.8 M5.4 12.6 L5.4 20 L18.6 20 L18.6 12.6 M12 9 L12 20 M12 9 Q7 9 7.4 6 Q8 3.4 12 9 Q16 3.4 16.6 6 Q17 9 12 9',
-    'M14.5 6 L8.5 12 L14.5 18'
+    'M14.5 6 L8.5 12 L14.5 18',
+    'O7 6 2 O7 18 2 O17 8 2 M7 8 L7 16 M17 10 Q17 13.6 12 13.6 Q7 13.6 7 16',
+    'R3.5 5 7 14 1.5 R13.5 5 7 14 1.5 M5.8 9 L8.2 9 M15.8 9 L18.2 9 M5.8 12 L8.2 12 M15.8 15 L18.2 15',
+    'M13 3.5 L6 13.2 L11.2 13.2 L10.4 20.5 L18 10.4 L12.6 10.4 Z'
   );
 
 type

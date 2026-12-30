@@ -146,7 +146,10 @@ var
   Ext, Num: AnsiString;
   Known: TCode;
   Pc: TParts;
+  Bad_: TLspWrongs;
 begin
+  Bad_ := nil;
+  if Caret and (Screen = scEdit) and (DC = Doc) and (Lsp <> nil) then Bad_ := Lsp.WrongIn(DC.Path);
   LH := D(20);
   Known := CodeOf(DC);
   if (Known <> nil) and not Known.Known then Known := nil;
@@ -235,6 +238,7 @@ begin
         DrawCode(X, Y + D(14.5), 0, VCols, Copy(DC.Lines[L], A + 1, AtCol(DC.Lines[L], LeftCol + VCols) - A), None_, T.Text);
       end
       else DrawCode(X, Y + D(14.5), LeftCol, VCols, DC.Lines[L], Sp, T.Text);
+      if Bad_ <> nil then LspLine(X, Y, L, LeftCol, Cell, LH, Bad_);
       if Caret and (L = DC.CY) and (Ov = ovNone) and InFront then
       begin
         A := LineX(DC.Lines[L], DC.CX) - LeftCol * Cell;
@@ -481,6 +485,7 @@ begin
   if VTop >= Doc.Count then VTop := Doc.Count - 1;
   Info := 'Line ' + IntToStr(Doc.CY + 1) + ' of ' + IntToStr(Doc.Count) + ', column ' + IntToStr(Col + 1);
   if Doc.Eol = #13#10 then Info := Info + ', CRLF' else Info := Info + ', LF';
+  Info := LspInfo + Info;
   DrawDocHead(icPencil, NameOf(Doc.Path), Info, T.Text);
   C.Round(R.X, R.Y, R.W, R.H, R_(10), T.Panel);
   C.Frame(R.X, R.Y, R.W, R.H, R_(10), S, T.Line);
@@ -488,12 +493,16 @@ begin
   DrawTextArea(R, Doc, VTop, VLeft, True, True);
   DrawTrack(R.X + R.W - D(10), R.Y + D(8), R.H - D(16), VTop, VRows, Doc.Count, True);
   if Msg <> '' then DrawShell(R.Y + R.H + D(1));
-  if (CdDoc <> nil) and CdDoc.Known then
+  if (LspText_ <> nil) and (LspText_.State in [lsAsk, lsOn]) then
+    BarCells(['Esc', 'F2', 'Ctrl+Z', 'F7', 'F9', 'F12', 'Ctrl+Space', 'Ctrl+/'],
+             ['Close', 'Save', 'Undo', 'Find', 'Actions', 'Definition', 'Complete', 'Comment'])
+  else if (CdDoc <> nil) and CdDoc.Known then
     BarCells(['Esc', 'F2', 'Ctrl+Z', 'Ctrl+Y', 'F7', 'Ctrl+L', 'Alt+F1', 'Ctrl+/'],
              ['Close', 'Save', 'Undo', 'Redo', 'Find', 'Go to line', 'Definitions', 'Comment'])
   else
     BarCells(['Esc', 'F2', 'Ctrl+Z', 'Ctrl+Y', 'F7', 'Shift+F7', 'Ctrl+L'],
              ['Close', 'Save', 'Undo', 'Redo', 'Find', 'Find next', 'Go to line']);
+  DrawLspPop;
 end;
 
 procedure TApp.SaveDoc(Force: Boolean);
@@ -511,7 +520,7 @@ begin
   if (K = Ord('F')) and (M = kmCtrl) then begin K := kkF7; M := 0 end;
   if ((K = Ord('S')) and (M = kmCtrl)) then K := kkF2;
   if (K <> kkF2) and not MsgBad then Msg := '';
-  if CodeKey(K, M) then Exit;
+  if LspKey(K, M) or CodeKey(K, M) then Exit;
   case K of
     kkEsc, kkF10:
       if Doc.Modified then
@@ -521,7 +530,9 @@ begin
     kkF7:
       if M = kmShift then FindInDoc(True)
       else Ask(prFindText, 'Find in ' + NameOf(Doc.Path), 'Text', 'Find', FindStr);
-  else Result := Doc.Key(K, M, VRows - 1, @ClipGet, @ClipPut);
+  else
+    Result := Doc.Key(K, M, VRows - 1, @ClipGet, @ClipPut);
+    if (K = kkBack) and (M = 0) then LspAfter('') else begin LsPop := False; LsSoon := 0 end;
   end;
 end;
 

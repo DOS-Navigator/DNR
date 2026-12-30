@@ -8,7 +8,7 @@
 1. The Free Pascal cross-compiler and the Darwin run-time units are compiled
    from the distribution's own fpc-source package.
 2. Zig assembles and links; it carries the open-source libSystem stubs, and
-   frameworks.py has those for CoreFoundation and Security. dn links nothing
+   frameworks.py has those for CoreFoundation, Security and libiconv. dn links nothing
    else (gui/dngcocoa.inc loads AppKit at run time).
 3. macho.py merges both binaries into a universal one, rcodesign signs them
    ad hoc (Apple Silicon refuses unsigned code) and --check inspects the result.

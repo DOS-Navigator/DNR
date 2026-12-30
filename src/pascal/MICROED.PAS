@@ -97,6 +97,7 @@ const
       udDupeLine      = 18;
       udFormatBlock   = 19;
       udLines         = 20;   { lines that others took the place of }
+      udSwap          = 21;   { the same, and there may be more or fewer now: the last string says where and how many }
 
       Clipboard   : PCollection = nil;
 
@@ -307,7 +308,7 @@ const
 implementation
 
 uses {$IFNDEF CPUI8086} DnPlat, {$ENDIF} Gauge, FViewer, Histlist, Macro, Editor, WinClp, DNUtil, Histries,
-     xTime, FileCopy{$IFNDEF CPUI8086}, CodeView, KeepText, SafeText{$ENDIF};
+     xTime, FileCopy{$IFNDEF CPUI8086}, CodeView, LspView, OwnView, KeepText, SafeText{$ENDIF};
 
 const
     On          = True;
@@ -835,7 +836,7 @@ begin
  case T^.What of
   udDelChar, udInsLine, udSubDelLine, udReplace, udReplaceChar, udInsBlock,
   udFormatBlock, udStrModified, udSubDel, udBackDel: DisposeStr(T^.Str);
-  udDelLine, udDelBlock, udReplaceBlock, udLines,
+  udDelLine, udDelBlock, udReplaceBlock, udLines, udSwap,
   udClearBlock: Dispose(T^.Lines, Done);
  end;
  Dispose(T);
@@ -906,9 +907,19 @@ begin
    if P^.DrawMode = 2 then S := S + '{Î}' else
      if P^.VertBlock then S := S + '('#18')' else S := S + '('#29')';
  if not Owner^.GetState(sfActive) then S[0] := #0;
+{$IFNDEF CPUI8086}
+ { what a language server says goes behind it }
+ X := Length(S); N := 0;
+ if X > 0 then N := LspWide(P, Owner^.Size.X - X - 6);
+ if Size.X <> X + LongInt(N) then
+    begin GrowTo(X + N, Size.Y);  Exit end;
+ MoveStr(B, S, Owner^.GetColor(8));
+ if N > 0 then LspNote(P, B, X, N, Owner^.GetColor(8));
+{$ELSE}
  if Size.X <> Byte(S[0]) then
     begin GrowTo(Byte(S[0]),Size.Y);  Exit end;
  MoveStr(B, S, Owner^.GetColor(8));
+{$ENDIF}
  WriteLine(0, 0, Size.X, 1, B);
 end;
 
@@ -1019,6 +1030,7 @@ destructor TFileEditor.Done;
 begin
 {$IFNDEF CPUI8086}
   SafeGone(@Self);
+  LspGone(@Self);
   CodeStop(Code);
   KeepStop(Keep);
 {$ENDIF}
@@ -1150,7 +1162,7 @@ begin
                 P^.Str := NewStr(String(Info));
                 UndoInfo^.Insert(P); Inc(UndoTimes);
               end;
-   udReplaceBlock, udClearBlock, udLines:
+   udReplaceBlock, udClearBlock, udLines, udSwap:
                    begin
                     New(P); P^.What := What;
                     P^.Where := Where;
@@ -1273,6 +1285,7 @@ begin
   CodeStop(Code);
   if not SmartPad and (EditName <> 'Untitled.TXT') then Code := CodeStart(FName, @Self);
   if Code <> nil then HiLite := 1;
+  LspText(@Self);
 {$ENDIF}
 end;
 
@@ -2303,6 +2316,9 @@ begin
       SearchOnDisplay := On;
      end;
     if HiliteColumn then CellRec(B[CX - Pos.X]).Hi := CC[7];
+{$IFNDEF CPUI8086}
+    LspRow(@Self, B, I, A);
+{$ENDIF}
     WriteLine(0, I, Size.X, 1, B);
   end;
  SetCursor(CX - Pos.X, Delta.Y - Pos.Y);
@@ -2365,6 +2381,7 @@ begin
  WriteBlock(Keep, S, FileLines, ForcedCRLF, OptimalFill); FreeObject(S);
 {$IF DEFINED(FPC) AND NOT DEFINED(CPUI8086)}
  KeepMode(Keep, EditName);
+ LspSaved(@Self);
 {$ENDIF}
  Assign(F, EditName); ClrIO; if OldAttr <> Archive then SetFAttr(F, OldAttr or Archive); ClrIO;
  LockFile;
@@ -3485,6 +3502,10 @@ begin
                                  SearchOnDisplay := Off;
                                end;
               cmWindowsPaste: PasteWinBlock;
+{$IFNDEF CPUI8086}
+              cmLspComplete..cmLspStop: begin LspCommand(@Self, Event.Command); CE end;
+              cmOwn, cmOwnKey: begin CM_OwnText(@Self, Event.Command = cmOwnKey); CE end;
+{$ENDIF}
               cmBracketPair,
               cmCodeList, cmPickMore, cmPickLess, cmComment,
               cmPlayMacro,
@@ -3645,6 +3666,9 @@ begin
                              end;
              end;
   evKeyDown: begin
+{$IFNDEF CPUI8086}
+              if LspKey(@Self, Event) then Exit;
+{$ENDIF}
               if DrawMode > 0 then
                 begin
                   case Event.KeyCode of
@@ -3681,7 +3705,13 @@ begin
                      begin CFind := True; Break end;
               if CFind then
                begin CE; Message(Owner, evCommand, EditCommands[I].C, Pointer(PtrUInt(Ord(EvStr[2])))); Exit end;
+{$IFNDEF CPUI8086}
+              if (Event.CharCode>#31) and (Event.CharCode<#255) then begin CFind := True; S := TypedText(Event); if S = '' then S := Event.CharCode end;
+{$ENDIF}
               if (Event.CharCode>#31) and (Event.CharCode<#255) then InputChar;
+{$IFNDEF CPUI8086}
+              if CFind then LspTyped(@Self, S[1]);
+{$ENDIF}
    end;
   evBroadcast: case Event.Command of
                 cmScrollBarChanged: begin
@@ -3698,6 +3728,10 @@ begin
                end;
   evMouseDown: begin
                   if MouseButtons = 0 then Exit;
+{$IFNDEF CPUI8086}
+                  MakeLocal(Event.Where, T);
+                  if LspClick(@Self, T) then begin CE; Exit end;
+{$ENDIF}
                   LineMarking := False;
                   if Event.Double then
                     begin
