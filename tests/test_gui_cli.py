@@ -5491,6 +5491,11 @@ class DayEngine(Days):
         # changed by another program meanwhile
         self.put("calendar/Out/c.ics", cal("UID:c", "SUMMARY:Now later", "DTSTART:20270116T120000Z"))
         self.assertEqual(self.days("2027-01-16", "2027-01-17", 8), [("Now later",)])
+        # as long as before, and within one step of the clock of the disk
+        now = time.time()
+        for title in ("One boat", "Two boat"):
+            os.utime(self.put("calendar/Out/f.ics", cal("UID:f", "SUMMARY:" + title, "DTSTART:20270118T120000Z")), (now, now))
+            self.assertEqual(self.days("2027-01-18", "2027-01-19", 8), [(title,)])
 
     def test_rules(self):
         self.put("calendar/P/r.ics", cal("UID:r", "SUMMARY:Last Friday", "DTSTART:20200131T170000", "RRULE:FREQ=MONTHLY;BYDAY=-1FR"))

@@ -4,6 +4,8 @@
 - **No empty halves.** A long list goes on in the next column, a short one shows size and date. Prose is folded between words and stands in columns where one line would be too long to read, also while you edit it in the window (**Ctrl+F2** unfolds).
 - **Small terminals work.** From 40 columns, the bars at the top and the bottom shorten their words instead of losing keys, and a dialog that is larger than the screen follows the field you are in. Terminals with up to 500 columns are used to the edge; before, `dn` could end in very wide ones.
 - **A file that cannot be read is not shown as empty.** When another program had locked a file, the editor of the terminal interface showed it without its text, and saving then would have lost it. Now `dn` says that it cannot be read, and files that others are writing, such as logs, open.
+- **The clock stays a clock.** After a key with Shift or Ctrl, a number or the date could flash in its place in a terminal.
+- **Changes to your calendar by other programs** are noticed also when they come right after the last one and the text is as long as before.
 
 ### What was new in 1.57.1
 
