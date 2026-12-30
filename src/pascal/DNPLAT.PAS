@@ -157,7 +157,7 @@ uses
   , Windows
 {$ENDIF}
 {$IFDEF UNIX}
-  , BaseUnix, Unix, TermIO
+  , BaseUnix, Unix, TermIO, DnTime
 {$ENDIF}
   ;
 
@@ -2629,6 +2629,7 @@ var
   TV: TTimeVal;
 begin
   fpGetTimeOfDay(@TV, nil);
+  ZoneTick(TV.tv_sec);
   PlatGetTickMs := QWord(TV.tv_sec) * 1000 + QWord(TV.tv_usec div 1000);
 end;
 

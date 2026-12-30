@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime, pem::PemObject};
-use rustls::{CertificateError, ClientConfig, ClientConnection, RootCertStore};
+use rustls::{CertificateError, ClientConfig, ClientConnection};
 use wasmi::{Caller, Engine, Error, Linker, Memory, Module, Store};
 
 // Numbers of WASI
@@ -260,11 +260,8 @@ fn config(verify: bool, more: &[u8]) -> Option<ClientConfig> {
     if !verify {
         return Some(c.dangerous().with_custom_certificate_verifier(Arc::new(Anyone(ring))).with_no_client_auth());
     }
-    // Mozilla's list, what the system trusts, and a file that ELinks was told about. Certificates that
-    // cannot be read are left out.
-    let mut roots = RootCertStore::empty();
-    roots.add_parsable_certificates(webpki_root_certs::TLS_SERVER_ROOT_CERTS.iter().cloned());
-    roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+    // and a file that ELinks was told about
+    let mut roots = crate::web::roots();
     if let (false, Ok(file)) = (more.is_empty(), real(more)) {
         if let Ok(list) = CertificateDer::pem_file_iter(file) {
             roots.add_parsable_certificates(list.flatten());

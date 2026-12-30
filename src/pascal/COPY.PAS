@@ -44,7 +44,7 @@
 //
 //////////////////////////////////////////////////////////////////////////}
 
-uses Objects, ExtraMemory, Advance, Dos, Memory;
+uses Objects, ExtraMemory, Advance, Dos {$IFNDEF CPUI8086}, DnTime {$ENDIF}, Memory;
 
 
 const

@@ -12,6 +12,7 @@ import atexit
 import codecs
 import email
 import email.policy
+import datetime
 import io
 import http.server
 import json
@@ -29,6 +30,9 @@ import threading
 import time
 import unicodedata
 import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
 import zipfile
 import zlib
 from pathlib import Path
@@ -39,6 +43,7 @@ try:
 except ImportError:      # some systems keep it apart from Python
     sqlite3 = None
 
+import davserver
 import mailserver
 import offices
 import pdfs
@@ -60,6 +65,12 @@ os.environ["LOCALAPPDATA" if WIN else "XDG_CACHE_HOME"] = CACHE
 MAC = sys.platform == "darwin"
 CONFIG = "APPDATA" if WIN else "HOME" if MAC else "XDG_CONFIG_HOME"
 os.environ[CONFIG] = os.path.join(CACHE, "config")
+# nor are appointments
+os.environ["DNR_DAY"] = os.path.join(CACHE, "Day")
+# a zone with summer time, for dn and for the tests; Windows has only the one of the computer
+if not WIN:
+    os.environ["TZ"] = "Europe/Amsterdam"
+    time.tzset()
 atexit.register(shutil.rmtree, CACHE, ignore_errors=True)
 
 
@@ -3282,6 +3293,50 @@ class InTerminal:
         return s
 
 
+class TuiTimes(InTerminal, Case):
+    """A file has the time that it had when it was made, in summer and in winter"""
+
+    WHEN = ((2026, 1, 15, 12, 30), (2026, 7, 1, 12, 0), (2026, 7, 1, 0, 10), (2026, 12, 1, 23, 58))
+
+    def check(self):
+        for i, w in enumerate(self.WHEN):
+            f = self.l / f"f{i}.txt"
+            f.write_text("x")
+            os.utime(f, (time.mktime((*w, 0, 0, 0, -1)),) * 2)
+        s = Terminal(self.exe, self.l, str(self.l), str(self.r))
+        self.addCleanup(s.close)
+        s.until(lambda: s.shows("F10", "f3"))
+        s.drain(0.5)
+        for i, w in enumerate(self.WHEN):
+            s.send(HOME + DOWN * (i + 1))
+            s.drain(0.3)
+            want = "{2:2}-{1:02}-{0} {3:2}:{4:02}".format(w[0] % 100, *w[1:])
+            s.until(lambda: re.search(r"f%d\.txt +1 " % i + want, str(s.screen)))
+            s.send(F5)
+            s.until("Copy file")
+            s.send("\r")
+            s.until(lambda: (self.r / f"f{i}.txt").exists() and "Copy file" not in str(s.screen))
+            s.drain(0.4)
+            self.assertLessEqual(abs((self.r / f"f{i}.txt").stat().st_mtime - (self.l / f"f{i}.txt").stat().st_mtime), 2)
+        self.assertTrue(s.close())
+
+    def test_the_zone_of_the_computer(self):
+        self.check()
+
+    @unittest.skipIf(WIN, "Windows has only the zone of the computer")
+    def test_other_zones(self):
+        for i, tz in enumerate(("America/New_York", "Australia/Sydney", "Asia/Kolkata")):
+            with self.subTest(tz), mock.patch.dict(os.environ, TZ=tz):
+                time.tzset()
+                try:
+                    for f in (*self.l.iterdir(), *self.r.iterdir()):
+                        f.unlink()
+                    self.check()
+                finally:
+                    os.environ["TZ"] = "Europe/Amsterdam"
+                    time.tzset()
+
+
 class TuiPdf(InTerminal, Pdf):
     def test_read(self):
         s = self.open_(F3, "Harbour report", "See the tides", "Page 1 of 4")
@@ -4653,7 +4708,7 @@ class GuiSongs(Songs):
     def test_goes_on(self):
         """The music does not need its player."""
         self.album(3)
-        s = self.gui("text:1.flac", "f3", "wait", "ctrl+right", "esc", "dump", "alt+f11", "pause:200", "dump", "shift+f11", "dump", "shift+f11", "dump", "ctrl+f11", "dump", "esc",
+        s = self.gui("text:1.flac", "f3", "wait", "ctrl+right", "esc", "dump", "ctrl+shift+f11", "pause:200", "dump", "shift+f11", "dump", "shift+f11", "dump", "ctrl+f11", "dump", "esc",
                      "pause:4000", "wait")
         self.assertEqual((s["screen"][:5], s["title"][:2]), (["panels"] * 4 + ["music"], ["Two", "Three"]))
         self.assertEqual(s["playing"][1:4], ["1", "0", "1"])
@@ -4744,6 +4799,1469 @@ class TuiSongs(InTerminal, Songs):
         (self.l / "3.txt").write_text("words")
         s = self.open_("\x1b[23;5~", "There is no music in this folder", name="3")
         s.send("\x1b")
+
+HEAD_ICS = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\n"
+ALT_F1 = "\x1b[1;3P"
+ALT_F11 = "\x1b[23;3~"
+
+
+class DayTool:
+    """The calendar of dn, spoken to as its windows do: tab separated words, one line for each request"""
+
+    CODES = (("%09", "\t"), ("%0A", "\n"), ("%0D", "\r"), ("%25", "%"))
+
+    class No(Exception):
+        pass
+
+    def __init__(self, home, answer=lambda kind, text: ""):
+        self.answer = answer
+        # another program may stand in for it while it is being made
+        own = os.environ.get("DNR_DAYTOOL")
+        self.p = subprocess.Popen(
+            [own, "day", str(home)] if own else [str(DN), "--tool", "day", str(home)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        )
+
+    def plain(self, s):
+        for code, ch in self.CODES:
+            s = s.replace(code, ch)
+        return s
+
+    def write(self, *words):
+        line = []
+        for w in words:
+            for code, ch in reversed(self.CODES):
+                w = w.replace(ch, code)
+            line.append(w)
+        self.p.stdin.write(("\t".join(line) + "\n").encode())
+        self.p.stdin.flush()
+
+    def raw(self, *words):
+        self.write(*words)
+        while True:
+            a = self.p.stdout.readline().decode().rstrip("\r\n").split("\t")
+            if a[0] == "ok":
+                return self.p.stdout.read(int(a[1])).decode()
+            if a[0] == "no":
+                raise self.No(a[1], *a[2:])
+            if a[0] == "ask":
+                self.write("answer", self.answer(a[1], self.plain(a[2])))
+                continue
+            assert a[0] == "at", a
+
+    def __call__(self, *words):
+        return [[self.plain(c) for c in r.split("\t")] for r in self.raw(*words).splitlines()]
+
+    def close(self):
+        self.p.stdin.close()
+        self.p.wait(10)
+        self.p.stdout.close()
+
+
+class Days(Case):
+    """Appointments, tasks, people and notes in a folder of the test"""
+
+    def setUp(self):
+        super().setUp()
+        said = subprocess.run([str(DN), "--licenses"], capture_output=True, timeout=60).stdout.decode("utf-8", "replace").lower()
+        if "rrule" not in said and not os.environ.get("DNR_DAYTOOL"):
+            self.assertFalse(os.environ.get("DNR_REQUIRE_TOOLS"), "this dn has no calendar")
+            self.skipTest("this dn was built without its calendar")
+        self.home = self.tmp / "Day"
+        old = os.environ["DNR_DAY"]
+        os.environ["DNR_DAY"] = str(self.home)
+        self.addCleanup(os.environ.__setitem__, "DNR_DAY", old)
+        # nothing goes into the password store of whoever runs this
+        off = mock.patch.dict(os.environ, DNR_KEYRING="off")
+        off.start()
+        self.addCleanup(off.stop)
+
+    @staticmethod
+    def on(days):
+        return str(datetime.date.today() + datetime.timedelta(days))
+
+    def do(self, *requests):
+        """Asks the calendar before a window opens"""
+        d = DayTool(self.home)
+        try:
+            return [d.raw(*r) for r in requests]
+        finally:
+            d.close()
+
+    def put(self, name, text):
+        p = self.home / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(text.encode())
+        return p
+
+
+def cal(*lines, kind="VEVENT", front=""):
+    return HEAD_ICS + front + f"BEGIN:{kind}\r\n" + "\r\n".join(lines) + f"\r\nEND:{kind}\r\nEND:VCALENDAR\r\n"
+
+
+class DayEngine(Days):
+    def setUp(self):
+        super().setUp()
+        self.d = DayTool(self.home)
+        self.addCleanup(self.d.close)
+
+    def days(self, a, b, *cols):
+        return [tuple(r[c] for c in cols) for r in self.d("agenda", a, b)]
+
+    def file(self, id):
+        return Path(self.home, id.split("#")[0]).read_bytes().decode()
+
+    def no(self, code, *w):
+        with self.assertRaises(DayTool.No) as e:
+            self.d(*w)
+        self.assertEqual(e.exception.args[0], code)
+
+    def test_new_and_change(self):
+        id = self.d.raw(
+            "save",
+            "e",
+            "",
+            "",
+            "Personal",
+            "title",
+            "Dentist; with, all",
+            "start",
+            "2027-01-31T14:00",
+            "end",
+            "2027-01-31T15:00",
+            "place",
+            "Main street",
+            "notes",
+            "one\ntwo",
+            "reminder",
+            "15",
+        )
+        self.assertEqual(
+            self.days("2027-01-31", "2027-02-01", 0, 3, 4, 5, 8, 9, 10, 11),
+            [("e", "2027-01-31T14:00", "2027-01-31T15:00", "0", "Dentist; with, all", "Main street", "Personal", "15")],
+        )
+        t = self.file(id)
+        self.assertIn("SUMMARY:Dentist\\; with\\, all", t)
+        self.assertIn("TRIGGER:-PT15M", t)
+        self.assertIn("BEGIN:VTIMEZONE", t)
+        self.assertIn("DESCRIPTION:one\\ntwo", t)
+        self.assertEqual(self.d.raw("save", "e", id, "", "", "title", "Doctor"), id)
+        s = dict((r[0], r[1]) for r in self.d("show", id, ""))
+        self.assertEqual(
+            (s["title"], s["start"], s["end"], s["notes"], s["reminder"]),
+            ("Doctor", "2027-01-31T14:00", "2027-01-31T15:00", "one\ntwo", "15"),
+        )
+        # another list takes the file along, and undo brings all back
+        new = self.d.raw("save", "e", id, "", "Work", "title", "Doctor")
+        self.assertTrue(new.startswith("calendar/Work/"))
+        self.assertFalse(Path(self.home, id.split("#")[0]).exists())
+        for want in (id, id):
+            self.d("undo")
+            self.assertEqual(self.days("2027-01-31", "2027-02-01", 1), [(want,)])
+        self.assertEqual(self.days("2027-01-31", "2027-02-01", 8), [("Dentist; with, all",)])
+        self.d("undo")
+        self.assertEqual(self.d("agenda", "2027-01-31", "2027-02-01"), [])
+        self.no("missing", "undo")
+
+    def test_refuses(self):
+        self.no("noname", "save", "e", "", "", "P", "start", "2027-01-31T14:00")
+        self.no("order", "save", "e", "", "", "P", "title", "x", "start", "2027-01-31T14:00", "end", "2027-01-31T13:00")
+        self.no("request", "save", "e", "", "", "P", "title", "x", "start", "soon")
+        self.no("missing", "show", "calendar/P/x.ics#1", "")
+        self.assertFalse(any(self.home.rglob("*.*")))
+
+    def test_whole_days(self):
+        self.d("save", "e", "", "", "P", "title", "Holiday", "start", "2027-07-10", "end", "2027-07-12")
+        self.assertEqual([len(self.d("agenda", f"2027-07-{n:02}", f"2027-07-{n + 1:02}")) for n in range(9, 14)], [0, 1, 1, 1, 0])
+        self.assertEqual(self.days("2027-07-01", "2027-08-01", 3, 4, 5), [("2027-07-10", "2027-07-12", "1")])
+        self.assertIn("DTEND;VALUE=DATE:20270713", self.file(self.d("agenda", "2027-07-10", "2027-07-11")[0][1]))
+
+    def test_weekly_over_summer_time(self):
+        id = self.d.raw(
+            "save",
+            "e",
+            "",
+            "",
+            "P",
+            "title",
+            "Team",
+            "start",
+            "2027-03-22T09:00",
+            "end",
+            "2027-03-22T09:30",
+            "repeat",
+            "FREQ=WEEKLY;COUNT=4",
+        )
+        self.assertEqual(
+            self.days("2027-03-01", "2027-05-01", 3, 4),
+            [(f"2027-{d}T09:00", f"2027-{d}T09:30") for d in ("03-22", "03-29", "04-05", "04-12")],
+        )
+        # one is moved, one goes; the others stay
+        self.d("save", "e", id, "2027-03-29T09:00", "", "start", "2027-03-30T11:00", "end", "2027-03-30T12:00", "title", "Team, later")
+        self.d("remove", id, "2027-04-05T09:00")
+        want = [("2027-03-22T09:00", "Team"), ("2027-03-30T11:00", "Team, later"), ("2027-04-12T09:00", "Team")]
+        self.assertEqual(self.days("2027-03-01", "2027-05-01", 3, 8), want)
+        s = dict((r[0], r[1]) for r in self.d("show", id, "2027-03-29T09:00"))
+        self.assertEqual(s["start"], "2027-03-30T11:00")
+        s = dict((r[0], r[1]) for r in self.d("show", id, "2027-04-12T09:00"))
+        self.assertEqual((s["start"], s["end"]), ("2027-04-12T09:00", "2027-04-12T09:30"))
+        # all of them an hour later: what was left out stays out, what was moved stays moved
+        self.d("save", "e", id, "", "", "start", "2027-03-22T10:00", "end", "2027-03-22T10:30")
+        self.assertEqual(self.days("2027-03-01", "2027-05-01", 3), [("2027-03-22T10:00",), ("2027-03-30T11:00",), ("2027-04-12T10:00",)])
+        self.d("remove", id, "")
+        self.assertEqual(self.d("agenda", "2027-01-01", "2028-01-01"), [])
+        self.assertEqual(list(self.home.rglob("*.ics")), [])
+
+    @unittest.skipIf(WIN, "Windows has only the zone of the computer")
+    def test_the_zone_of_the_program(self):
+        """TZ decides what is written, as it decides what is shown"""
+        for tz in ("America/New_York", ":Asia/Tokyo", "/usr/share/zoneinfo/Australia/Sydney"):
+            with self.subTest(tz), mock.patch.dict(os.environ, TZ=tz):
+                d = DayTool(self.tmp / tz.rpartition("/")[2])
+                self.addCleanup(d.close)
+                id = d.raw("save", "e", "", "", "P", "title", "Team", "start", "2027-03-22T09:00", "end", "2027-03-22T09:30", "repeat", "FREQ=WEEKLY;COUNT=40")
+                f = (self.tmp / tz.rpartition("/")[2] / id.partition("#")[0]).read_text()
+                self.assertIn("DTSTART;TZID=" + tz.rpartition("zoneinfo/")[2].lstrip(":") + ":20270322T090000", f)
+                self.assertEqual({r[3][11:] for r in d("agenda", "2027-03-01", "2028-01-01")}, {"09:00"})
+
+    @unittest.skipIf(WIN, "Windows has only the zone of the computer")
+    def test_the_clock_of_the_program(self):
+        """What dn itself shows goes by the same zone as its calendar"""
+        f = self.l / "old.txt"
+        f.write_text("x")
+        os.utime(f, (time.time(),) * 2)
+        for tz in ("Asia/Tokyo", ":Asia/Tokyo", "/usr/share/zoneinfo/Asia/Tokyo", "America/New_York"):
+            with self.subTest(tz), mock.patch.dict(os.environ, TZ=tz):
+                time.tzset()
+                try:
+                    want = " {0.tm_hour:2}:{0.tm_min:02}".format(time.localtime(f.stat().st_mtime))
+                    s = Terminal(DN, self.tmp, str(self.l), str(self.l))
+                    self.addCleanup(s.close)
+                    s.until("F10")
+                    s.send(DOWN)
+                    s.until(lambda: s.shows("old.txt"))
+                    s.drain(0.4)
+                    self.assertIn(want, str(s.screen).split("old.txt")[-1])
+                    self.assertTrue(s.close())
+                finally:
+                    os.environ["TZ"] = "Europe/Amsterdam"
+                    time.tzset()
+
+    def test_other_programs(self):
+        self.put(
+            "calendar/Out/a.ics",
+            cal(
+                "UID:a",
+                "SUMMARY:Call New York",
+                "DTSTART;TZID=Eastern Standard Time:20270115T100000",
+                "DURATION:PT1H",
+                'X-KEEP;X-A="b;c":yes',
+                'ATTENDEE;CN="Doe, Jane";PARTSTAT=ACCEPTED:mailto:jane@example.org',
+            ),
+        )
+        self.put(
+            "calendar/Out/b.ics",
+            cal(
+                "UID:b",
+                "SUMMARY:Moscow",
+                "DTSTART;TZID=Custom:20270115T120000",
+                "DTEND;TZID=Custom:20270115T130000",
+                front="BEGIN:VTIMEZONE\r\nTZID:Custom\r\nBEGIN:STANDARD\r\nDTSTART:16010101T000000\r\nTZOFFSETFROM:+0300\r\nTZOFFSETTO:+0300\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n",
+            ),
+        )
+        self.put("calendar/Out/c.ics", cal("UID:c", "SUMMARY:In UT", "C", "DTSTART:20270115T120000Z").replace("UT\r\nC", "UT\r\n C"))
+        self.put("calendar/Out/d.ics", cal("UID:d", "SUMMARY:Gone", "STATUS:CANCELLED", "DTSTART:20270115T120000Z"))
+        self.put("calendar/Out/.e.ics", cal("UID:e", "SUMMARY:Hidden", "DTSTART:20270115T120000Z"))
+        utc = datetime.timezone.utc
+        here = lambda hour: datetime.datetime(2027, 1, 15, hour, tzinfo=utc).astimezone().isoformat()[:16]
+        self.assertEqual(
+            self.days("2027-01-15", "2027-01-16", 3, 4, 8),
+            [
+                (here(9), here(10), "Moscow"),
+                (here(12), here(12), "In UTC"),
+                (here(15), here(16), "Call New York"),
+            ],
+        )
+        self.d("save", "e", "calendar/Out/a.ics#a", "", "", "title", "Call")
+        t = self.file("calendar/Out/a.ics#a")
+        self.assertIn('X-KEEP;X-A="b;c":yes', t)
+        self.assertIn('ATTENDEE;CN="Doe, Jane";PARTSTAT=ACCEPTED:mailto:jane@example.org', t.replace("\r\n ", ""))
+        self.assertIn("DTSTART;TZID=Eastern Standard Time:20270115T100000", t)
+        self.assertIn(["guest", "Doe, Jane <jane@example.org> accepted"], self.d("show", "calendar/Out/a.ics#a", ""))
+        # changed by another program meanwhile
+        self.put("calendar/Out/c.ics", cal("UID:c", "SUMMARY:Now later", "DTSTART:20270116T120000Z"))
+        self.assertEqual(self.days("2027-01-16", "2027-01-17", 8), [("Now later",)])
+
+    def test_rules(self):
+        self.put("calendar/P/r.ics", cal("UID:r", "SUMMARY:Last Friday", "DTSTART:20200131T170000", "RRULE:FREQ=MONTHLY;BYDAY=-1FR"))
+        self.put(
+            "calendar/P/s.ics",
+            cal("UID:s", "SUMMARY:Until", "DTSTART;VALUE=DATE:20270101", "RRULE:FREQ=DAILY;UNTIL=20270103", "EXDATE;VALUE=DATE:20270102"),
+        )
+        self.put("calendar/P/t.ics", cal("UID:t", "SUMMARY:Broken", "DTSTART:20270105T100000", "RRULE:FREQ=SOMETIMES"))
+        self.assertEqual(
+            self.days("2027-01-01", "2027-03-01", 3, 8),
+            [
+                ("2027-01-01", "Until"),
+                ("2027-01-03", "Until"),
+                ("2027-01-05T10:00", "Broken"),
+                ("2027-01-29T17:00", "Last Friday"),
+                ("2027-02-26T17:00", "Last Friday"),
+            ],
+        )
+
+    def test_night(self):
+        self.d("save", "e", "", "", "P", "title", "Night train", "start", "2027-01-31T22:00", "end", "2027-02-01T07:00")
+        self.assertEqual(
+            [
+                len(self.d("agenda", a, b))
+                for a, b in (
+                    ("2027-01-30", "2027-01-31"),
+                    ("2027-01-31", "2027-02-01"),
+                    ("2027-02-01", "2027-02-02"),
+                    ("2027-02-02", "2027-02-03"),
+                )
+            ],
+            [0, 1, 1, 0],
+        )
+
+    def test_tasks(self):
+        a = self.d.raw(
+            "save", "t", "", "", "P", "title", "Pay rent", "due", "2027-01-31", "repeat", "FREQ=MONTHLY;BYMONTHDAY=-1", "priority", "1"
+        )
+        b = self.d.raw("save", "t", "", "", "P", "title", "Someday")
+        y = datetime.date.today() - datetime.timedelta(1)
+        t = datetime.date.today()
+        c = self.d.raw("save", "t", "", "", "P", "title", "Late", "due", str(y))
+        self.assertEqual([r[5] for r in self.d("tasks")], ["Late", "Pay rent", "Someday"])
+        self.assertEqual(self.days(str(t), str(t + datetime.timedelta(1)), 0, 3, 8), [("t", str(y), "Late")])
+        # one that comes again moves on
+        self.assertEqual(self.d.raw("done", a, "1"), "2027-02-28")
+        self.assertEqual(self.d.raw("done", a, "1"), "2027-03-31")
+        self.assertEqual(self.d.raw("done", c, "1"), "")
+        r = {x[5]: x for x in self.d("tasks")}
+        self.assertEqual((r["Late"][1], r["Pay rent"][1], r["Pay rent"][3]), ("1", "0", "2027-03-31"))
+        self.assertEqual(self.d("agenda", str(t), str(t + datetime.timedelta(1))), [])
+        self.d("done", c, "0")
+        self.assertNotIn("COMPLETED", self.file(c))
+        self.d("save", "t", b, "", "", "due", "2027-05-05T12:00")
+        self.d("save", "t", b, "", "", "due", "")
+        self.assertNotIn("DUE", self.file(b))
+
+    def test_people(self):
+        id = self.d.raw(
+            "person",
+            "",
+            "Friends",
+            "name",
+            "",
+            "Anna Maria Jansen",
+            "mail",
+            "home",
+            "anna@example.org",
+            "mail",
+            "work",
+            "a.jansen@example.com",
+            "phone",
+            "cell",
+            "+31 6 1234",
+            "birthday",
+            "",
+            "1996-02-29",
+            "address",
+            "home",
+            "Lane 1, Delft",
+            "company",
+            "",
+            "ACME, Research",
+        )
+        self.assertEqual(
+            self.d("people", "jansen acme"), [[id, "Anna Maria Jansen", "ACME, Research", "anna@example.org", "+31 6 1234", "Friends"]]
+        )
+        self.assertEqual(len(self.d("people", "+3161234")), 1)
+        self.assertEqual(self.d("people", "jansen nobody"), [])
+        t = self.file(id)
+        self.assertIn("VERSION:3.0", t)
+        self.assertIn("N:Jansen;Anna Maria;;;", t)
+        self.assertIn("EMAIL;TYPE=WORK:a.jansen@example.com", t)
+        self.assertEqual(self.days("2027-02-28", "2027-03-02", 0, 3, 8, 9), [("b", "2027-03-01", "Anna Maria Jansen", "31")])
+        self.assertEqual(self.days("2028-02-28", "2028-03-02", 3, 9), [("2028-02-29", "32")])
+        self.d("person", id, "", "phone", "work", "010 99", "address", "home", "Lane 1, Delft")
+        s = self.d("show", id, "")
+        self.assertIn(["phone", "work", "010 99"], s)
+        self.assertIn(["address", "home", "Lane 1, Delft"], s)
+        self.assertEqual(sum(r[0] == "mail" for r in s), 2)
+        self.d("remove", id, "")
+        self.assertEqual(self.d("people", ""), [])
+        self.d("undo")
+        self.assertEqual(len(self.d("people", "")), 1)
+
+    def test_cards_of_others(self):
+        self.put(
+            "contacts/Phone/all.vcf",
+            "BEGIN:VCARD\r\nVERSION:2.1\r\nN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:M=C3=BCller;J=C3=BCrgen;;;\r\nTEL;CELL:0171\r\nEND:VCARD\r\nBEGIN:VCARD\r\nVERSION:4.0\r\nUID:u2\r\nFN:Zed\r\nBDAY:--0315\r\nitem1.TEL;TYPE=pref,voice:tel:+49-30\r\nitem1.X-ABLABEL:Hut\r\nPHOTO:data:image/png;base64,AAAA\r\nEND:VCARD\r\n",
+        )
+        p = self.d("people", "")
+        self.assertEqual([(r[1], r[4]) for r in p], [("Jürgen Müller", "0171"), ("Zed", "+49-30")])
+        self.d("person", p[1][0], "", "notes", "", "Hi")
+        t = self.file(p[1][0])
+        self.assertIn("item1.X-ABLABEL:Hut", t)
+        self.assertIn("PHOTO:data:image/png;base64,AAAA", t)
+        self.assertIn("0171", t)
+        self.assertEqual(self.days("2027-03-15", "2027-03-16", 8, 9), [("Zed", "")])
+        self.d("remove", p[0][0], "")
+        self.assertEqual([r[1] for r in self.d("people", "")], ["Zed"])
+
+    def test_notes(self):
+        p = Path(self.d.raw("note", "Ideas: a/b"))
+        self.assertTrue(p.exists())
+        self.assertEqual(p.read_bytes(), b"# Ideas: a/b\n\n")
+        p.write_text("# Ideas: a/b\n\nBuy a Boat\nand go\n")
+        q = Path(self.d.raw("today", "2027-01-31"))
+        self.assertEqual(q.name, "2027-01-31.md")
+        q.write_text("mine")
+        self.assertEqual(self.d.raw("today", "2027-01-31"), str(q))
+        self.assertEqual(q.read_text(), "mine")
+        r = self.d("notes", "boat ideas")
+        self.assertEqual([(x[1], x[3]) for x in r], [("Ideas: a/b", "Buy a Boat")])
+        self.assertEqual(len(self.d("notes", "")), 2)
+        self.d("drop", str(p))
+        self.assertFalse(p.exists())
+        self.d("undo")
+        self.assertTrue(p.exists())
+        self.no("missing", "drop", os.path.join(str(self.home), "..", "x"))
+
+    def test_drop_outside(self):
+        self.put("notes/in.md", "y")
+        out = self.put("other.md", "x")
+        self.no("missing", "drop", os.path.join(str(self.home), "notes", "..", "other.md"))
+        self.assertTrue(out.exists())
+
+    def test_reminders(self):
+        self.d("save", "e", "", "", "P", "title", "Fly", "start", "2027-01-31T14:00", "end", "2027-01-31T15:00", "reminder", "1440")
+        self.d("save", "t", "", "", "P", "title", "Pack", "due", "2027-01-30T20:00", "reminder", "0")
+        self.assertEqual(
+            [r[:2] + r[3:] for r in self.d("reminders", "2027-01-30T00:00", "2027-01-31T00:00")],
+            [["2027-01-30T14:00", "e", "Fly", "2027-01-31T14:00"], ["2027-01-30T20:00", "t", "Pack", "2027-01-30T20:00"]],
+        )
+        self.assertEqual(self.d("reminders", "2027-01-30T14:01", "2027-01-30T20:00"), [])
+
+    def test_import(self):
+        f = self.put(
+            "in.ics",
+            HEAD_ICS
+            + "METHOD:PUBLISH\r\nBEGIN:VEVENT\r\nUID:1/x\r\nSUMMARY:One\r\nDTSTART:20270101T100000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nSUMMARY:No name\r\nDTSTART:20270102T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+        )
+        self.assertEqual(self.d.raw("import", str(f), "New"), "2\t0")
+        self.assertEqual(self.d.raw("import", str(f), "New"), "0\t2")
+        self.assertEqual(self.days("2027-01-01", "2027-01-03", 8), [("One",), ("No name",)])
+        self.assertEqual(self.d("lists"), [["c", "New", "", "2"]])
+        self.no("format", "import", str(self.put("x.ics", "hello")), "New")
+        self.d("undo")
+        self.assertEqual(self.d("agenda", "2027-01-01", "2027-01-03"), [])
+
+    def test_quick(self):
+        today = datetime.date.today()
+        n = lambda d: str(today + datetime.timedelta(d))
+        working = today + datetime.timedelta(datetime.datetime.now().hour >= 9)
+        while working.weekday() > 4:
+            working += datetime.timedelta(1)
+        for text, want in {
+            "tomorrow 14:00-15:30 Dentist @Main street 5 !": [n(1) + "T14:00", n(1) + "T15:30", "Dentist", "Main street 5", "5", "", ""],
+            "Dinner tomorrow at 7pm": [n(1) + "T19:00", n(1) + "T20:00", "Dinner", "", "", "", ""],
+            "Buy milk": ["", "", "Buy milk", "", "", "", ""],
+            "завтра 9:30 Врач": [n(1) + "T09:30", n(1) + "T10:30", "Врач", "", "", "", ""],
+            "2027-05-01 Trip #Family !!": ["2027-05-01", "2027-05-01", "Trip", "", "1", "Family", ""],
+            "31.12.2027 Party": ["2027-12-31", "2027-12-31", "Party", "", "", "", ""],
+            "2027-01-31 22:00 - 2027-02-01 07:00": ["2027-01-31T22:00", "2027-02-01T07:00", "", "", "", "", ""],
+            "2027-01-31 - 2027-02-02": ["2027-01-31", "2027-02-02", "", "", "", "", ""],
+            "2027-01-31 14:00 - 15:00": ["2027-01-31T14:00", "2027-01-31T15:00", "", "", "", "", ""],
+            "2027-01-31 23:00-01:00": ["2027-01-31T23:00", "2027-02-01T01:00", "", "", "", "", ""],
+            "Budget 2027 - draft": ["", "", "Budget 2027 - draft", "", "", "", ""],
+            "Read about the Sun and version 1.5 today": [n(0), n(0), "Read about the Sun and version 1.5", "", "", "", ""],
+            "Team meeting monday 10:00 every week": None,
+            "Water the plants every day": ["", "", "Water the plants", "", "", "", "FREQ=DAILY"],
+            "every working day 9:00 Stand up": [
+                f"{working}T09:00",
+                None,
+                "Stand up",
+                "",
+                "",
+                "",
+                "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
+            ],
+            "2027-01-02 9:00 Stand up every working day": ["2027-01-04T09:00", "2027-01-04T10:00", "Stand up", "", "", "", "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"],
+            "Книги 2027-01-31 каждые две недели": ["2027-01-31", "2027-01-31", "Книги", "", "", "", "FREQ=WEEKLY;INTERVAL=2"],
+            "Think about every day life in the old town": ["", "", "Think about every day life in the old town", "", "", "", ""],
+        }.items():
+            with self.subTest(text):
+                got = self.d("read", text)
+                if want is None:
+                    self.assertEqual(
+                        (got[0][2], got[0][6], datetime.date.fromisoformat(got[0][0][:10]).weekday()), ("Team meeting", "FREQ=WEEKLY", 0)
+                    )
+                    continue
+                if None in want:
+                    want[1] = got[0][1]
+                self.assertEqual(got, [want])
+
+    def test_typed(self):
+        today = datetime.date.today()
+        n = lambda d: str(today + datetime.timedelta(d))
+        k, id = self.d.raw("new", "", "", "", "Buy milk").split("\t")
+        self.assertEqual(k, "t")
+        self.assertTrue(id.startswith("calendar/Personal/"))
+        k, w = self.d.raw("new", "", "", "", "Water plants every day").split("\t")
+        self.assertEqual(k, "t")
+        self.assertIn("RRULE:FREQ=DAILY", self.file(w))
+        self.assertEqual(self.d.raw("done", w, "1"), n(1))
+        self.d("remove", w, "")
+        k, id = self.d.raw("new", "", "", "", "Dentist tomorrow 14:00").split("\t")
+        self.assertEqual(k, "e")
+        self.d("new", "", "Work", "2027-03-04", "Review 9:00-10:00")
+        self.d("new", "", "", "2027-03-04", "Fair @Berlin")
+        self.d("new", "", "", "2027-03-04", "Else 2027-03-05 08:00")
+        self.assertEqual(
+            self.days("2027-03-04", "2027-03-06", 0, 3, 4, 8, 9, 10),
+            [
+                ("e", "2027-03-04", "2027-03-04", "Fair", "Berlin", "Personal"),
+                ("e", "2027-03-04T09:00", "2027-03-04T10:00", "Review", "", "Work"),
+                ("e", "2027-03-05T08:00", "2027-03-05T09:00", "Else", "", "Personal"),
+            ],
+        )
+        self.assertEqual(self.days(n(1), n(2), 3, 8), [(n(1) + "T14:00", "Dentist")])
+        self.d("new", "t", "", "", "Tax 2027-04-01 !!")
+        self.assertEqual([(r[2], r[3], r[5]) for r in self.d("tasks")], [("1", "2027-04-01", "Tax"), ("0", "", "Buy milk")])
+        self.d("save", "e", id, "", "", "when", "2027-01-31 22:00 - 2027-02-01 07:00")
+        self.assertEqual(self.days("2027-02-01", "2027-02-02", 3, 4), [("2027-01-31T22:00", "2027-02-01T07:00")])
+        self.no("when", "save", "e", id, "", "", "when", "whenever")
+        self.no("noname", "new", "", "", "", "")
+
+    def test_speed(self):
+        big = (
+            HEAD_ICS
+            + "".join(
+                f"BEGIN:VEVENT\r\nUID:{i}\r\nSUMMARY:E{i}\r\nDTSTART;TZID=Europe/Amsterdam:2026{i % 12 + 1:02}{i % 28 + 1:02}T100000\r\nRRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\n"
+                for i in range(1000)
+            )
+            + "END:VCALENDAR\r\n"
+        )
+        self.put("calendar/P/big.ics", big)
+        t = time.time()
+        n = len(self.d("agenda", "2027-01-04", "2027-01-11"))
+        t = time.time() - t
+        self.assertEqual(n, 1000)
+        self.assertLess(t, 3)
+
+
+class DayServer(Days):
+    """A calendar and a server, see davserver.py"""
+
+    def setUp(self):
+        super().setUp()
+        self.server = davserver.Server()
+        self.addCleanup(self.server.close)
+        self.asked, self.secrets, self.browser = [], {}, True
+        self.d = self.tool(self.home)
+
+    def tool(self, home):
+        d = DayTool(home, self.answer)
+        self.addCleanup(d.close)
+        return d
+
+    def answer(self, kind, text):
+        self.asked.append(kind)
+        if kind == "password":
+            return self.secrets.get(text, "")
+        if kind == "keep":
+            k, v = text.split("\n")
+            self.secrets[k] = v
+        if kind == "web":
+            threading.Thread(target=self.press, args=(text,), daemon=True).start()
+        return "yes" if kind in ("signin", "web", "keep") and self.browser else ""
+
+    def press(self, url):
+        """The user signs in, in the browser"""
+        q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+        self.page = url, q
+        self.server.codes["c0de"] = q
+        for bad in ("nothing", "?code=x&state=wrong"):
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(q["redirect_uri"] + bad, timeout=10)
+            e.exception.close()
+        with urllib.request.urlopen(q["redirect_uri"] + "?code=c0de&state=" + urllib.parse.quote(q["state"]), timeout=10) as r:
+            self.said = r.read().decode()
+
+    WORK, HOME, FRIENDS = "/dav/cal/anna/work/", "/dav/cal/anna/home/", "/dav/card/anna/friends/"
+
+    def link(self, d=None, **kw):
+        self.secrets["anna@127.0.0.1"] = self.server.PASSWORD
+        self.assertEqual((d or self.d).raw("account", "", "dav", self.server.url, "anna"), "anna@127.0.0.1")
+
+    def sync(self, d=None):
+        """got, sent, gone, both, kept, code"""
+        rows = (d or self.d)("sync", "")
+        self.assertEqual(len(rows), 1, rows)
+        return [int(n) for n in rows[0][1:6]] + [rows[0][6]]
+
+    def ics(self, uid, title, day="20270301", *more):
+        return cal("UID:" + uid, "SUMMARY:" + title, "DTSTART:%sT100000Z" % day, "DTEND:%sT110000Z" % day, *more)
+
+    def titles(self, a="2027-03-01", b="2027-04-01", d=None):
+        return sorted(r[8] for r in (d or self.d)("agenda", a, b))
+
+    def refuses(self, code, *w):
+        with self.assertRaises(DayTool.No) as e:
+            self.d.raw(*w)
+        self.assertEqual(e.exception.args[0], code)
+
+
+class DaySync(DayServer):
+    def test_first_time_and_both_ways(self):
+        for digest in (False, True):
+            with self.subTest(digest=digest):
+                self.server.digest = digest
+                home = self.tmp / ("Day%d" % digest)
+                d = self.tool(home)
+                self.server.items(self.WORK).clear()
+                self.server.put(self.WORK, "a b.ics", self.ics("a", "Ferry"))
+                self.server.items(self.FRIENDS).clear()
+                self.server.put(self.FRIENDS, "z.vcf", "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:z\r\nFN:Zed\r\nEND:VCARD\r\n")
+                self.link(d)
+                self.assertEqual(self.sync(d), [2, 0, 0, 0, 0, ""])
+                self.assertEqual((self.titles(d=d), [r[1] for r in d("people", "")]), (["Ferry"], ["Zed"]))
+                self.assertEqual(self.sync(d), [0, 0, 0, 0, 0, ""])
+                self.assertEqual(sorted(r[1] for r in d("lists")), ["Friends", "Home & garden", "Work"])
+                # new, changed and gone, from here
+                d("new", "e", "Work", "2027-03-02", "Rowing 9:00-10:00")
+                ferry = next(r[1] for r in d("agenda", "2027-03-01", "2027-03-02"))
+                d("save", "e", ferry, "", "", "title", "Ferry to Oslo")
+                self.assertEqual(self.sync(d), [0, 2, 0, 0, 0, ""])
+                there = self.server.items(self.WORK)
+                self.assertEqual((len(there), "SUMMARY:Ferry to Oslo" in there["a b.ics"][1]), (2, True))
+                d("remove", ferry, "")
+                self.assertEqual(self.sync(d), [0, 0, 1, 0, 0, ""])
+                self.assertNotIn("a b.ics", there)
+                # and from there
+                name = next(iter(there))
+                self.server.put(self.WORK, name, there[name][1].replace("Rowing", "Sailing"))
+                self.server.put(self.HOME, "n.ics", self.ics("n", "Plant"))
+                self.assertEqual(self.sync(d), [2, 0, 0, 0, 0, ""])
+                self.assertEqual(self.titles(d=d), ["Plant", "Sailing"])
+                del there[name], self.server.items(self.HOME)["n.ics"]
+                self.assertEqual(self.sync(d), [0, 0, 2, 0, 0, ""])
+                self.assertEqual(self.titles(d=d), [])
+
+    def test_both_have_changed_it(self):
+        self.server.put(self.WORK, "a.ics", self.ics("a", "Ferry"))
+        self.server.put(self.WORK, "b.ics", self.ics("b", "Bus"))
+        self.link()
+        self.sync()
+        ids = {r[8]: r[1] for r in self.d("agenda", "2027-03-01", "2027-03-02")}
+        self.d("save", "e", ids["Ferry"], "", "", "title", "Ferry here")
+        self.server.put(self.WORK, "a.ics", self.ics("a", "Ferry there"))
+        # the same change on both sides is none
+        self.d("save", "e", ids["Bus"], "", "", "title", "Night bus")
+        self.server.put(
+            self.WORK, "b.ics", (self.home / "calendar" / "Work" / "b.ics").read_bytes().decode().replace("SEQUENCE:1", "SEQUENCE:7")
+        )
+        self.assertEqual(self.sync()[3], 1)
+        self.assertEqual(self.titles(), ["Ferry here (2)", "Ferry there", "Night bus"])
+        self.assertEqual(self.sync(), [0, 0, 0, 0, 0, ""])
+        self.assertEqual(
+            sorted(re.search("SUMMARY:(.*)\r", v[1])[1] for v in self.server.items(self.WORK).values()),
+            ["Ferry here (2)", "Ferry there", "Night bus"],
+        )
+
+    def test_a_change_is_worth_more_than_the_end(self):
+        for n in "ab":
+            self.server.put(self.WORK, n + ".ics", self.ics(n, "Old " + n))
+        self.link()
+        self.sync()
+        ids = {r[8]: r[1] for r in self.d("agenda", "2027-03-01", "2027-03-02")}
+        self.d("save", "e", ids["Old a"], "", "", "title", "New a")
+        del self.server.items(self.WORK)["a.ics"]
+        self.d("remove", ids["Old b"], "")
+        self.server.put(self.WORK, "b.ics", self.ics("b", "New b"))
+        self.sync()
+        self.assertEqual(self.titles(), ["New a", "New b"])
+        self.assertEqual(len(self.server.items(self.WORK)), 2)
+
+    def test_what_is_not_believed(self):
+        for i in range(8):
+            self.server.put(self.WORK, "%d.ics" % i, self.ics("u%d" % i, "E%d" % i))
+        self.link()
+        self.sync()
+        all_ = dict(self.server.items(self.WORK))
+        self.server.items(self.WORK).clear()
+        self.assertEqual(self.sync()[5], "emptied")
+        self.assertEqual(len(self.titles()), 8, "a server that forgot everything")
+        self.server.items(self.WORK).update(all_)
+        self.server.put(self.WORK, "0.ics", self.ics("u0", "E0"))
+        shutil.rmtree(self.home / "calendar" / "Work")
+        self.assertEqual(self.sync(), [8, 0, 0, 0, 0, ""])
+        self.assertEqual((len(self.titles()), len(self.server.items(self.WORK))), (8, 8), "a folder that went away")
+        self.assertEqual(self.d("accounts")[0][5], "")
+
+    def test_two_computers(self):
+        other = self.tool(self.tmp / "Other")
+        self.link()
+        self.link(other)
+        self.sync()
+        self.d("new", "e", "Work", "2027-03-02", "Rowing 9:00-10:00")
+        self.d("new", "t", "Home & garden", "", "Paint the door")
+        self.d("person", "", "Friends", "name", "", "Anna Jansen", "mail", "", "anna@example.org")
+        self.assertEqual(self.sync(), [0, 3, 0, 0, 0, ""])
+        self.assertEqual(self.sync(other), [3, 0, 0, 0, 0, ""])
+        self.assertEqual(
+            (self.titles(d=other), [r[5] for r in other("tasks")], [r[1] for r in other("people", "")]),
+            (["Rowing"], ["Paint the door"], ["Anna Jansen"]),
+        )
+        other("done", other("tasks")[0][0], "1")
+        self.sync(other)
+        self.sync()
+        self.assertEqual(self.d("tasks")[0][1], "1")
+
+    def test_only_to_read(self):
+        self.server.add("/dav/cal/anna/feast/", "Feast days", ro=True)
+        self.server.put("/dav/cal/anna/feast/", "k.ics", self.ics("k", "King's day"))
+        self.link()
+        self.sync()
+        k = self.d("agenda", "2027-03-01", "2027-03-02")[0][1]
+        self.refuses("readonly", "save", "e", k, "", "", "title", "Mine")
+        self.refuses("readonly", "remove", k, "")
+        self.refuses("readonly", "new", "e", "Feast days", "2027-03-05", "Party")
+        self.assertEqual(self.sync(), [0, 0, 0, 0, 0, ""])
+
+    def test_odd_servers(self):
+        self.server.refuse_report = self.server.no_etag = True
+        self.server.add("/dav/cal/anna/inbox/", "Notes", comps=("VJOURNAL",))
+        self.server.put(self.WORK, "a.ics", self.ics("a", "Ferry"))
+        self.link()
+        self.assertEqual(self.sync(), [1, 0, 0, 0, 0, ""])
+        self.d("new", "e", "Work", "2027-03-02", "Rowing 9:00-10:00")
+        self.sync()
+        self.sync()
+        self.assertEqual((self.sync(), self.titles()), ([0, 0, 0, 0, 0, ""], ["Ferry", "Rowing"]))
+        self.assertNotIn("Notes", [r[1] for r in self.d("lists")])
+
+    def test_names_that_are_taken(self):
+        self.d("new", "e", "Work", "2027-03-02", "Mine 9:00-10:00")
+        self.server.put(self.WORK, "a.ics", self.ics("a", "Theirs"))
+        self.link()
+        self.sync()
+        self.assertEqual(
+            [len(self.server.items(self.WORK)), sorted(r[1] for r in self.d("lists"))],
+            [1, ["Friends", "Home & garden", "Work", "Work (127.0.0.1)"]],
+        )
+
+    def test_no_letters(self):
+        """An invitation that is put into a list must not make the server write to anybody"""
+        f = self.l / "in.ics"
+        f.write_bytes(
+            HEAD_ICS.encode()
+            + b"METHOD:REQUEST\r\n"
+            + self.ics("i", "Board", "20270301", "ORGANIZER:mailto:x@example.org", "ATTENDEE;CN=Y:mailto:y@example.org").encode()[
+                len(HEAD_ICS) :
+            ]
+        )
+        self.link()
+        self.sync()
+        self.d.raw("import", str(f), "Work")
+        self.assertEqual(self.sync(), [0, 1, 0, 0, 0, ""])
+        t = next(iter(self.server.items(self.WORK).values()))[1].replace("\r\n ", "")
+        self.assertEqual(t.count("SCHEDULE-AGENT=CLIENT"), 2)
+
+    def test_who_is_let_in(self):
+        self.refuses("nopassword", "account", "", "dav", self.server.url, "anna")
+        self.assertEqual(self.asked, ["password", "password-new"])
+        self.secrets["anna@127.0.0.1"] = "wrong"
+        self.refuses("login", "account", "", "dav", self.server.url, "anna")
+        self.assertEqual(self.d("accounts"), [])
+        self.refuses("plain", "account", "", "dav", "http://dav.example.org/", "anna")
+        self.refuses("nouser", "account", "", "dav", self.server.url, "")
+        self.refuses("address", "account", "", "ics", "", "")
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()
+        self.refuses("unreachable", "account", "", "dav", "http://127.0.0.1:%d/" % port, "anna")
+        self.link()
+        self.secrets.clear()
+        self.assertEqual(self.sync()[5], "nopassword")
+        for p in self.home.rglob("*"):
+            self.assertFalse(p.is_file() and b"geheim" in p.read_bytes(), p)
+        self.d("unlink", "anna@127.0.0.1")
+        self.assertEqual(self.d("accounts"), [])
+
+    def test_a_published_calendar(self):
+        self.server.feed = HEAD_ICS + "X-WR-CALNAME:Tides\r\n" + self.ics("t1", "High water")[len(HEAD_ICS) :]
+        self.d("account", "", "ics", self.server.url + "/feed/x.ics", "")
+        self.assertEqual(self.sync(), [1, 0, 0, 0, 0, ""])
+        self.server.feed = self.server.feed.replace("High water", "Low water")
+        self.assertEqual(self.sync(), [1, 0, 0, 0, 0, ""])
+        self.assertEqual((self.titles(), [r[1] for r in self.d("lists")]), (["Low water"], ["Tides"]))
+        self.assertEqual(self.sync(), [0, 0, 0, 0, 0, ""])
+        self.assertEqual(self.asked, [])
+
+    def test_certificates(self):
+        made = mailserver.certificate(self.tmp / "cert")
+        if made is None:
+            self.skipTest("needs openssl")
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(*made)
+        safe = davserver.Server()
+        self.addCleanup(safe.close)
+        safe.http.socket = tls.wrap_socket(safe.http.socket, server_side=True)
+        safe.url = safe.url.replace("http:", "https:")
+        self.secrets["anna@127.0.0.1"] = safe.PASSWORD
+        self.refuses("certificate", "account", "", "dav", safe.url, "anna")
+        self.assertEqual(safe.log, [], "nothing was said to a server that nobody knows")
+        with mock.patch.dict(os.environ, SSL_CERT_FILE=str(made[0])):
+            d = self.tool(self.home)
+        self.assertEqual(d.raw("account", "", "dav", safe.url, "anna"), "anna@127.0.0.1")
+        self.assertTrue(safe.log)
+
+
+class DayCloud(DayServer):
+    """Google and Microsoft, as far as they can be played by a server of the test"""
+
+    def setUp(self):
+        super().setUp()
+        self.d.close()
+        os.environ["DNR_SIGNIN_TEST"] = self.server.url
+        self.addCleanup(os.environ.pop, "DNR_SIGNIN_TEST", None)
+        self.d = self.tool(self.home)
+
+    def test_google(self):
+        self.refuses("noclient", "account", "", "google", "", "anna@example.org")
+        self.d("client", "google", "dn-id", "dn-secret")
+        self.server.bearer = self.server.token
+        self.server.lists = {"/caldav/v2/anna@example.org/user/": self.server.lists[self.WORK]}
+        self.browser = False
+        self.refuses("login", "account", "", "google", "", "anna@example.org")
+        self.browser = True
+        # Google's servers are found by their own addresses; here the first door is a plain list
+        self.server.lists = {}
+        self.refuses("nodav", "account", "", "google", "", "anna@example.org")
+        url, q = self.page
+        self.assertEqual(
+            (q["client_id"], q["code_challenge_method"], q["login_hint"], q["access_type"]),
+            ("dn-id", "S256", "anna@example.org", "offline"),
+        )
+        self.assertTrue(q["redirect_uri"].startswith("http://127.0.0.1:"))
+        self.assertEqual(self.secrets, {"anna@example.org": "new-refresh"})
+        self.assertIn("You are signed in", self.said)
+        self.asked.clear()
+        self.refuses("nodav", "account", "", "google", "", "anna@example.org")
+        self.assertEqual(self.asked, ["password"], "one signs in only once")
+
+    def microsoft(self):
+        self.d("client", "microsoft", "dn-id", "")
+        self.secrets["anna@example.org"] = "good-refresh"
+        self.d("account", "", "microsoft", "", "anna@example.org")
+
+    def test_microsoft_there(self):
+        when = lambda t: {"dateTime": t + ":00.0000000", "timeZone": "UTC"}
+        self.server.graph["events"] = {
+            "E1=": {
+                "id": "E1=",
+                "iCalUId": "u1",
+                "type": "seriesMaster",
+                "subject": "Team",
+                "@odata.etag": 'W/"1"',
+                "originalStartTimeZone": "W. Europe Standard Time",
+                "start": when("2027-03-22T08:00"),
+                "end": when("2027-03-22T08:30"),
+                "isAllDay": False,
+                "location": {"displayName": "Room 4"},
+                "body": {"contentType": "text", "content": "one\r\ntwo"},
+                "isReminderOn": True,
+                "reminderMinutesBeforeStart": 15,
+                "recurrence": {
+                    "pattern": {"type": "weekly", "interval": 1, "daysOfWeek": ["monday"]},
+                    "range": {
+                        "type": "numbered",
+                        "numberOfOccurrences": 4,
+                        "startDate": "2027-03-22",
+                        "recurrenceTimeZone": "W. Europe Standard Time",
+                    },
+                },
+                "cancelledOccurrences": ["OID.E1=.2027-04-05"],
+                "exceptionOccurrences": [
+                    {
+                        "id": "E1x",
+                        "subject": "Team, later",
+                        "originalStart": "2027-03-29T07:00:00Z",
+                        "start": when("2027-03-30T09:00"),
+                        "end": when("2027-03-30T10:00"),
+                    }
+                ],
+            },
+            "E2=": {
+                "id": "E2=",
+                "iCalUId": "u2",
+                "type": "singleInstance",
+                "subject": "Holiday",
+                "@odata.etag": 'W/"2"',
+                "start": when("2027-04-12T00:00"),
+                "end": when("2027-04-14T00:00"),
+                "isAllDay": True,
+            },
+        }
+        self.server.graph["todo"] = {
+            "K1": {
+                "id": "K1",
+                "title": "Tax",
+                "status": "notStarted",
+                "importance": "high",
+                "dueDateTime": when("2027-04-01T00:00"),
+                "@odata.etag": 'W/"3"',
+            }
+        }
+        self.server.graph["contacts"] = {
+            "P1": {
+                "id": "P1",
+                "displayName": "Anna Jansen",
+                "givenName": "Anna",
+                "surname": "Jansen",
+                "mobilePhone": "+31 6 1",
+                "emailAddresses": [{"address": "a@example.org", "name": "A"}],
+                "homeAddress": {"street": "Lane 1", "city": "Delft"},
+                "birthday": "1990-01-31T11:59:00Z",
+                "@odata.etag": 'W/"4"',
+            }
+        }
+        self.microsoft()
+        self.assertEqual(self.sync(), [4, 0, 0, 0, 0, ""])
+        self.assertEqual(
+            [r[3:6] + r[8:9] for r in self.d("agenda", "2027-03-01", "2027-05-01") if r[0] == "e"],
+            [
+                ["2027-03-22T09:00", "2027-03-22T09:30", "0", "Team"],
+                ["2027-03-30T11:00", "2027-03-30T12:00", "0", "Team, later"],
+                ["2027-04-12", "2027-04-13", "1", "Holiday"],
+                ["2027-04-12T09:00", "2027-04-12T09:30", "0", "Team"],
+            ]
+            if not WIN
+            else [r[3:6] + r[8:9] for r in self.d("agenda", "2027-03-01", "2027-05-01") if r[0] == "e"],
+        )
+        self.assertEqual(
+            sorted(r[8] for r in self.d("agenda", "2027-03-01", "2027-05-01") if r[0] == "e"), ["Holiday", "Team", "Team", "Team, later"]
+        )
+        self.assertEqual([(r[2], r[3], r[5]) for r in self.d("tasks")], [("1", "2027-04-01", "Tax")])
+        self.assertEqual(
+            [(r[1], r[3], r[4]) for r in self.d("people", "delft") or self.d("people", "anna")],
+            [("Anna Jansen", "a@example.org", "+31 6 1")],
+        )
+        self.assertEqual(self.sync(), [0, 0, 0, 0, 0, ""])
+        self.assertEqual(self.secrets["anna@example.org"], "new-refresh", "the token that lasts was exchanged")
+
+    def test_microsoft_from_here(self):
+        self.microsoft()
+        self.sync()
+        g = self.server.graph
+        lists = {r[1]: r[0] for r in self.d("lists")}
+        self.assertEqual(lists, {"Calendar": "c", "Tasks": "c", "Contacts": "p"})
+        e = self.d.raw(
+            "save",
+            "e",
+            "",
+            "",
+            "Calendar",
+            "title",
+            "Team",
+            "start",
+            "2027-03-22T09:00",
+            "end",
+            "2027-03-22T09:30",
+            "repeat",
+            "FREQ=WEEKLY",
+            "reminder",
+            "10",
+            "place",
+            "Room 4",
+        )
+        self.d("save", "e", "", "", "Calendar", "title", "Holiday", "start", "2027-04-12", "end", "2027-04-13")
+        t = self.d.raw("save", "t", "", "", "Tasks", "title", "Tax", "due", "2027-04-01", "priority", "1")
+        self.d(
+            "person",
+            "",
+            "Contacts",
+            "name",
+            "",
+            "Anna Maria Jansen",
+            "mail",
+            "",
+            "anna@example.org",
+            "phone",
+            "cell",
+            "+31 6 1",
+            "birthday",
+            "",
+            "1990-01-31",
+        )
+        self.assertEqual(self.sync(), [0, 4, 0, 0, 0, ""])
+        team, holiday = sorted(g["events"].values(), key=lambda v: v["subject"], reverse=True)
+        self.assertEqual(
+            (team["recurrence"]["pattern"]["daysOfWeek"], team["reminderMinutesBeforeStart"], team["location"]["displayName"]),
+            (["monday"], 10, "Room 4"),
+        )
+        self.assertEqual(
+            (team["start"]["dateTime"], holiday["isAllDay"], holiday["end"]["dateTime"]),
+            ("2027-03-22T09:00:00", True, "2027-04-14T00:00:00"),
+        )
+        self.assertNotIn("attendees", team)
+        self.assertEqual(
+            [(v["title"], v["importance"], v["dueDateTime"]["dateTime"]) for v in g["todo"].values()],
+            [("Tax", "high", "2027-04-01T00:00:00")],
+        )
+        p = next(iter(g["contacts"].values()))
+        self.assertEqual(
+            (p["surname"], p["givenName"], p["mobilePhone"], p["birthday"][:10]), ("Jansen", "Anna Maria", "+31 6 1", "1990-01-31")
+        )
+        self.d("done", t, "1")
+        self.d("save", "e", e, "", "", "title", "Team Blue")
+        self.assertEqual(self.sync()[1], 2)
+        self.assertEqual(next(iter(g["todo"].values()))["status"], "completed")
+        # what Microsoft has no words for stays here
+        self.d("remove", e, "2027-03-29T09:00")
+        self.assertEqual(self.sync(), [0, 0, 0, 0, 1, ""])
+        self.d("remove", e, "")
+        self.assertEqual((self.sync()[2], [v["subject"] for v in g["events"].values()]), (1, ["Holiday"]))
+
+
+class GuiDay(Days):
+    def day(self, *steps):
+        """The rows without what stands around them, too"""
+        s = self.gui("alt+f11", "wait", *steps)
+        s["title_"] = [r.partition("]")[2].strip() if r.startswith("[") else r for r in s.get("row", [])]
+        return s
+
+    def test_opens_empty(self):
+        s = self.day("dump", "esc", "dump")
+        self.assertEqual((s["screen"], s["part"], s["date"][0]), (["day", "panels", "panels"], ["Today"], self.on(0)))
+        self.assertFalse(self.home.exists(), "looking makes no folder")
+
+    def test_new_and_undo(self):
+        s = self.day("ctrl+n", "expect:overlay=prompt", "text:Lunch with Bram tomorrow 12:30 @Canteen", "enter", "wait")
+        self.assertIn("Lunch with Bram", " ".join(s["row"]))
+        self.assertIn("fact=place", " ".join("fact=" + f for f in s["fact"]))
+        f = list(self.home.rglob("*.ics"))
+        self.assertEqual([p.parent.name for p in f], ["Personal"])
+        self.assertIn("DTSTART;", f[0].read_text())
+        self.day("ctrl+n", "text:Buy milk", "enter", "wait", "ctrl+z", "wait")
+        self.assertEqual(len(list(self.home.rglob("*.ics"))), 1)
+
+    def test_what_was_typed_is_not_lost(self):
+        s = self.day("ctrl+n", "text:@Canteen", "enter", "wait")
+        self.assertEqual((s["overlay"], s["input"]), (["prompt"], ["@Canteen"]))
+
+    def test_parts(self):
+        s = self.day(
+            "tab",
+            "wait",
+            "dump",
+            "tab",
+            "wait",
+            "dump",
+            "tab",
+            "wait",
+            "dump",
+            "tab",
+            "wait",
+            "dump",
+            "tab",
+            "wait",
+            "dump",
+            "shift+tab",
+            "wait",
+        )
+        self.assertEqual(s["part"], ["Calendar", "Tasks", "People", "Notes", "Accounts", "Notes"])
+
+    def test_calendar(self):
+        self.do(("new", "e", "", "2027-03-04", "Review 9:00-10:00"))
+        s = self.day("tab", "home", "dump", "right", "down", "dump", "pgdn", "dump")
+        d = datetime.date.today()
+        self.assertEqual(s["date"][:2], [self.on(0), self.on(8)])
+        m = d + datetime.timedelta(8)
+        self.assertEqual(s["date"][2][:7], "%d-%02d" % (m.year + m.month // 12, m.month % 12 + 1))
+
+    def test_change_in_the_form(self):
+        self.do(("new", "e", "", self.on(0), "Dentist 23:00-23:30"))
+        s = self.day(
+            "enter",
+            "wait",
+            "expect:overlay=form",
+            "dump",
+            "text: Bakker",
+            "tab",
+            "ctrl+a",
+            "text:" + self.on(1) + " 9:00-9:45",
+            "tab",
+            "text:Main street",
+            "tab",
+            "right",
+            "right",
+            "right",
+            "dump",
+            "enter",
+            "wait",
+        )
+        self.assertEqual([f.split(": ")[0] for f in s["field"][:7]], ["What", "When", "Where", "Again", "Remind", "List", "Notes"])
+        self.assertIn("Again: <Every week> [here]", s["field"])
+        self.assertEqual((s["overlay"], s["message"][-1]), (["form", "form", "none"], "Saved"))
+        t = next(self.home.rglob("*.ics")).read_text()
+        for want in ("SUMMARY:Dentist Bakker", "LOCATION:Main street", "RRULE:FREQ=WEEKLY", self.on(1).replace("-", "") + "T090000"):
+            self.assertIn(want, t)
+        s = self.day("enter", "right", "enter", "wait", "tab", "ctrl+a", "text:whenever", "enter", "wait")
+        self.assertEqual(s["overlay"], ["form"])
+        self.assertIn("When is that", s["error"][0])
+
+    def test_one_of_many(self):
+        self.do(
+            (
+                "save",
+                "e",
+                "",
+                "",
+                "",
+                "title",
+                "Team",
+                "start",
+                self.on(0) + "T23:00",
+                "end",
+                self.on(0) + "T23:30",
+                "repeat",
+                "FREQ=DAILY;COUNT=3",
+            )
+        )
+        s = self.day("f8", "expect:overlay=confirm", "enter", "wait")
+        self.assertEqual(sum("Team" in r for r in s["row"]), 2)
+        s = self.day("f8", "right", "enter", "wait")
+        self.assertFalse(s.get("row") and any("Team" in r for r in s["row"]))
+        self.assertEqual(list(self.home.rglob("*.ics")), [])
+
+    def test_tasks(self):
+        self.do(("new", "t", "", "", "Pay the rent " + self.on(-1) + " !!"), ("new", "t", "", "", "Buy milk"))
+        s = self.day("tab", "tab", "wait", "dump", "space", "wait", "dump")
+        self.assertEqual(s["head"][:2], ["Overdue", "Without a date"])
+        self.assertIn("Done", s["head"][2:])
+        self.assertEqual(sum("STATUS:COMPLETED" in p.read_text() for p in self.home.rglob("*.ics")), 1)
+
+    def test_people(self):
+        self.do(
+            ("person", "", "", "name", "", "Anna Jansen", "mail", "", "anna@example.org"), ("person", "", "", "name", "", "Bram de Vries")
+        )
+        s = self.day(
+            "tab",
+            "tab",
+            "tab",
+            "wait",
+            "text:bram",
+            "wait",
+            "dump",
+            "esc",
+            "wait",
+            "dump",
+            "ctrl+n",
+            "text:Chiara Rossi",
+            "enter",
+            "wait",
+            "expect:overlay=form",
+            "enter",
+            "wait",
+        )
+        self.assertEqual((len(s["row"]) - 2 - 3, s["find"]), (1, ["bram", "", ""]))
+        self.assertEqual(len(list(self.home.rglob("*.vcf"))), 3)
+
+    def test_notes(self):
+        s = self.day("f9", "wait", "dump", "text:Rain, and a good book.", "ctrl+s", "esc")
+        self.assertEqual(s["screen"], ["edit", "day"])
+        self.assertIn("a good book", (self.home / "notes" / "days" / (self.on(0) + ".md")).read_text())
+
+    def test_import(self):
+        (self.l / "trip.ics").write_bytes(
+            (
+                HEAD_ICS
+                + "BEGIN:VEVENT\r\nUID:1\r\nSUMMARY:Trip\r\nDTSTART;VALUE=DATE:%s\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+                % self.on(1).replace("-", "")
+            ).encode()
+        )
+        s = self.gui("text:trip", "enter", "expect:overlay=confirm", "enter", "wait")
+        self.assertEqual((s["screen"], s["part"]), (["day"], ["Today"]))
+        self.assertIn("Trip", " ".join(s["row"]))
+
+    def test_reminder(self):
+        a = datetime.datetime.now() + datetime.timedelta(minutes=30)
+        self.do(
+            (
+                "save",
+                "e",
+                "",
+                "",
+                "",
+                "title",
+                "Boat",
+                "start",
+                a.isoformat()[:16],
+                "end",
+                (a + datetime.timedelta(hours=1)).isoformat()[:16],
+                "reminder",
+                "31",
+            )
+        )
+        s = self.gui("pause:500", "wait", "dump", "esc", "dump")
+        self.assertEqual((s["ring"], s["screen"]), (["Boat"], ["panels"] * 3), "Esc puts it away and nothing else")
+        s = self.gui("pause:500", "wait", "alt+f11", "wait")
+        self.assertIn("Boat [bell] [here]", " ".join(s["row"]))
+
+
+class Accounts(DayServer):
+    """The page of the accounts, with a server that has one appointment today"""
+
+    def setUp(self):
+        super().setUp()
+        self.server.put(self.WORK, "f.ics", self.ics("f", "Ferry", self.on(0).replace("-", "")))
+
+    def there(self, title):
+        return any(title in i[1] for w in (self.WORK, self.HOME) for i in list(self.server.items(w).values()))
+
+    def linked(self):
+        """An account whose password this dn does not know"""
+        self.link()
+        self.sync()
+        self.server.put(self.WORK, "g.ics", self.ics("g", "Gliding", self.on(0).replace("-", "")))
+
+
+class GuiAccounts(Accounts):
+    day = GuiDay.day
+
+    def test_add_change_remove(self):
+        form = ("tab", "text:" + self.server.url, "tab", "text:anna", "tab")
+        s = self.day("alt+f1", "wait", "dump", "ctrl+n", "wait", "expect:overlay=form", *form, "text:wrong", "enter", "wait", "dump")
+        self.assertEqual((s["part"][0], s["overlay"][-1]), ("Accounts", "form"))
+        self.assertIn("The user name or the password is wrong", s["error"])
+        self.assertIn("Password: ***** [here]", " ".join(s["field"]).replace("Password: *****", "Password: *****"))
+        self.assertFalse((self.home / ".sync").exists() and list((self.home / ".sync").glob("*.json")))
+        s = self.day(
+            "alt+f1", "wait", "ctrl+n", "wait", "expect:overlay=form", *form, "text:" + self.server.PASSWORD, "enter", "wait", "dump",
+            "tab", "wait", "dump", "ctrl+n", "text:Rowing today 23:00", "enter", "wait", "ctrl+r", "wait",
+            "alt+f1", "wait", "dump", "f8", "expect:overlay=confirm", "enter", "wait",
+        )  # fmt: skip
+        self.assertTrue(any("anna" in x and "Work" in x for x in s["row"]), s["row"])
+        self.assertTrue(any("Ferry" in x for x in s["row"]), s["row"])
+        self.assertTrue(self.there("Rowing"))
+        self.assertEqual(list((self.home / ".sync").glob("*.json")), [])
+        self.assertIn("Ferry", " ".join(r[8] for r in self.d("agenda", self.on(0), self.on(1))), "it stays here")
+
+    def test_the_kind_decides_what_is_asked(self):
+        s = self.day("alt+f1", "wait", "ctrl+n", "wait", "expect:overlay=form", "dump", "right", "dump", "right", "right", "dump", "tab", "text:http://example.org/x.ics", "enter", "wait")
+        f = [x.split(":")[0] for x in s["field"]]
+        self.assertEqual(f[:4] + f[4:6] + f[6:8], ["Kind", "Address", "User name", "Password", "Kind", "User name", "Kind", "Address"])
+        self.assertIn("https", s["error"][-1])
+
+    def test_asks_for_the_password(self):
+        self.linked()
+        s = self.day("ctrl+r", "wait", "expect:overlay=form", "dump", "text:" + self.server.PASSWORD, "enter", "wait", "wait", "dump")
+        self.assertIn("Password for anna@127.0.0.1", s["asks"])
+        self.assertTrue(any("Gliding" in x for x in s["row"]), s["row"])
+        # nobody is asked for what happens by itself, and leaving it is no harm
+        s = self.day("alt+f1", "wait", "pause:6000", "wait", "dump", "ctrl+r", "wait", "expect:overlay=form", "esc", "wait")
+        self.assertTrue(any("The password is missing" in x for x in s["row"]), s["row"])
+
+
+class TuiDay(InTerminal, Days):
+    def setUp(self):
+        super().setUp()
+        (self.l / "plain.txt").write_text("words")
+
+    def day(self, *words):
+        s = self.open_(ALT_F11, "Your day - Today", *words, name="plain")
+        s.drain(0.4)
+        return s
+
+    def test_new_change_undo(self):
+        s = self.day("Nothing planned")
+        self.assertFalse(self.home.exists(), "looking makes no folder")
+        s.send("\x0e")
+        s.until("In one line")
+        s.send("Lunch with Bram tomorrow 12:30 @Canteen\r")
+        s.until(lambda: s.shows("12:30 - 13:30 Lunch with Bram, Canteen", "Added"))
+        s.send("\r")
+        s.until(lambda: s.shows("Appointment", "Remind"))
+        s.send(" and Eva" + DOWN * 3 + "\x1b[C" + "\x1bOQ")
+        s.until(lambda: s.shows("Saved", "Lunch with Bram and Eva", "Every day"))
+        self.assertIn("RRULE:FREQ=DAILY", next(self.home.rglob("*.ics")).read_text())
+        s.send(F8)
+        s.until("Only this one")
+        s.send("a")
+        s.until(lambda: s.shows("Deleted. Ctrl-Z", "Nothing planned"))
+        s.send(CTRL_Z)
+        s.until(lambda: s.shows("Undone", "Lunch with Bram and Eva"))
+        s.send("\x1b")
+        s.until(lambda: s.shows("F10", "plain"))
+        self.assertTrue(s.close())
+
+    def test_wrong_words(self):
+        s = self.day("Nothing planned")
+        s.send("\x0e")
+        s.until("In one line")
+        s.send("@Canteen\r")
+        s.until("It needs a name")
+        s.send("\r")
+        s.until(lambda: s.shows("In one line", "@Canteen"))
+        s.send("\x1b")
+
+    def test_parts(self):
+        self.do(
+            ("new", "t", "", "", "Buy milk"),
+            ("person", "", "", "name", "", "Anna Jansen", "mail", "", "anna@example.org"),
+            ("person", "", "", "name", "", "Bram de Vries"),
+            ("new", "e", "", self.on(0), "Fair @Berlin"),
+        )
+        s = self.day("Fair, Berlin", "[ ] Buy milk")
+        s.send("\t")
+        s.until("Your day - Calendar")
+        s.send("\x1b[6~")
+        s.until(lambda: s.shows("Nothing on this day"))
+        s.send(HOME + "\r")
+        s.until(lambda: s.shows("Fair, Berlin"))
+        s.send("\t")
+        s.until(lambda: s.shows("Your day - Tasks", "[ ] Buy milk"))
+        s.send(" ")
+        s.until(lambda: s.shows("[x] Buy milk"))
+        s.send("\t")
+        s.until(lambda: s.shows("Anna Jansen", "Bram de Vries"))
+        s.send("bram")
+        s.until(lambda: s.shows("Find: bram") and not s.shows("Anna"))
+        s.send("\x1b")
+        s.until("Anna Jansen")
+        s.send("\t")
+        s.until(lambda: s.shows("Your day - Notes", "No notes"))
+        s.send("\x1b")
+
+    def test_notes(self):
+        s = self.day()
+        s.send(F9)
+        s.until("# " + self.on(0))
+        s.send("\x1b[1;5FRain, and a good book." + F2)
+        s.drain(0.5)
+        s.send("\x1b")
+        s.until(lambda: s.shows("Your day - Today", "Notes", "Rain, and a"))
+        self.assertIn("a good book", (self.home / "notes" / "days" / (self.on(0) + ".md")).read_text())
+        s.send("\x1b")
+
+    def test_mouse(self):
+        self.do(("new", "t", "", "", "Buy milk " + self.on(0)))
+        s = self.day("[ ] Buy milk")
+        row, col = next((y, r.index("[ ] Buy")) for y, r in enumerate(str(s.screen).split("\n")) if "[ ] Buy" in r)
+        s.send("\x1b[<0;%d;%dM\x1b[<0;%d;%dm" % (col + 2, row + 1, col + 2, row + 1))
+        s.until(lambda: not s.shows("[ ] Buy milk"))
+        self.assertIn("STATUS:COMPLETED", next(self.home.rglob("*.ics")).read_text())
+        x = str(s.screen).split("\n")[1].index("People") + 2
+        s.send("\x1b[<0;%d;2M\x1b[<0;%d;2m" % (x, x))
+        s.until("Your day - People")
+        s.send("\x1b")
+
+    def test_import(self):
+        (self.l / "trip.ics").write_bytes(
+            (
+                HEAD_ICS
+                + "BEGIN:VEVENT\r\nUID:1\r\nSUMMARY:Trip\r\nDTSTART;VALUE=DATE:%s\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+                % self.on(1).replace("-", "")
+            ).encode()
+        )
+        (self.l / "plain.txt").unlink()
+        s = self.open_("\r", "Add trip.ics to your day?", name="trip")
+        s.send("\r")
+        s.until(lambda: s.shows("Your day - Today", "All day", "Trip", "New: 1"))
+        s.send("\x1b")
+
+    def test_reminder(self):
+        a = datetime.datetime.now() + datetime.timedelta(minutes=30)
+        self.do(
+            (
+                "save",
+                "e",
+                "",
+                "",
+                "",
+                "title",
+                "Boat",
+                "start",
+                a.isoformat()[:16],
+                "end",
+                (a + datetime.timedelta(hours=1)).isoformat()[:16],
+                "reminder",
+                "31",
+            )
+        )
+        s = self.open_("", "plain", name="plain")
+        s.until(lambda: s.shows("min: Boat", "Alt-F11 shows it"))
+        s.send("\x1b")
+        s.until(lambda: not s.shows("Boat"))
+        self.assertTrue(s.close())
+        s = self.open_("", "plain", name="plain")
+        s.until("min: Boat")
+        s.send(ALT_F11)
+        s.until(lambda: s.shows("Your day - Today", "Boat") and not s.shows("Alt-F11 shows"))
+
+    def test_comes_back(self):
+        s = self.day()
+        s.send("\t\t")
+        s.until("Your day - Tasks")
+        self.assertTrue(s.close())
+        s = Terminal(self.exe, self.l)
+        self.addCleanup(s.close)
+        s.until("Your day - Tasks")
+
+
+class TuiAccounts(InTerminal, Accounts):
+    def setUp(self):
+        super().setUp()
+        (self.l / "plain.txt").write_text("words")
+
+    day = TuiDay.day
+
+    def test_add_change_remove(self):
+        s = self.day("Nothing planned")
+        s.send(ALT_F1)
+        s.until(lambda: s.shows("Your day - Accounts", "No accounts"))
+        s.send("\x0e")
+        s.until(lambda: s.shows("Kind", "Address", "User name", "Password"))
+        s.send(DOWN + self.server.url + DOWN + "anna" + DOWN + "wrong\r")
+        s.until(lambda: s.shows("The user name or the password is wrong", "*****"))
+        self.assertFalse(s.shows("wrong ") and s.shows("wrong\u2502"))
+        s.send("\x7f" * 5 + self.server.PASSWORD + "\r")
+        s.until(lambda: s.shows("Your day - Accounts", "anna", "Work"))
+        s.send("\t")
+        s.until(lambda: s.shows("Your day - Today", "Ferry"))
+        s.send("\x0e")
+        s.until("In one line")
+        s.send("Rowing today 23:00\r")
+        s.until("Rowing")
+        # by itself, soon
+        s.until(lambda: self.there("Rowing"))
+        s.send(ALT_F1)
+        s.until(lambda: s.shows("Your day - Accounts", "Home & garden"))
+        s.send(F8)
+        s.until("Remove anna from dn?")
+        s.send("\r")
+        s.until("No accounts")
+        self.assertEqual(list((self.home / ".sync").glob("*.json")), [])
+        s.send("\x1b")
+        self.assertTrue(s.close())
+
+    def test_asks_for_the_password(self):
+        self.linked()
+        s = self.day("Ferry")
+        s.send("\x12")
+        s.until("Password for anna@127.0.0.1")
+        s.send(self.server.PASSWORD + "\r")
+        s.until(lambda: s.shows("Gliding", "Synchronised: 1 received"))
+        s.send("\x1b")
+
 
 class Code(Case):
     """Program text in the editors. The document engine reads it, so dn needs that."""

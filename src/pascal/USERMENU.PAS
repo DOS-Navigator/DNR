@@ -90,7 +90,7 @@ const
 
 implementation
 uses DNApp, Advance, Startup, DnMessages, Menus, Commands, MicroEd, WinClp,
-     DNHelp, FilesCol, DOS, Memory, Dialogs, Tree, RStrings;
+     DNHelp, FilesCol, DOS {$IFNDEF CPUI8086}, DnTime {$ENDIF}, Memory, Dialogs, Tree, RStrings;
 
 type
      PUserMenuItem = ^TUserMenuItem;

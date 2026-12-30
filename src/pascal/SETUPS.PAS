@@ -50,7 +50,7 @@
 
 USES
   ObjType,
-  Dos,
+  Dos {$IFNDEF CPUI8086}, DnTime {$ENDIF},
   Objects,
   Drivers,
   Views,

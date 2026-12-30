@@ -40,8 +40,11 @@
 mod archive;
 mod blocks;
 mod code;
+mod cloud;
+mod day;
 mod far;
 mod font;
+mod ical;
 mod layout;
 mod music;
 mod numbers;
@@ -56,12 +59,14 @@ mod pulse;
 mod screen;
 mod sheets;
 mod song;
+mod sync;
 mod tables;
 mod tags;
 mod tar;
 mod text;
 mod tools;
 mod wasi;
+mod web;
 
 use std::cell::UnsafeCell;
 

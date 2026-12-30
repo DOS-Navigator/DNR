@@ -53,7 +53,7 @@ procedure UnpackDiskImages(AOwner: Pointer; Files: PFilesCollection);
 
 implementation
 
-uses Dos, DnMessages, Views, Commands, Objects, DnApp, Drivers,
+uses Dos {$IFNDEF CPUI8086}, DnTime {$ENDIF}, DnMessages, Views, Commands, Objects, DnApp, Drivers,
      Advance, FileCopy, DiskTool, Gauge, xTime;
 
 

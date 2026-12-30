@@ -49,7 +49,7 @@ unit FileFind;
 
 interface
 uses Objects, Views, Dialogs, Drivers, Menus, FileCopy, FilesCol, Eraser,
-     Drives, HideView, DOS, Gauge, DiskInfo, FStorage, ObjType;
+     Drives, HideView, DOS {$IFNDEF CPUI8086}, DnTime {$ENDIF}, Gauge, DiskInfo, FStorage, ObjType;
 
 type
     TFindRec = record

@@ -78,6 +78,15 @@ anyhow = { version = "1", default-features = false, features = ["std"] }
 pimalaya-cli = { version = "0.8.1", default-features = false }
 simd-cpu = { version = "0.1", default-features = false, features = ["std"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+chrono-tz = "0.10"
+iana-time-zone = "0.1"
+rrule = "0.14"
+base64 = "0.23"
+percent-encoding = "2"
+ring = "0.17"
+roxmltree = "0.21"
+serde_json = "1"
+url = "2"
 md-5 = { version = "0.11", default-features = false }
 sha1 = { version = "0.11", default-features = false }
 sha2 = { version = "0.11", default-features = false }

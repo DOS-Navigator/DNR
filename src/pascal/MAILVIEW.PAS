@@ -23,6 +23,9 @@ uses
 procedure CM_Mail(AFP: Pointer);
 { The files that are chosen in the panel, in a new message }
 procedure CM_MailFiles(AFP: Pointer);
+{ A new message to this address, UTF-8. MailNews: how many are not read yet }
+procedure CM_MailTo(const Addr: AnsiString);
+function  MailNews: Integer;
 { Goes on with a letter that was not sent when dn ended }
 procedure MailLost(const L: TLost);
 
@@ -82,6 +85,7 @@ type
     Kind: TDraftKind;
     Soon: AnsiString;                    { a message that is fetched to be answered }
     Files: TStrings_;                    { for a new letter }
+    SendTo: AnsiString;                  { and to whom }
     Lost: TLost;                         { one that was found again, see SAFETEXT.PAS }
     F: array[0..3] of TInput;
     Doc: TDoc;
@@ -287,7 +291,7 @@ begin
   Line := ''; Bad := False; Dir := ''; Start := False; Asking := asNone; Want := ''; Auto := 0;
   Cur := 0; Top := 0; Id := ''; Problem := '';
   PTop := 0; Sel := -1; Match := -1; Look := '';
-  D := Default(TDraft); Kind := dkNew; Soon := ''; Files := nil;
+  D := Default(TDraft); Kind := dkNew; Soon := ''; Files := nil; SendTo := '';
   Doc := nil;
   At_ := 0; FileNo := 0; VTop := 0; VLeft := 0;
   Sending := False; Touched := False; Anyway := False;
@@ -296,7 +300,7 @@ end;
 destructor TMailView.Done;
 begin
   FreeAndNil(Doc);
-  D := Default(TDraft); Files := nil;
+  D := Default(TDraft); Files := nil; SendTo := '';
   Line := ''; Dir := ''; Want := ''; Id := ''; Problem := ''; Look := ''; Soon := '';
   Finalize(F);
   inherited Done;
@@ -1877,6 +1881,13 @@ begin
     Files := nil;
     New_ := True;
   end;
+  if (SendTo <> '') and (Ml.Boxes <> nil) and (Mode = mdList) then
+  begin
+    Write_(dkNew);
+    if Mode = mdWrite then begin InputSet(F[0], SendTo); F[0].Anchor := F[0].Caret; At_ := 3 end;
+    SendTo := '';
+    New_ := True;
+  end;
   if (Lost.Name <> '') and (Ml.Boxes <> nil) and (Mode = mdList) then begin OpenLost; New_ := True end;
   if (Mode = mdWrite) and (Doc.GuardIn = 0) then
   begin
@@ -2016,7 +2027,7 @@ begin
   RereadDirectory(S);
 end;
 
-procedure Run_(P: PFilePanelRoot; const Files: TStrings_);
+procedure Run_(P: PFilePanelRoot; const Files: TStrings_; const Addr: AnsiString = '');
 var
   W: PMailDlg;
   Dir: AnsiString;
@@ -2030,11 +2041,13 @@ begin
   begin
     W^.View^.Dir := Dir;
     if Files <> nil then W^.View^.Files := Files;
+    if Addr <> '' then W^.View^.SendTo := Addr;
     W^.Select;
     Exit;
   end;
   W := New(PMailDlg, Init);
   W^.Begin_(Dir, Files);
+  W^.View^.SendTo := Addr;
   ShowTool(W, P);
 end;
 
@@ -2067,6 +2080,17 @@ end;
 procedure CM_Mail(AFP: Pointer);
 begin
   if Here_ then Run_(PFilePanelRoot(AFP), nil);
+end;
+
+procedure CM_MailTo(const Addr: AnsiString);
+begin
+  if Here_ then Run_(nil, nil, Addr);
+end;
+
+function MailNews: Integer;
+begin
+  Result := 0;
+  if (Ml <> nil) and (Ml.Boxes <> nil) then Result := Ml.Boxes[Ml.Box].Unread;
 end;
 
 procedure CM_MailFiles(AFP: Pointer);

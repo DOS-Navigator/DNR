@@ -48,7 +48,7 @@ unit Arvid;
 {$V-} { relaxed var-string checks: DN 1.51's original build setting, lost with its TURBO.CFG; see TOOLCHAIN.md }
 
 interface
-uses Advance, Objects, DOS, Drives, FilesCol, Views, DiskInfo, ObjType;
+uses Advance, Objects, DOS {$IFNDEF CPUI8086}, DnTime {$ENDIF}, Drives, FilesCol, Views, DiskInfo, ObjType;
 
 type
    TArvidHeader = record

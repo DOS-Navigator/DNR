@@ -250,6 +250,31 @@ Nothing is unpacked: these three, ELinks and Himalaya run inside `dn`, which sta
 - **Messages with a web page inside** are shown as text by ELinks. Pictures and trackers on the web are not loaded, and links open only when you follow them.
 - The terminal shows the letters of its code page: CP437, or CP866 with `DNLNG=RUS`. Others appear as `?` there, and are kept as they are when you answer. The window shows them.
 
+### Your day
+
+![Today, with the month and what is under the cursor](docs/images/gui-day.png)
+
+**Alt+F11** opens your appointments, tasks, contacts and notes, in the terminal and in the window. Tab goes from page to page: today, the calendar, tasks, people, notes, accounts. The keys are the same in both interfaces, and F1 lists them:
+
+| | Key |
+| :--- | :--- |
+| Something new, in one line | Ctrl+N |
+| Change, or write in a note | Enter |
+| Done, or not | Space |
+| Delete, take back | F8, Ctrl+Z |
+| The note of this day | F9 |
+| A letter to this contact | F2 |
+| Find; typing in the list does the same | F7 |
+| Accounts, synchronise now | Alt+F1, Ctrl+R |
+
+One line says it all: `Dentist tomorrow 14:00-15:00 @Main street` is an appointment, `Pay the rent friday !!` a task, and `Team meeting monday 10:00 every week #Work` comes again and goes to the list Work. English and Russian are understood. Reminders appear in the corner while `dn` runs, whatever else you do.
+
+- **Your files stay yours.** Everything is in the folder `Day` of your documents: .ics for appointments and tasks, .vcf for people and .md for notes, one file for each. `DNR_DAY` chooses another folder. What another program wrote in them is kept, also when `dn` does not know it.
+- **The same on your phone.** Accounts bring your day together with a server that speaks CalDAV and CardDAV, such as Nextcloud, iCloud, Fastmail, mailbox.org, Posteo, GMX, WEB.DE or Yahoo. iCloud, Fastmail and Yahoo want an app password. A calendar that is published on the web (.ics) can be read. When something was changed on both sides, the server has its way and yours is kept beside it. Notes are not sent anywhere.
+- **Google and Microsoft** let you sign in in your web browser; `dn` never sees that password. They want every program to be registered first. Until `dn` is, make a registration for a desktop program yourself and write `google=ID SECRET` or `microsoft=ID` in `signin.ini` in the folder with the settings.
+- **Passwords** are in the password store of the system, as with mail. Connections are encrypted and certificates are checked.
+- Enter on an .ics or .vcf file in the panels adds what is in it, for example an invitation from a letter.
+
 ### PDF documents
 
 ![A PDF in the reader](docs/images/gui-pdf.png)

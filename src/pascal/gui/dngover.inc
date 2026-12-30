@@ -134,6 +134,7 @@ begin
     ovHeads: DrawHeads;
     ovPages: DrawPagesList;
     ovNaming: DrawNaming;
+    ovDay: DrawDayForm;
   end;
 end;
 
@@ -417,6 +418,8 @@ begin
   Ov := ovNone;
   if P[Act].Now_ <> nil then Old := P[Act].Now_^.Name else Old := '';
   case PrKind of
+    prDayNew: Agd.New(X);
+    prDayFind: Agd.Look(X);
     prCopy, prMove:
       begin
         Src := JobSrcs;
@@ -627,6 +630,10 @@ begin
     cfTermEnd: if B = 0 then CloseTerm;
     cfLost: FindLost(B);
     cfSpot: AnswerSpot(B, '');
+    cfDayEdit: if B < 2 then Agd.Edit(B = 0);
+    cfDayGone: if B < 2 then Agd.Remove(B = 0);
+    cfDayOff: if B = 0 then Agd.Remove(False);
+    cfDayAdd: if B = 0 then begin OpenDay; if Agd <> nil then Agd.Import(DyFile) end else if B = 1 then ShowDoc(DyFile, False);
     cfPack: if B = 0 then StartPack else PackPw := '';
     cfQuitMail: if B = 0 then Quit := True;
     cfQuitJob: if B = 0 then begin if Job <> nil then Job.Cancel; Quit := True end;
@@ -768,12 +775,21 @@ const
     ('Alt+Up', 'Choose the next larger piece'), ('Alt+Down', 'And back to the smaller one'),
     ('Ctrl+/', 'Lines into a comment, and back'), ('Tab  Shift+Tab', 'Move chosen lines right, left'),
     ('F2', 'Save'), ('Esc', 'Close'));
-  Songs: array[0..9] of array[0..1] of AnsiString = (
+  Days: array[0..12] of array[0..1] of AnsiString = (
+    ('Tab  Shift+Tab', 'Today, calendar, tasks, people, notes'), ('Ctrl+N', 'Something new, in one line'),
+    ('Enter', 'Change it, or open the note'), ('Space', 'The task is done, or not'),
+    ('Type any letters', 'Look for them in the list'), ('F8', 'Delete'),
+    ('Ctrl+Z', 'Take it back'), ('F9', 'The note of the day'),
+    ('F2', 'Write mail to somebody'), ('Left  Right  Up  Down', 'Another day, in the calendar'),
+    ('Page Up  Down', 'Another month'), ('Home', 'Back to today'),
+    ('Esc', 'Close'));
+  Songs: array[0..10] of array[0..1] of AnsiString = (
     ('Space', 'Play or pause'), ('Enter', 'Play the chosen song'),
     ('Ctrl+Left  Right', 'Previous or next song'), ('Left  Right', 'Back or ahead 10 seconds'),
     ('+  -', 'Louder or quieter'), ('F8', 'In order, repeat, mixed'),
     ('Esc', 'Back; the music goes on'), ('F3', 'On a song: play its folder'),
-    ('Ctrl+F11', 'The player, from the panels'), ('Shift+F11  Alt+F11', 'Play or pause, next song'));
+    ('Ctrl+F11', 'The player, from the panels'), ('Shift+F11', 'Play or pause, from anywhere'),
+    ('Ctrl+Shift+F11', 'Next song, from anywhere'));
 var
   R: TRect;
   G, I, X, Y, CW, Cols, ColN, H_, YTop, MaxY, Need: Integer;
@@ -862,6 +878,16 @@ var
     Inc(Y, D(14));
   end;
 
+  procedure Days_;
+  var
+    N: Integer;
+  begin
+    Fit_(Length(Days));
+    Title('In your day');
+    for N := 0 to High(Days) do Row(KeyName(Days[N][0]), Days[N][1]);
+    Inc(Y, D(14));
+  end;
+
   procedure Songs_;
   var
     N: Integer;
@@ -894,6 +920,7 @@ begin
   if Screen = scSheet then Book_;
   if Screen = scPics then Pics_;
   if Screen = scMusic then Songs_;
+  if Screen = scDay then Days_;
   if Screen in [scView, scEdit] then Prog_;
   Title('Moving around');
   for I := 0 to High(Basic) do Row(Basic[I][0], Basic[I][1]);
@@ -914,6 +941,7 @@ begin
   if Screen <> scSheet then Book_;
   if Screen <> scPics then Pics_;
   if Screen <> scMusic then Songs_;
+  if Screen <> scDay then Days_;
   if not (Screen in [scView, scEdit]) then Prog_;
   if Y > MaxY then MaxY := Y;
   { never scroll past the end }
@@ -1464,6 +1492,7 @@ begin
     ovAccount: Result := AccountKey(K, M);
     ovHeads: Result := HeadsKey(K, M);
     ovNaming: Result := NamingKey(K, M);
+    ovDay: Result := DayFormKey(K, M);
     ovErrors:
       if K in [kkEsc, kkEnter, kkSpace, Ord('C')] then Ov := ovNone
       else ListKey(K, Length(Errs) - ListRows + 1);

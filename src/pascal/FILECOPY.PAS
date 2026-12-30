@@ -51,7 +51,7 @@ unit FileCopy;
 {$V-} { relaxed var-string checks: DN 1.51's original build setting, lost with its TURBO.CFG; see TOOLCHAIN.md }
 
 interface
-uses Advance, Objects, Views, Dialogs, Drivers, FilesCol, Dos;
+uses Advance, Objects, Views, Dialogs, Drivers, FilesCol, Dos {$IFNDEF CPUI8086}, DnTime {$ENDIF};
 
 type
     PCopyRec = ^TCopyRec;

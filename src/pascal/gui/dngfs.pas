@@ -134,7 +134,7 @@ implementation
 
 uses
   SysUtils
-{$IFDEF MSWINDOWS}, Windows{$ELSE}, BaseUnix, Unix{$ENDIF};
+{$IFDEF MSWINDOWS}, Windows{$ELSE}, BaseUnix, Unix, DnTime{$ENDIF};
 
 {$IFDEF MSWINDOWS}
 { ===== Windows ========================================================== }
@@ -710,7 +710,7 @@ begin
   E.Hidden := (E.Name <> '') and (E.Name[1] = '.');
   E.ReadOnly := S.st_mode and &222 = 0;
   E.Marked := False;
-  try E.Time := FileDateToDateTime(S.st_mtime) except E.Time := 0 end;
+  E.Time := LocalTimeOf(S.st_mtime);
   if E.IsDir then begin E.Size := -1; E.Kind := kDir end
   else begin
     E.Size := S.st_size;
@@ -935,7 +935,7 @@ end;
 
 function LocalOf(Unix: Int64): TDateTime;
 begin
-  try Result := FileDateToDateTime(Unix) except Result := 0 end;
+  Result := LocalTimeOf(Unix);
 end;
 
 function ConfigDir: AnsiString;
@@ -1019,6 +1019,7 @@ var
   T: TTimeVal;
 begin
   fpGetTimeOfDay(@T, nil);
+  ZoneTick(T.tv_sec);
   Result := QWord(T.tv_sec) * 1000 + QWord(T.tv_usec) div 1000;
   if Result < LastMs then Result := LastMs;
   LastMs := Result;

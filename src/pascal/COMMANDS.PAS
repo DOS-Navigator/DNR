@@ -629,6 +629,8 @@ CONST
     cmUndoFiles       = 11174;
     cmRenameMany      = 11175;
     cmConnect         = 11176;
+  cmDay             = 11177;
+  cmDayFile         = 11178;            { InfoPtr: the name of a file. Is it one for the calendar? }
   cmPanelHere       = 11170;            { asks whether this panel is still there }
 
   {  Additional Commands   }
