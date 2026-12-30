@@ -2179,10 +2179,30 @@ class Terminal:
         end = time.time() + limit
         while time.time() < end:
             self.drain(0.05, 1)
-            if what() if callable(what) else what in self.text or (self.shows(what) and what not in self.before):
+            try:
+                found = what() if callable(what) else what in self.text or (self.shows(what) and what not in self.before)
+            except PermissionError:      # as in file()
+                continue
+            if found:
                 self.text, self.before = "", str(self.screen)
                 return
         raise AssertionError("waited in vain for %r; the screen:\n%s" % (what, self.screen))
+
+    def file(self, path, want, limit=10):
+        """What is in a file, as soon as it is what is wanted (bytes, or a condition), at the latest after the limit.
+        Saving takes a moment, and Windows lets nobody read while the new version takes the place of the old one."""
+        end = time.time() + limit
+        while True:
+            self.drain(0.05, 1)
+            late = time.time() >= end
+            try:
+                b = path.read_bytes()
+            except OSError:
+                if late:
+                    raise
+                continue
+            if late or (want(b) if callable(want) else b == want):
+                return b
 
     def close(self):
         """Leaves through Alt-X. Returns True when the program ended by itself."""
@@ -2380,9 +2400,9 @@ class TuiFiles(Tui):
         s.until("Capitals")
         s.send("\r")
         s.until(lambda: (self.o / self.LONG).exists())
-        s.drain(0.6)
-        self.assertIn('"%s" Harbour at noon' % self.LONG, (self.o / "descript.ion").read_text(encoding="utf-8"))
-        self.assertEqual((self.t / "descript.ion").read_text(encoding="utf-8").strip(), "b.txt Second")
+        moved = ('"%s" Harbour at noon' % self.LONG).encode()
+        self.assertIn(moved, s.file(self.o / "descript.ion", lambda b: moved in b))
+        self.assertEqual(s.file(self.t / "descript.ion", lambda b: b.strip() == b"b.txt Second").strip(), b"b.txt Second")
 
     def test_descriptions_seen_and_changed(self):
         self.put(self.LONG, self.ARAB, "b.txt")
@@ -2394,8 +2414,7 @@ class TuiFiles(Tui):
         s.until(lambda: str(s.screen).count("Harbour at noon") > 1)
         s.send(HOME + "\x19" + "\u0645\u0631\u062d\u0628\u0627 in the evening\r")
         s.until("in the even")
-        s.drain(0.4)
-        text = (self.t / "descript.ion").read_text(encoding="utf-8")
+        text = s.file(self.t / "descript.ion", lambda b: b"in the evening" in b).decode()
         self.assertIn('"%s" \u0645\u0631\u062d\u0628\u0627 in the evening' % self.LONG, text)
         self.assertEqual((text.count("Harbour"), text.count("Third"), text.count("Second")), (0, 1, 1))
 
@@ -2467,8 +2486,9 @@ class TuiUnsaved(Tui):
                 s.until(lambda: s.shows("Edit - ", "\u0444 new"))
                 self.assertEqual(self.f.read_bytes(), b"all: a\n\techo \xc3\xa4\n")
                 s.send(F2)
+                new = "all: a\n\techo \u00e4\u0444 new\n".encode()
+                self.assertEqual(s.file(self.f, new), new)
                 s.drain(0.6)
-                self.assertEqual(self.f.read_bytes(), "all: a\n\techo \u00e4\u0444 new\n".encode())
                 self.assertFalse(self.kept.exists())
                 self.assertTrue(s.close())
 
@@ -2815,7 +2835,7 @@ class TuiLetters(Tui):
     def saved(self, s, name="zeta.txt"):
         s.send(F2)
         s.drain(0.6)
-        return (self.t / name).read_bytes().decode("utf-8").replace("\r", "")
+        return s.file(self.t / name, lambda b: True).decode("utf-8").replace("\r", "")
 
     def row(self, s, words):
         return next((l for l in str(s.screen).splitlines() if words in l), "")
@@ -2894,8 +2914,8 @@ class TuiLetters(Tui):
         s.until(lambda: s.shows("caf\u00e9 na\u00efve"))
         s.send(END + "\u00fc\u05d0")
         s.send(F2)
-        s.drain(0.6)
-        self.assertEqual((self.t / "zeta.txt").read_bytes().replace(b"\r", b""), "caf\u00e9 na\u00efve\u00fc?\n".encode("cp437"))
+        new = "caf\u00e9 na\u00efve\u00fc?\n".encode("cp437")
+        self.assertEqual(s.file(self.t / "zeta.txt", lambda b: b.replace(b"\r", b"") == new).replace(b"\r", b""), new)
 
     def test_find_without_case(self):
         s = self.edit("one\n\u043f\u0440\u0438\u0432\u0435\u0442 \u03ba\u03cc\u03c3\u03bc\u03bf\u03c2\n")
@@ -3503,8 +3523,8 @@ class TuiOffice(InTerminal, Office):
         s = self.open_(F4, "Only some words")
         s.send("New ")
         s.send(F2)
-        s.drain(0.5)
-        self.assertEqual((self.l / "report.doc").read_text(), "New Only some words\n")
+        new = ("New Only some words" + os.linesep).encode()
+        self.assertEqual(s.file(self.l / "report.doc", new), new)
 
     def test_names_that_shorten_to_the_same(self):
         """report.doc and report.docx are both "report doc" in the panel, and one of them was missing."""
@@ -7797,10 +7817,7 @@ class TuiLsp(InTerminal, Lsps):
 
     def saved(self, s, text, f=None):
         s.send(F2)
-        end = time.time() + 10
-        while time.time() < end and (f or self.main).read_bytes().decode() != text:
-            s.drain(0.1)
-        self.assertEqual((f or self.main).read_bytes().decode(), text)
+        self.assertEqual(s.file(f or self.main, text.encode()).decode(), text)
 
     def test_the_first_time(self):
         self.config(may="")
@@ -8100,10 +8117,7 @@ class TuiScripts(InTerminal, Scripts):
 
     def saved(self, s, f, text):
         s.send(F2)
-        end = time.time() + 10
-        while time.time() < end and f.read_bytes().decode() != text:
-            s.drain(0.1)
-        self.assertEqual(f.read_bytes().decode(), text)
+        self.assertEqual(s.file(f, text.encode()).decode(), text)
 
     def test_the_first_one(self):
         s = self.panel()
@@ -8457,33 +8471,34 @@ class TuiKeeps(InTerminal, Code):
 
     def test_only_what_was_changed(self):
         s, p = self.edit(self.MAKE, END, "x")
-        self.assertEqual(p.read_bytes(), self.MAKE.replace(b"gcc  \n", b"gccx\n"))
+        new = self.MAKE.replace(b"gcc  \n", b"gccx\n")
+        self.assertEqual(s.file(p, new), new)
         if not WIN:
             self.assertEqual(p.stat().st_mode & 0o777, 0o755)
         # the next line gets a tab in front as its neighbours, and one that is put in too
         s.send(DOWN + DOWN + END + "y" + "\r" + "z")
         s.drain(0.3)
         s.send(F2)
-        s.drain(0.6)
-        self.assertIn(b"$^y\n\tz\n\t@echo x\n" + self.LONG + b"\n \t mixed\r\n\n\nend", p.read_bytes())
+        new = b"$^y\n\tz\n\t@echo x\n" + self.LONG + b"\n \t mixed\r\n\n\nend"
+        self.assertIn(new, s.file(p, lambda b: new in b))
 
     @unittest.skipIf(WIN, "would use the real clipboard")
     def test_cut_and_paste(self):
         # Shift-End, Shift-Del, down, Shift-Ins twice
         s, p = self.edit(b"one\ntwo\n", "\x1b[1;2F", "\x1b[3;2~", "\x1b[B", "\x1b[2;2~", "\x1b[2;2~")
-        self.assertEqual(p.read_bytes(), b"\noneonetwo\n")
+        self.assertEqual(s.file(p, b"\noneonetwo\n"), b"\noneonetwo\n")
 
     def test_ends(self):
         for data, end in ((b"a\r\nb\r\n", b"\r\n"), (b"a\nb\n", b"\n"), (b"a\rb", b"\r")):
             s, p = self.edit(data, END, "\r", "c")
-            self.assertEqual(p.read_bytes(), data.replace(b"a", b"a" + end + b"c", 1))
+            new = data.replace(b"a", b"a" + end + b"c", 1)
+            self.assertEqual(s.file(p, new), new)
             s.close()
 
     def test_many_lines(self):
         data = b"a\n" + b"".join(b"%d\n" % i for i in range(20000))
         s, p = self.edit(data, END, "x")
-        s.drain(2)
-        self.assertEqual(p.read_bytes(), b"ax" + data[1:])
+        self.assertEqual(s.file(p, b"ax" + data[1:]), b"ax" + data[1:])
         s.close()
         (self.l / "z.mk").write_bytes(data * 2)
         s = self.open_(F4, "This file has 40002 lines", name="z")
@@ -8500,8 +8515,7 @@ class TuiKeeps(InTerminal, Code):
         s.send(F2)
         s.until("longer than 254")
         s.send("\r")
-        s.drain(0.6)
-        self.assertGreater(p.read_bytes().count(b"\n"), 2)
+        self.assertGreater(s.file(p, lambda b: b.count(b"\n") > 2).count(b"\n"), 2)
 
 
 class TuiCode(InTerminal, Code):
