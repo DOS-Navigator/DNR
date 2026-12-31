@@ -21,6 +21,7 @@ One file is two programs: `dn` is the classic terminal interface and `dn --gui` 
   - Four themes, sharp at any display scaling. Fonts are embedded and drawing is done in software, so it looks the same everywhere and needs no GPU, toolkit or installed font.
   - Windows, X11 (and Wayland through XWayland) and macOS.
 - **Several things at once** in both interfaces: files, documents, mail, music and terminals stay open, alone or side by side, and are there again when `dn` starts the next time, see [below](#several-things-at-once).
+- **It takes the shape of its place** in both interfaces: panels beside or above each other, one at a time where it is small, and the chosen file beside them where it is wide, see [below](#every-size-of-window-and-terminal).
 - **A terminal** in both interfaces: your own shell, one key away from the panels, see [below](#a-terminal).
 - **Every alphabet** in both interfaces, in names, in texts and while typing, see [below](#alphabets).
 - **Search, tags and metadata** in both interfaces, with fd and ExifTool built in and tags in TMSU's format, see [below](#search-tags-and-metadata).
@@ -156,6 +157,15 @@ What you open stays open until you close it. In the window these are pages, in t
 - `dn` opens the next time with what was open: files, documents, tables, pictures, web pages, mail and terminals. In the terminal interface **Autosave Desktop** in the start-up options switches this off.
 - Text that is not saved is asked about before `dn` ends.
 - The terminal interface keeps its settings beside the program. Where that folder cannot be written it takes the usual one for settings: `%APPDATA%\DNR`, `~/Library/Application Support/DNR` or `~/.config/dnr`.
+
+### Every size of window and terminal
+Both interfaces choose the layout that suits the width, the height and the shape there is, at the start and whenever the size changes:
+
+- **Wide:** the panels stand side by side. From about 1700 pixels in the window or 210 columns in a terminal, the chosen file is shown beside them: folded text, a picture, the first page of a document or what is in a folder. **F9** in the window and **Ctrl+Q** in a terminal give that place to the panels, and `dn` remembers it. Files that are only in the cloud are not downloaded for this.
+- **Upright:** the panels stand above each other. So do the list and the text of mail, your day, the search, Git and music.
+- **Small:** one panel at a time. **Tab** goes to the other one.
+
+A list goes on in a second column when it is longer than the panel, and a short list has size and date instead of empty space. Long lines of prose are folded between words, in two or more columns like a newspaper where one line would be too long to read. **F2** in the viewer turns that off and on, and **Ctrl+F2** does it in the editor of the window. The editor in a terminal does not fold; it moves sideways.
 
 ### Archives, other computers and a way back
 

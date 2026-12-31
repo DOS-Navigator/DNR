@@ -988,10 +988,24 @@ begin
   if Mode = stCreate then
     Handle := FileCreate(FileName)
   else
+{$IFNDEF CPUI8086}
+  { others may read it too, and what is only read here may be open for writing elsewhere: a log, for example }
+  if Mode and 3 = 0 then
+    Handle := FileOpen(FileName, fmOpenRead or fmShareDenyNone)
+{$IFDEF MSWINDOWS}
+  else
+    Handle := FileOpen(FileName, (Mode and 3) or fmShareDenyWrite);
+{$ELSE}
+  else
     Handle := FileOpen(FileName, Mode and 3);
+{$ENDIF}
+{$ELSE}
+    Handle := FileOpen(FileName, Mode and 3);
+{$ENDIF}
   if Handle = THandle(-1) then
   begin
-    Error(stInitError, 0);
+    { why: the editor must not take a file that it may not read for a new one }
+    Error(stInitError, {$IFDEF CPUI8086} 0 {$ELSE} GetLastOSError {$ENDIF});
     Handle := THandle(-1);
   end;
 end;

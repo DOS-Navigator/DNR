@@ -219,7 +219,7 @@ const
 
 { TDrawBuffer maximum view width }
 
-  MaxViewWidth = 256;
+  MaxViewWidth = {$IFDEF CPUI8086} 256 {$ELSE} 512 {$ENDIF};
 
 type
 
@@ -2713,6 +2713,11 @@ begin
       P^.Origin.X := (Size.X - P^.Size.X) div 2;
     if P^.Options and ofCenterY <> 0 then
       P^.Origin.Y := (Size.Y - P^.Size.Y) div 2;
+{$IFNDEF CPUI8086}
+    { larger than what it is put into: from its beginning on, see SeeField in DIALOGS.PAS }
+    if (P^.Options and ofCenterX <> 0) and (P^.Origin.X < 0) then P^.Origin.X := 0;
+    if (P^.Options and ofCenterY <> 0) and (P^.Origin.Y < 0) then P^.Origin.Y := 0;
+{$ENDIF}
     SaveState := P^.State;
     P^.Hide;
     InsertView(P, Target);

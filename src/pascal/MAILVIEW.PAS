@@ -50,7 +50,7 @@ function  PasswordBox(const ATitle, ALabel, AButton: ShortString; Ctx: Word; out
 implementation
 
 uses
-  Dialogs, DnApp, DnMessages, Commands, FlPanelX, Drives, DnPlat, DnUtil, TagMeta;
+  Math, dnglay, Dialogs, DnApp, DnMessages, Commands, FlPanelX, Drives, DnPlat, DnUtil, TagMeta;
 
 const
   hsMailFind = 152;
@@ -102,8 +102,15 @@ type
     procedure Poll;
     { called between U8On and U8Off }
     procedure Say(const S: AnsiString; IsBad: Boolean = False);
-    procedure DrawRow(Y: Integer; var B: TDrawBuffer);
+    { how the list and the message share the window }
+    procedure Share(out LW, LH, MX, MY, MW, MH: Integer);
+    { a row of the list, of the message or of the letter, which is W wide; Y -1 is the last one of the window }
+    procedure DrawRow(Y, W: Integer; What: TMode; var B: TDrawBuffer);
+    { is the message that was read last the one under the cursor? }
+    function  Shown: Boolean;
     function  HeadRow(Y: Integer; out Lab, Text: AnsiString): Boolean;
+    function  HeadOf(What: TMode): Integer;
+    function  BodyOf(What: TMode): Integer;
     function  HeadRows: Integer;
     function  BodyRows: Integer;
     function  Title: AnsiString;
@@ -383,27 +390,67 @@ begin
   if not Result then Text := '';
 end;
 
+{ The list is beside the message or above it where both have room. A letter that is written has all of it }
+procedure TMailView.Share(out LW, LH, MX, MY, MW, MH: Integer);
+var
+  H: Integer;
+begin
+  H := Size.Y - 1;
+  LW := Size.X; LH := H; MX := 0; MY := 0; MW := Size.X; MH := H;
+  if Mode = mdWrite then Exit;
+  case Arrange(Size.X, H, 56, 50, 10, 18, 150) of
+    arSide:
+      begin
+        LW := EnsureRange(Size.X * 2 div 5, 55, 130);
+        MX := LW + 1; MW := Size.X - MX;
+      end;
+    arStack:
+      begin
+        LH := Max(H * 2 div 5, 10);
+        MY := LH + 1; MH := H - MY;
+      end;
+  end;
+end;
+
+function TMailView.Shown: Boolean;
+begin
+  Result := Ml.HasMsg and ((Mode = mdRead) or (Cur <= High(Ml.Rows)) and (Ml.Msg.Id = Ml.Rows[Cur].Id));
+end;
+
 function TMailView.HeadRows: Integer;
+begin
+  Result := HeadOf(Mode);
+end;
+
+function TMailView.BodyRows: Integer;
+begin
+  Result := BodyOf(Mode);
+end;
+
+function TMailView.HeadOf(What: TMode): Integer;
 var
   A, B: AnsiString;
 begin
   Result := 0;
-  case Mode of
+  case What of
     mdRead: while HeadRow(Result, A, B) do Inc(Result);
     mdWrite: Result := 4 + Ord(FileCount > 0);
   end;
 end;
 
 { Rows for the list or the text; the last row of the window tells what is going on }
-function TMailView.BodyRows: Integer;
+function TMailView.BodyOf(What: TMode): Integer;
+var
+  LW, LH, MX, MY, MW, MH: Integer;
 begin
-  Result := Size.Y - 1 - HeadRows;
+  Share(LW, LH, MX, MY, MW, MH);
+  if What = mdList then Result := LH else Result := MH - HeadOf(What);
   if Result < 1 then Result := 1;
 end;
 
-procedure TMailView.DrawRow(Y: Integer; var B: TDrawBuffer);
+procedure TMailView.DrawRow(Y, W: Integer; What: TMode; var B: TDrawBuffer);
 var
-  W, I, N, X, X2, Off: Integer;
+  I, N, X, X2, Off: Integer;
   C, C2: Byte;
   Lab, Text: AnsiString;
   S, T: ShortString;
@@ -496,23 +543,29 @@ var
     with Ml.Rows[I] do
     begin
       if Marked then C := GetColor(7);
-      if I = Cur then C := GetColor(6);
+      { the message beside the list has the cursor }
+      if (I = Cur) and (Mode = mdList) then C := GetColor(6);
       MoveChar(B, ' ', C, W);
+      if (I = Cur) and (Mode <> mdList) then Put(B, 2, 1, #16, C);
       if Marked then Put(B, 0, 1, #251, C);
       if not Seen then Put(B, 1, 1, #254, C);
       Text := From;
       if (Ml.Box >= 0) and (Ml.Boxes[Ml.Box].Role in [brSent, brDrafts]) then Text := To_;
-      if Text = '' then S := '-' else S := Cut(Text, 22);
-      Put(B, 3, 22, S, C);
+      { in a narrow list the subject needs the room more than the sender and the hour }
+      N := EnsureRange(W div 4, 10, 22);
+      if Text = '' then S := '-' else S := Cut(Text, N);
+      Put(B, 3, N, S, C);
+      Inc(N, 5);
       S := ToDos(MailWhen(Time));
+      if (W < 68) and (Length(S) > 8) and (S[Length(S) - 2] = ':') then S := Copy(S, 1, Length(S) - 6);
       X := W - 1 - Length(S);
       Put(B, X, 20, S, C);
       Dec(X, 4);
       if Flagged then Put(B, X, 1, '*', C);
       if Files then Put(B, X + 1, 1, '+', C);
       if Answered then Put(B, X + 2, 1, '<', C);
-      if Subject = '' then S := Tr('No subject', 'Без темы') else S := Cut(Subject, X - 28);
-      Put(B, 27, X - 28, S, C);
+      if Subject = '' then S := Tr('No subject', 'Без темы') else S := Cut(Subject, X - N - 1);
+      Put(B, N, X - N - 1, S, C);
     end;
   end;
 
@@ -522,10 +575,10 @@ var
   begin
     C := GetColor(5);
     MoveChar(B, ' ', C, W);
-    I := PTop + Y - HeadRows;
+    I := PTop + Y - HeadOf(mdRead);
     if (Length(Ml.Page.Lines) <= 1) and ((Ml.Page.Lines = nil) or (Ml.Page.Lines[0].Text = '')) then
     begin
-      if (Y - HeadRows = 1) and not Ml.Busy then
+      if (Y - HeadOf(mdRead) = 1) and not Ml.Busy then
         Put(B, 1, W - 2, Tr('This message has no text.', 'В этом письме нет текста.'), C);
       Exit;
     end;
@@ -624,13 +677,21 @@ var
   end;
 
 begin
-  W := Size.X;
   MoveChar(B, ' ', GetColor(1), W);
-  if Y = Size.Y - 1 then begin Status; Exit end;
-  case Mode of
+  if Y < 0 then begin Status; Exit end;
+  case What of
     mdList: ListRow;
     mdRead:
-      if HeadRow(Y, Lab, Text) then
+      if not Shown then
+      begin
+        MoveChar(B, ' ', GetColor(5), W);
+        if (Y = 2) and (Ml.Rows <> nil) then
+        begin
+          S := Cut(FromDos(Tr('Enter opens a message here', 'Enter - открыть письмо здесь')), W - 2);
+          Put(B, (W - Length(S)) div 2, W - 1, S, GetColor(5));
+        end;
+      end
+      else if HeadRow(Y, Lab, Text) then
       begin
         Put(B, 1, 7, ToDos(Lab), GetColor(2));
         N := W - 11;
@@ -652,23 +713,25 @@ end;
 
 procedure TMailView.Draw;
 var
-  B: TDrawBuffer;
+  B, B2: TDrawBuffer;
   Y, N, V, C: Integer;
+  LW, LH, MX, MY, MW, MH: Integer;
   T: ShortString;
 begin
   if Ml = nil then begin inherited Draw; Exit end;
   U8On;
   T := ToDos(Title);
+  Share(LW, LH, MX, MY, MW, MH);
   { what has to be in view }
+  if Mode <> mdWrite then
+  begin
+    if Cur < Top then Top := Cur;
+    if Cur >= Top + LH then Top := Cur - LH + 1;
+    if Top > Length(Ml.Rows) - LH then Top := Length(Ml.Rows) - LH;
+    if Top < 0 then Top := 0;
+  end;
   case Mode of
-    mdList:
-      begin
-        if Cur < Top then Top := Cur;
-        if Cur >= Top + BodyRows then Top := Cur - BodyRows + 1;
-        if Top > Length(Ml.Rows) - BodyRows then Top := Length(Ml.Rows) - BodyRows;
-        if Top < 0 then Top := 0;
-        N := Length(Ml.Rows); V := Top;
-      end;
+    mdList: begin N := Length(Ml.Rows); V := Top end;
     mdRead: begin Scroll(0); N := Length(Ml.Page.Lines); V := PTop end;
   else
     if Doc.CY < VTop then VTop := Doc.CY;
@@ -684,7 +747,20 @@ begin
   if (Mode = mdWrite) and (At_ <> atFiles) and not Sending then ShowCursor else HideCursor;
   for Y := 0 to Size.Y - 1 do
   begin
-    U8On; DrawRow(Y, B); U8Off;
+    U8On;
+    if Y = Size.Y - 1 then DrawRow(-1, Size.X, Mode, B)
+    else if MX > 0 then
+    begin
+      DrawRow(Y, LW, mdList, B);
+      DrawRow(Y, MW, mdRead, B2);
+      MoveChar(B[LW], #179, GetColor(5), 1);
+      Move(B2, B[MX], MW * SizeOf(B[0]));
+    end
+    else if MY = 0 then DrawRow(Y, Size.X, Mode, B)
+    else if Y < LH then DrawRow(Y, Size.X, mdList, B)
+    else if Y = LH then MoveChar(B, #196, GetColor(5), Size.X)
+    else DrawRow(Y - MY, Size.X, mdRead, B);
+    U8Off;
     WriteLine(0, Y, Size.X, 1, B);
   end;
   BarBusy := True;
@@ -1727,6 +1803,7 @@ var
   M: Byte;
   Ch: AnsiString;
   I, N, Y: Integer;
+  LW, LH, MX, MY, MW, MH: Integer;
 begin
   inherited HandleEvent(Event);
   if Ml = nil then Exit;
@@ -1792,6 +1869,16 @@ begin
         MakeLocal(E.Where, P);
         ClearEvent(Event);
         U8On;
+        Share(LW, LH, MX, MY, MW, MH);
+        if (MX > 0) or (MY > 0) then
+          if (P.X >= MX) and (P.Y >= MY) and (P.Y < Size.Y - 1) then
+          begin
+            if not Shown then begin U8Off; Exit end;
+            Mode := mdRead;
+            Dec(P.X, MX); Dec(P.Y, MY);
+          end
+          else if (P.X < LW) and (P.Y < LH) then Mode := mdList
+          else begin U8Off; Exit end;
         Y := P.Y - HeadRows;
         case Mode of
           mdList:
@@ -1836,6 +1923,7 @@ end;
 procedure TMailView.Poll;
 var
   I, W: Integer;
+  LW, LH, MX, MY, MH: Integer;
   New_: Boolean;
   Pw: AnsiString;
   S: ShortString;
@@ -1872,7 +1960,8 @@ begin
     Ml.SentOk := False; Ml.SendBad := '';
     if (Mode = mdRead) and not Ml.HasMsg then Mode := mdList;
   end;
-  W := Size.X - 2;
+  Share(LW, LH, MX, MY, W, MH);
+  Dec(W, 2);
   if W > PageMost then W := PageMost;
   if Ml.HasMsg and (Ml.PageCols <> W) then begin Ml.Layout(W); New_ := True end;
   if (Soon <> '') and Ml.HasMsg and (Ml.Msg.Id = Soon) and (Mode = mdList) and

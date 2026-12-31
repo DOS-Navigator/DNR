@@ -59,6 +59,16 @@ Whatever you open is a page of its own and stays open. A row at the top shows th
 
 The pages are there again when you start `dn --gui` the next time. A program that runs in a terminal is not, only the shell in its folder.
 
+## Every size of window
+
+You need not arrange anything: `dn` takes the layout that suits the width, the height and the shape of its window.
+
+- In a wide window, the chosen file is shown beside the panels, and files stay beside a document you open. **F9** takes the first away, **Alt+Z** the second, and both are remembered.
+- In an upright window, such as half of a screen or a turned monitor, the panels stand above each other, and so do the list and the text of mail, your day, the search, Git and music.
+- In a small one, there is one panel at a time, with the folder of the other in a line below it. **Tab** goes there.
+
+Lists that are longer than their panel go on in a second column. Prose is folded between words, in the editor too, and stands in columns like a newspaper where a line would be too long to read. Up, Down, Home and End then go by what you see. **F2** in the viewer and **Ctrl+F2** in the editor turn folding off and on. Code is never folded unless you ask for it.
+
 ## Finding files
 
 **Alt+F7** searches the folder and everything below it with the built-in [fd](https://github.com/sharkdp/fd). Type part of a name, or patterns such as `*.jpg;*.png`, and add conditions if you need them: `size:+2M`, `size:-10k`, `newer:7d`, `older:2026-01-31`, `type:folder`, `-old*` to leave names out, or `re:` before a regular expression. Hidden and git-ignored files are included.

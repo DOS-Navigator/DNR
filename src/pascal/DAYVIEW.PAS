@@ -31,7 +31,7 @@ implementation
 
 uses
   { the views come last: both worlds have a TEvent and a TRect }
-  SysUtils, DateUtils, Math, dngfs, dngwin, dngtext, dngtool, dngspot, Objects, Advance, DnHelp, Drivers, Views, Dialogs,
+  SysUtils, DateUtils, Math, dngfs, dngwin, dnglay, dngtext, dngtool, dngspot, Objects, Advance, DnHelp, Drivers, Views, Dialogs,
   DnApp, DnMessages, Commands, DnPlat, TagMeta, ToolWin, MailView;
 
 const
@@ -398,29 +398,38 @@ end;
 { Where everything is. An area without width is not shown }
 procedure TDayView.Areas;
 var
-  W, H, N: Integer;
+  W, H, N, K: Integer;
+  How: TArrange;
 
   function Area(X, Y, AW, AH: Integer): TArea;
   begin
     Result.X0 := X; Result.Y0 := Y; Result.W := AW; Result.H := AH;
   end;
 
+  { the list and the card share what is left below Y }
+  procedure Below(Y, AH: Integer);
+  begin
+    if W >= 64 then
+    begin
+      ListAt := Area(0, Y, W div 2, AH);
+      CardAt := Area(W div 2 + 1, Y, W - W div 2 - 1, AH);
+    end
+    else if AH >= 16 then
+    begin
+      ListAt := Area(0, Y, W, AH div 2);
+      CardAt := Area(0, Y + AH div 2 + 1, W, AH - AH div 2 - 1);
+    end
+    else ListAt := Area(0, Y, W, AH);
+  end;
+
 begin
   W := Size.X; H := Max(Size.Y - 2, 1);
   GridAt := Area(0, 0, 0, 0); CardAt := GridAt;
-  if W < 64 then
-  begin
-    { a narrow window: the month above its day, and otherwise the list alone }
-    if (Agd.Part = dpMonth) and (H >= 12) then
-    begin
-      GridAt := Area(0, 1, W, 8);
-      ListAt := Area(0, 10, W, H - 9);
-    end
-    else ListAt := Area(0, 1, W, H);
-    Exit;
-  end;
+  { the same question as in the window: see gui/dnglay.pas. A character is twice as high as it is wide }
+  How := Arrange(W, H, 34, 30, 8, 8, 150);
   case Agd.Part of
     dpMonth:
+      if How = arSide then
       begin
         { titles in the days when there is room for them }
         if W >= 114 then N := W * 62 div 100 else N := 37;
@@ -428,19 +437,66 @@ begin
         N := N + 1;
         ListAt := Area(N, 1, W - N, H);
         if H >= 12 then begin ListAt.H := H div 2; CardAt := Area(N, 2 + ListAt.H, W - N, H - ListAt.H - 1) end;
-      end;
-    dpToday:
+      end
+      else if H >= 12 then
       begin
-        N := Max(W * 58 div 100, W - 56);
-        ListAt := Area(0, 1, N, H);
-        N := N + 1;
-        CardAt := Area(N, 1, W - N, H);
-        if H >= 16 then begin GridAt := Area(N, 1, W - N, 8); CardAt.Y0 := 10; CardAt.H := H - 9 end;
+        { the month above its day }
+        N := 8;
+        if (W >= 70) and (H >= 28) then N := 2 + 6 * Max((H * 45 div 100 - 2) div 6, 1);
+        GridAt := Area(0, 1, W, N);
+        Below(N + 2, H - N - 1);
+      end
+      else ListAt := Area(0, 1, W, H);
+    dpToday:
+      case How of
+        arSide:
+          begin
+            N := Max(W * 58 div 100, W - 56);
+            K := 8;
+            { room for a month with titles in it }
+            if (W >= 170) and (H >= 28) then
+            begin
+              N := EnsureRange(W * 45 div 100, 80, 130);
+              K := 2 + 6 * Max((H * 55 div 100 - 2) div 6, 2);
+            end;
+            ListAt := Area(0, 1, N, H);
+            N := N + 1;
+            CardAt := Area(N, 1, W - N, H);
+            if H >= 16 then begin GridAt := Area(N, 1, W - N, K); CardAt.Y0 := K + 2; CardAt.H := H - K - 1 end;
+          end;
+        arStack:
+          if W >= 64 then
+          begin
+            K := EnsureRange(H * 35 div 100, 8, 14);
+            ListAt := Area(0, 1, W, H - K - 1);
+            GridAt := Area(0, H - K + 1, 37, K);
+            CardAt := Area(38, H - K + 1, W - 38, K);
+          end
+          else begin
+            { the list, the month, and what is known when there is room for that too }
+            K := 0;
+            if H >= 26 then K := Max((H - 10) * 35 div 100, 6);
+            ListAt := Area(0, 1, W, H - 9 - K - Ord(K > 0));
+            GridAt := Area(0, 2 + ListAt.H, W, 8);
+            if K > 0 then CardAt := Area(0, H - K + 1, W, K);
+          end;
+      else ListAt := Area(0, 1, W, H);
       end;
   else
-    N := W * 46 div 100;
-    ListAt := Area(0, 1, N, H);
-    CardAt := Area(N + 1, 1, W - N - 1, H);
+    case How of
+      arSide:
+        begin
+          N := Min(W * 46 div 100, 100);
+          ListAt := Area(0, 1, N, H);
+          CardAt := Area(N + 1, 1, W - N - 1, H);
+        end;
+      arStack:
+        begin
+          ListAt := Area(0, 1, W, H div 2);
+          CardAt := Area(0, H div 2 + 2, W, H - H div 2 - 1);
+        end;
+    else ListAt := Area(0, 1, W, H);
+    end;
   end;
 end;
 
@@ -455,15 +511,20 @@ end;
 procedure TDayView.Tabs;
 var
   B: TDrawBuffer;
-  P: TDayPart;
+  P, From: TDayPart;
   X, N: Integer;
   S: AnsiString;
 begin
   MoveChar(B, ' ', GetColor(1), Size.X);
+  { the one that is seen is always among them }
+  N := 0; From := Low(TDayPart);
+  for P := From to Agd.Part do Inc(N, CellsOf(DayTitle(P)) + 2);
+  while (N > Size.X) and (From < Agd.Part) do begin Dec(N, CellsOf(DayTitle(From)) + 2); Inc(From) end;
   X := 0;
   for P := Low(TDayPart) to High(TDayPart) do
   begin
     TabX[Ord(P)] := X;
+    if P < From then Continue;
     S := ' ' + DayTitle(P) + ' ';
     { an account that needs the user }
     if (P = dpAccounts) and Agd.Trouble then S := ' ' + DayTitle(P) + '! ';
@@ -651,7 +712,7 @@ begin
   begin
     CellW := W div 7;
     CellH := Max((H - 2) div 6, 1);
-    if CellW < 10 then CellW := Min(CellW, 5);
+    if CellW < 10 then begin CellW := Min(CellW, 5); CellH := Min(CellH, 2) end;
     Left_ := 0;
     if CellW <= 5 then Left_ := (W - CellW * 7) div 2;
     for Y := 0 to H - 1 do
@@ -846,7 +907,25 @@ var
   B: TDrawBuffer;
   C: Byte;
   S: AnsiString;
-  X, Y: Integer;
+
+  { the lines at the left of an area and above it, where another one is }
+  procedure Edges(const A: TArea);
+  var
+    Y: Integer;
+    Up: Boolean;
+  begin
+    if A.W <= 0 then Exit;
+    MoveChar(B, #179, GetColor(5), 1);
+    if A.X0 > 0 then for Y := A.Y0 to A.Y0 + A.H - 1 do WriteLine(A.X0 - 1, Y, 1, 1, B);
+    if A.Y0 = 1 then Exit;
+    MoveChar(B, #196, GetColor(5), A.W + 1);
+    if A.X0 = 0 then begin WriteLine(0, A.Y0 - 1, A.W, 1, B); Exit end;
+    { where the two lines meet: is there one above it, too? }
+    Up := (ListAt.X0 = A.X0) and (ListAt.Y0 < A.Y0) or (GridAt.X0 = A.X0) and (GridAt.Y0 < A.Y0) and (GridAt.W > 0);
+    if Up then MoveChar(B, #195, GetColor(5), 1) else MoveChar(B, #194, GetColor(5), 1);
+    WriteLine(A.X0 - 1, A.Y0 - 1, A.W + 1, 1, B);
+  end;
+
 begin
   if Agd = nil then begin inherited Draw; Exit end;
   HideCursor;
@@ -857,14 +936,8 @@ begin
   if GridAt.W > 0 then Grid(OnGrid and GetState(sfFocused));
   if CardAt.W > 0 then Card;
   { the lines between }
-  MoveChar(B, #179, GetColor(5), 1);
-  X := 0;
-  if ListAt.X0 > 0 then X := ListAt.X0 - 1 else if CardAt.X0 > 0 then X := CardAt.X0 - 1;
-  if X > 0 then for Y := 1 to Size.Y - 2 do begin U8Off; WriteLine(X, Y, 1, 1, B); U8On end;
-  MoveChar(B, #196, GetColor(5), Size.X);
   U8Off;
-  if (GridAt.W > 0) and (GridAt.X0 = ListAt.X0) then WriteLine(0, ListAt.Y0 - 1, Size.X, 1, B)
-  else if (CardAt.W > 0) and (CardAt.Y0 > 1) then WriteLine(CardAt.X0, CardAt.Y0 - 1, CardAt.W, 1, B);
+  Edges(ListAt); Edges(GridAt); Edges(CardAt);
   U8On;
   MoveChar(B, ' ', GetColor(1), Size.X);
   if Line <> '' then

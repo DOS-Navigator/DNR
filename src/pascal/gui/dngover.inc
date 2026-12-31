@@ -280,7 +280,7 @@ var
   Fg, Sub: TColor;
   L: AnsiString;
 begin
-  ListRows := 11;
+  ListRows := EnsureRange((C.H * 3 div 5 - D(72)) div D(32), 11, 24);
   if ListRows > (C.H - D(150)) div D(32) then ListRows := (C.H - D(150)) div D(32);
   R := Sheet(D(600), D(72) + ListRows * D(32), 0.3);
   Field(RectOf(R.X + D(12), R.Y + D(12), R.W - D(24), D(38)), Inp, 'What do you want to do?', faSans);
@@ -726,10 +726,12 @@ begin
   N := Length(Plc);
   if N < ListRows then ListRows := N;
   H_ := ListRows * D(30) + D(12);
-  X := D(22);
-  if PlcSide = 1 then X := D(12) + (C.W - D(24) + D(8)) div 2 + D(10);
+  { below the drive of its panel }
+  I := PlcSide;
+  if PanR[I].W = 0 then I := Act;
+  X := PanR[I].X + D(10);
   if X + W_ > C.W - D(8) then X := C.W - D(8) - W_;
-  Y := D(82);
+  Y := Min(PanR[I].Y + D(38), Max(C.H - D(8) - H_, D(8)));
   C.Shadow(X, Y, W_, H_, R_(10), D(24), D(6), 45 + 60 * Ord(T.Dark));
   C.Round(X, Y, W_, H_, R_(10), T.Raised);
   C.Frame(X, Y, W_, H_, R_(10), S, T.Line);
@@ -949,7 +951,16 @@ var
   end;
 
 begin
-  R := Sheet(D(1120), D(760), 0.5);
+  { as many columns as there is room for, and as high as they need then }
+  Cols := EnsureRange((C.W - D(54)) div D(360), 1, 6);
+  if C.W < D(900) then Cols := Max((C.W - D(54)) div D(285), 1);
+  case Cols of
+    1, 2, 3: Y := C.H;
+    4: Y := D(1180);
+    5: Y := D(980);
+  else Y := D(840);
+  end;
+  R := Sheet(D(54) + Cols * D(365), Y, 0.5);
   C.Icon(icKey, R.X + D(24), R.Y + D(20), D(24), T.Text);
   Txt(faSemi, 18, R.X + D(58), R.Y + D(38), 'Everything from the keyboard', T.Text);
   X := R.X + R.W - D(24);
@@ -957,9 +968,6 @@ begin
   TxtR(faSans, fsS + 0.5, X, R.Y + D(37), 'Close', T.Dim);
   YTop := R.Y + D(58);
   H_ := R.H - D(70);
-  Cols := 3;
-  if R.W < D(900) then Cols := 2;
-  if R.W < D(560) then Cols := 1;
   CW := (R.W - D(30)) div Cols;
   ColN := 0; MaxY := 0;
   X := R.X + D(26);

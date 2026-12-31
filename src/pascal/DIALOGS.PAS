@@ -645,9 +645,38 @@ begin
   GetPalette := @P[Palette];
 end;
 
+{$IFNDEF CPUI8086}
+{ A dialog that is larger than the screen: it moves so that the field that is used can be seen.
+  Pos_ and Len: of the field, Room: of the screen }
+function SeePart(Pos_, Len, Room: Integer): Integer;
+var
+  X: Integer;
+begin
+  X := 0;
+  if Pos_ + Len + 2 > Room then X := Room - Pos_ - Len - 2;
+  if Pos_ + X < 2 then X := 2 - Pos_;
+  if X > 0 then X := 0;
+  SeePart := X;
+end;
+
+procedure SeeField(D: PDialog);
+var
+  X, Y: Integer;
+begin
+  if (D^.Owner = nil) or (D^.Current = nil) then Exit;
+  X := D^.Origin.X; Y := D^.Origin.Y;
+  if D^.Size.X > D^.Owner^.Size.X then X := SeePart(D^.Current^.Origin.X, D^.Current^.Size.X, D^.Owner^.Size.X);
+  if D^.Size.Y > D^.Owner^.Size.Y then Y := SeePart(D^.Current^.Origin.Y, D^.Current^.Size.Y, D^.Owner^.Size.Y);
+  if (X <> D^.Origin.X) or (Y <> D^.Origin.Y) then D^.MoveTo(X, Y);
+end;
+{$ENDIF}
+
 procedure TDialog.HandleEvent(var Event: TEvent);
 begin
   TWindow.HandleEvent(Event);
+{$IFNDEF CPUI8086}
+  SeeField(@Self);
+{$ENDIF}
   case Event.What of
     evMouseDown: if GetState(sfModal) and (Event.Buttons and mbRightButton <> 0) then
                    begin

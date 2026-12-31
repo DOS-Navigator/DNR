@@ -303,19 +303,25 @@ end;
 
 procedure TApp.DrawMusic;
 var
-  R: TRect;
+  R, A, B: TRect;
   W_: Integer;
   PlayL: AnsiString;
 begin
   R := RectOf(D(12), D(44), C.W - D(24), C.H - D(44) - D(52));
   DrawDocHead(icAudio, 'Music', IntToStr(Mu.At_ + 1) + ' of ' + IntToStr(Length(Mu.Songs)), T.Media);
-  W_ := EnsureRange(R.W * 2 div 5, D(250), D(400));
-  MsNow(RectOf(R.X, R.Y, W_, R.H));
-  MsList(RectOf(R.X + W_ + D(8), R.Y, R.W - W_ - D(8), R.H));
+  { the picture of the song is square: it has the height, or the width, that it can use }
+  W_ := EnsureRange(R.H - D(220), D(400), D(620));
+  if Share(R, 250, 300, 300, 200, Round(W_ / S), 0.4, A, B) = arOne then
+  begin
+    A.W := D(250); B.X := A.X + A.W + D(8); B.W := R.X + R.W - B.X;
+  end;
+  MsNow(A);
+  MsList(B);
   if Msg <> '' then
   begin
-    C.Fill(R.X + W_ + D(12), R.Y + R.H - D(31), R.W - W_ - D(16), D(29), T.Panel);
-    W_ := R.X + W_ + D(20);
+    C.Fill(B.X + D(4), B.Y + B.H - D(31), B.W - D(8), D(29), T.Panel);
+    R := B;
+    W_ := B.X + D(12);
     if MsgBad then C.Icon(icWarn, W_, R.Y + R.H - D(24), D(16), T.Bad) else C.Icon(icCheck, W_, R.Y + R.H - D(24), D(16), T.Good);
     Txt(faSans, fs, W_ + D(24), R.Y + R.H - D(11), FitText(faSans, fs * S, Msg, R.X + R.W - W_ - D(36), fitEnd), T.Text);
   end;

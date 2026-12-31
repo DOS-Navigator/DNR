@@ -268,6 +268,10 @@ begin
 end;
 
 procedure TClockView.Update;
+const
+  { Ctrl shows the date, and Shift the memory, which was scarce in DOS and is no longer counted. A terminal
+    does not tell how long these keys are held, and something flashed there after each of them }
+  Held = {$IFDEF CPUI8086} 7 {$ELSE} {$IFDEF UNIX} 0 {$ELSE} 4 {$ENDIF} {$ENDIF};
 var
   h,m,s,hund: word;
   d,mn,y : word ;
@@ -279,9 +283,9 @@ begin
   if Abs(s - LastTime.sec) >= Refresh then
   begin
     GetDate(y,mn,d,hund);
-    if ShiftState and 7 <> 0 then
+    if ShiftState and Held <> 0 then
       begin
-        if ShiftState and 3 <> 0 then TimeStr := ' '+FStr(MemAvail)+' '
+        if ShiftState and Held and 3 <> 0 then TimeStr := ' '+FStr(MemAvail)+' '
           else begin
                  MakeDate(0, d, mn, y, 0, 0, SS);
                  TimeStr := ' '+Copy(SS, 1, 8); AddStr(TimeStr, ' ');

@@ -28,7 +28,7 @@ implementation
 
 uses
   { the views come last: both worlds have a TEvent and a TRect }
-  SysUtils, Math, dngfs, dngwin, dngtext, dngtool, dngpdf, dngpic, dngmus, dngmail, Objects, Advance, DnHelp, Drivers, Views, Dialogs, DnApp,
+  SysUtils, Math, dngfs, dngwin, dnglay, dngtext, dngtool, dngpdf, dngpic, dngmus, dngmail, Objects, Advance, DnHelp, Drivers, Views, Dialogs, DnApp,
   DnMessages, Commands, Menus, FlPanelX, FilesCol, DnPlat, DnUtil, TagMeta, ToolWin, MailView;
 
 const
@@ -42,6 +42,8 @@ type
     Line: AnsiString;                    { said at the bottom }
     Bad: Boolean;
     Cur, Top, At_: Integer;
+    LeftW, PicH: Integer;                { the picture and what is below it; no width: only the list }
+    ListX, ListY, ListH: Integer;        { the songs }
     Told: AnsiString;                    { the problem that was said }
     CoverOf: AnsiString;                 { the song that Cover is of }
     Cover, Fresh: TPicture;              { and the one that is being read }
@@ -55,8 +57,7 @@ type
     function  GetPalette: PPalette; virtual;
     procedure HandleEvent(var Event: TEvent); virtual;
     procedure Poll;
-    function  Left_: Integer;            { how many columns the song has }
-    function  Rows: Integer;
+    procedure Areas;
     { called between U8On and U8Off }
     procedure Say(const S: AnsiString; IsBad: Boolean = False);
     procedure Title_;
@@ -313,14 +314,27 @@ begin
   PMusDlg(Owner)^.Named(S);
 end;
 
-function TMusView.Left_: Integer;
+{ The song beside the list, above it, or the list alone: see gui/dnglay.pas }
+procedure TMusView.Areas;
+var
+  H: Integer;
 begin
-  Result := EnsureRange(Size.X * 2 div 5, 26, 60);
-end;
-
-function TMusView.Rows: Integer;
-begin
-  Result := Max(Size.Y - 1, 1);
+  H := Max(Size.Y - 1, 1);
+  case Arrange(Size.X, H, 26, 34, LowRows, 5, 150) of
+    arSide:
+      begin
+        LeftW := EnsureRange(Size.X * 2 div 5, 26, Max(60, (H - LowRows) * 2 + 2)); PicH := H;
+        ListX := LeftW + 1; ListY := 0; ListH := H;
+      end;
+    arStack:
+      begin
+        LeftW := Size.X; PicH := LowRows;
+        { a picture when it can be larger than a stamp }
+        if H >= 28 then PicH := EnsureRange(H * 55 div 100, LowRows + 6, LowRows + Size.X div 2);
+        ListX := 0; ListY := PicH + 1; ListH := H - ListY;
+      end;
+  else LeftW := 0; PicH := 0; ListX := 0; ListY := 0; ListH := H;
+  end;
 end;
 
 { ---- drawing ---- }
@@ -478,7 +492,8 @@ begin
   if Mu = nil then begin inherited Draw; Exit end;
   HideCursor;
   Drawn := NowMs;
-  LW := Left_; H := Rows;
+  Areas;
+  LW := LeftW; H := ListH;
   Cur := EnsureRange(Cur, 0, High(Mu.Songs));
   if Cur < Top then Top := Cur;
   if Cur >= Top + H then Top := Cur - H + 1;
@@ -486,20 +501,30 @@ begin
   Mu.LookFrom := Top; Mu.LookCount := H;
   for N := 0 to High(Fall) do if Mu.Bands[N] >= Fall[N] then Fall[N] := Mu.Bands[N] else Fall[N] := Max(Fall[N] - 11, Mu.Bands[N]);
   U8On;
-  Pixels(LW, H, Side, SX, SY);
+  First := 0;
+  if LW > 0 then
+  begin
+    Pixels(LW, PicH, Side, SX, SY);
+    U8Off;
+    First := PlatPicture(PicId, LW, PicH, @Seen[0]);
+    U8On;
+  end;
   U8Off;
-  First := PlatPicture(PicId, LW, H, @Seen[0]);
-  for Y := 0 to H - 1 do
+  for Y := 0 to Size.Y - 2 do
   begin
     MoveChar(B, ' ', GetColor(5), Size.X);
-    N := Y - (H - LowRows);
-    if (Side > 0) and (Y * 2 >= SY) and (Y * 2 < SY + Side) then
-      for X := SX to SX + Side - 1 do B[X] := Dot(X);
-    if (N >= 4) and (N < 4 + BarRows) then for X := 1 to LW - 2 do B[X] := Dot(X);
-    MoveChar(B[LW], #179, GetColor(5), 1);
     U8On;
-    if N >= 0 then Low_(N, B, LW);
-    SongRow(Y, B, LW + 1, Size.X - LW - 1);
+    if (LW > 0) and (Y < PicH) then
+    begin
+      N := Y - (PicH - LowRows);
+      if (Side > 0) and (Y * 2 >= SY) and (Y * 2 < SY + Side) then
+        for X := SX to SX + Side - 1 do B[X] := Dot(X);
+      if (N >= 4) and (N < 4 + BarRows) then for X := 1 to LW - 2 do B[X] := Dot(X);
+      if N >= 0 then Low_(N, B, LW);
+      if ListX > 0 then MoveChar(B[LW], #179, GetColor(5), 1);
+    end;
+    if (ListY > 0) and (Y = ListY - 1) then MoveChar(B, #196, GetColor(5), Size.X);
+    if Y >= ListY then SongRow(Y - ListY, B, ListX, Size.X - ListX);
     U8Off;
     WriteLine(0, Y, Size.X, 1, B);
   end;
@@ -553,8 +578,8 @@ begin
     kkRight: Mu.Jump(10);
     kkUp: Dec(Cur);
     kkDown: Inc(Cur);
-    kkPgUp: Dec(Cur, Rows);
-    kkPgDn: Inc(Cur, Rows);
+    kkPgUp: Dec(Cur, ListH);
+    kkPgDn: Inc(Cur, ListH);
     kkHome: Cur := 0;
     kkEnd: Cur := High(Mu.Songs);
     kkPlus: Mu.Louder(5);
@@ -616,26 +641,26 @@ begin
         E := Event;
         MakeLocal(E.Where, Q);
         ClearEvent(Event);
-        LW := Left_;
+        LW := LeftW;
         U8On;
         Say('');
-        if (Q.X > LW) and (Q.Y < Rows) then
+        if (Q.X >= ListX) and (Q.Y >= ListY) and (Q.Y < ListY + ListH) then
         begin
-          if Top + Q.Y <= High(Mu.Songs) then
+          if Top + Q.Y - ListY <= High(Mu.Songs) then
           begin
-            Cur := Top + Q.Y;
+            Cur := Top + Q.Y - ListY;
             if E.Double then Mu.Play(Cur);
           end;
         end
-        else if (Q.X < LW) and (Q.Y = Rows - 2) then
+        else if (Q.X < LW) and (Q.Y = PicH - 2) then
         begin
           { the time: see Low_ }
           X0 := 2 + Length(TimeText(Mu.Pos));
           W := LW - 5 - Length(TimeText(Mu.Pos)) - Length(TimeText(Mu.Long));
           if (Mu.Long > 0) and (Q.X >= X0) and (Q.X < X0 + W) then Mu.SeekTo((Q.X - X0) / W * Mu.Long);
         end
-        else if (Q.X < LW) and (Q.Y = Rows - 1) then Mu.NextOrder
-        else if Q.X < LW then Mu.Toggle;
+        else if (Q.X < LW) and (Q.Y = PicH - 1) then Mu.NextOrder
+        else if (Q.X < LW) and (Q.Y < PicH) then Mu.Toggle;
         U8Off;
         DrawView;
       end;

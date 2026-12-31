@@ -22,6 +22,8 @@ use crate::sync;
 
 struct Held {
     stamp: (u64, Option<SystemTime>),
+    /// it had been left alone for a while when it was read, so that a later change has another time
+    sure: bool,
     /// from the folder of the day, with /
     name: String,
     blocks: Vec<Block>,
@@ -88,6 +90,12 @@ pub fn put_file(p: &Path, what: &[u8]) -> Res<()> {
 fn stamp(p: &Path) -> Option<(u64, Option<SystemTime>)> {
     let m = p.metadata().ok()?;
     Some((m.len(), m.modified().ok()))
+}
+
+/// Clocks of file systems go in steps, on some disks of two seconds: what is written twice in one step
+/// and is as long as before looks unchanged
+fn settled(s: &(u64, Option<SystemTime>)) -> bool {
+    s.1.and_then(|t| t.elapsed().ok()).is_some_and(|d| d.as_secs() >= 3)
 }
 
 fn read_text(p: &Path) -> Res<String> {
@@ -220,10 +228,11 @@ impl Day {
                         continue;
                     }
                     let Some(now) = stamp(&p) else { continue };
-                    if self.files.get(&p).is_none_or(|h| h.stamp != now) {
+                    if self.files.get(&p).is_none_or(|h| h.stamp != now || !h.sure) {
+                        let sure = settled(&now);
                         let Ok(t) = read_text(&p) else { continue };
                         let name = format!("{kind}/{}/{name}", list.file_name().to_string_lossy());
-                        self.files.insert(p.clone(), Held { stamp: now, name, blocks: ical::parse(&t) });
+                        self.files.insert(p.clone(), Held { stamp: now, sure, name, blocks: ical::parse(&t) });
                     }
                     seen.insert(p);
                 }

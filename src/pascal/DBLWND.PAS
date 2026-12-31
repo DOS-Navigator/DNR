@@ -48,7 +48,7 @@ unit DblWnd;
 {$V-} { relaxed var-string checks: DN 1.51's original build setting, lost with its TURBO.CFG; see TOOLCHAIN.md }
 
 interface
- uses Views, Objects, Drivers, FlPanel, HideView, Tree, FViewer;
+ uses Views, Objects, Drivers, FlPanel, HideView, Tree, FViewer, DngLay, PeekView;
 
 type
     {
@@ -72,6 +72,12 @@ type
      QView: PFileViewer;
      OldBounds: TRect;
      LType, RType: Integer;
+     Laid: TArrange;           { side by side, above each other, or only the one that is used }
+     Hid: PHideView;           { the other one then }
+     Relaid, Two: Boolean;     { do it again; both must be there, also where it is tight }
+     Third: PPeekView;         { the chosen file, beside the panels of a very wide window }
+     ThirdBar: PSeparator;
+     NoThird: Boolean;         { it is not wanted }
      constructor Init(Bounds: TRect; ANumber, ADrive: Integer);
      procedure InitLeftView(R: TRect);
      procedure InitRightView(R: TRect);
@@ -81,6 +87,12 @@ type
      function  Valid(C: Word): Boolean; virtual;
      procedure ChangeBounds(var Bounds: TRect); virtual;
      procedure HandleCommand(var Event: TEvent);
+     function  Wanted(W, H: Integer): TArrange;
+     procedure LayOut;
+     procedure SwapOne;
+     function  MayThird(W, H: Integer): Boolean;
+     function  PanelsW: Integer;
+     procedure ShowThird(On_: Boolean);
     end;
 
 
@@ -142,6 +154,8 @@ constructor TDoubleWindow.Init;
      PV: PView;
 begin
  inherited Init(Bounds, '', ANumber); isValid := On;
+ Laid := arSide; Hid := nil; Relaid := False; Two := False;
+ Third := nil; ThirdBar := nil; NoThird := False;
  Options := Options or ofTileAble;
  EventMask := $FFFF; Abort := Off;
  if (ADrive <= 0) or not ValidDrive(Char(ADrive+64)) then ADrive := 0;
@@ -227,20 +241,113 @@ begin
  Valid := inherited Valid(C) and isValid;
 end;
 
+{ What suits this size, in the way the window with the panels decides it: see gui/dnglay.pas.
+  A character is twice as high as it is wide }
+function TDoubleWindow.Wanted(W, H: Integer): TArrange;
+var
+  A: TArrange;
+begin
+  A := Arrange(W - 2, H - 2, 35, 35, 11, 11, 150);
+  { a quick view or a tree is there to be seen with the panel }
+  if (A = arOne) and (Two or (LType <> dtPanel) or (RType <> dtPanel)) then
+    if (H >= 16) and (W < 60) then A := arStack else A := arSide;
+  Wanted := A;
+end;
+
+const
+  ThirdFrom = 210;             { columns that a window needs to have room for it }
+
+{ Is there room for the chosen file, and nothing else in its place? }
+function TDoubleWindow.MayThird(W, H: Integer): Boolean;
+begin
+  MayThird := (W >= ThirdFrom) and (H >= 16) and (Wanted(W, H) = arSide) and (LType = dtPanel) and (RType = dtPanel) and
+              (LeftView <> nil) and (RightView <> nil) and LeftView^.GetState(sfVisible) and RightView^.GetState(sfVisible);
+end;
+
+{ How much of the window the two panels have }
+function TDoubleWindow.PanelsW: Integer;
+var
+  N: Integer;
+begin
+  PanelsW := Size.X;
+  if (Third = nil) or not Third^.GetState(sfVisible) then Exit;
+  { as wide as names and what is said about them need, or where the mouse has put the edge }
+  if ThirdBar^.OldW > 0 then N := (Longint(Size.X) * ThirdBar^.OldX) div ThirdBar^.OldW + 1
+  else begin
+    N := Size.X * 31 div 100;
+    if N < 68 then N := 68;
+    if N > 100 then N := 100;
+    N := 2 * N;
+  end;
+  if N > Size.X - 40 then N := Size.X - 40;
+  if N < 80 then N := 80;
+  PanelsW := N;
+end;
+
+procedure TDoubleWindow.ShowThird(On_: Boolean);
+var
+  R: TRect;
+begin
+  if On_ and (Third = nil) then
+  begin
+    R.Assign(Size.X - 2, 0, Size.X, Size.Y);
+    ThirdBar := New(PSeparator, Init(R, 0));
+    R.Assign(Size.X - 2, 1, Size.X - 1, Size.Y - 1);
+    Third := New(PPeekView, Init(R));
+    ThirdBar^.Hide; Third^.Hide;
+    Insert(ThirdBar); Insert(Third);
+  end;
+  if Third = nil then Exit;
+  if On_ then begin ThirdBar^.Show; Third^.Show end
+  else begin ThirdBar^.Hide; Third^.Hide end;
+end;
+
+procedure TDoubleWindow.LayOut;
+var
+  R: TRect;
+begin
+  if (LeftView = nil) or (RightView = nil) then Exit;
+  Relaid := True;
+  GetBounds(R);
+  ChangeBounds(R);
+  Relaid := False;
+end;
+
+{ In a small window: the other panel }
+procedure TDoubleWindow.SwapOne;
+var
+  P: PHideView;
+begin
+  if Hid = nil then Exit;
+  Lock;
+  P := Hid;
+  if P = LeftView then Hid := RightView else Hid := LeftView;
+  P^.ShowView;
+  P^.Select;
+  Hid^.HideView;
+  LayOut;
+  UnLock;
+end;
+
 procedure TDoubleWindow.ChangeBounds(var Bounds: TRect);
 var
   D: TPoint;
   R: TRect;
   P: PSeparator;
   LVisible, RVisible, SVisible: Boolean;
+  A: TArrange;
+  M: Integer;
+  T: Boolean;
 label 1;
 begin
   D.X := Bounds.B.X - Bounds.A.X - Size.X;
   D.Y := Bounds.B.Y - Bounds.A.Y - Size.Y;
   P := PSeparator(Separator);
   GetExtent(R); R.Grow(-1, 0);
+  R.B.X := PanelsW - 1;
   R.A.X := (R.B.X * P^.OldX) div P^.OldW;
-  if (Longint(D) = 0) and (R.A.X = P^.Origin.X) then
+  A := Wanted(Bounds.B.X - Bounds.A.X, Bounds.B.Y - Bounds.A.Y);
+  if not Relaid and (A = Laid) and (A = arSide) and (D.X = 0) and (D.Y = 0) and (R.A.X = P^.Origin.X) then
   begin
     SetBounds(Bounds);
     DrawView;
@@ -254,26 +361,59 @@ begin
     GetExtent(R);
     Frame^.ChangeBounds(R);
     P := PSeparator(Separator);
+    if (Hid <> nil) and (A <> arOne) then begin Hid^.ShowView; Hid := nil end;
+    if (Hid = nil) and (A = arOne) and LeftView^.GetState(sfVisible) and RightView^.GetState(sfVisible) then
+    begin
+      if LeftView^.GetState(sfSelected) then Hid := RightView else Hid := LeftView;
+      Hid^.HideView;
+    end;
+    Laid := A;
     LVisible := LeftView^.GetState(sfVisible);
     RVisible := RightView^.GetState(sfVisible);
     SVisible := P^.GetState(sfVisible);
     if not LVisible or not RVisible then
         begin
          if SVisible then P^.Hide;
+         if Third <> nil then ShowThird(False);
          GetExtent(R); R.Grow(-1,-1);
          if LVisible then LeftView^.ChangeBounds(R)
                      else RightView^.ChangeBounds(R);
          Goto 1;
         end;
     if not SVisible then P^.Show;
-    GetExtent(R); R.Grow(-1, 0);
+    T := not NoThird and MayThird(Size.X, Size.Y);
+    if T or (Third <> nil) then ShowThird(T);
+    M := PanelsW;
+    P^.Whole := 0;
+    if T then
+    begin
+      P^.Whole := M;
+      R.Assign(M - 1, 0, M + 1, Size.Y);
+      ThirdBar^.ChangeBounds(R);
+      R.Assign(M + 1, 1, Size.X - 1, Size.Y - 1);
+      Third^.ChangeBounds(R);
+    end;
+    if Laid = arStack then
+    begin
+      M := (Size.Y * P^.OldX) div P^.OldW;
+      if M > Size.Y - 7 then M := Size.Y - 7;
+      if M < 7 then M := 7;
+      R.Assign(0, M, Size.X, M + 1);
+      Separator^.ChangeBounds(R);
+      R.Assign(1, M + 1, Size.X - 1, Size.Y - 1);
+      RightView^.ChangeBounds(R);
+      R.Assign(1, 1, Size.X - 1, M);
+      LeftView^.ChangeBounds(R);
+      goto 1;
+    end;
+    GetExtent(R); R.B.X := M; R.Grow(-1, 0);
     R.A.X := (R.B.X * P^.OldX) div P^.OldW;
     R.B.X := R.A.X + 2;
     Separator^.ChangeBounds(R);
-    GetExtent(R); R.Grow(-1, -1);
+    GetExtent(R); R.B.X := M; R.Grow(-1, -1);
     R.A.X := (R.B.X * P^.OldX) div P^.OldW+2;
     RightView^.ChangeBounds(R);
-    GetExtent(R); R.Grow(-1, -1);
+    GetExtent(R); R.B.X := M; R.Grow(-1, -1);
     R.B.X := (R.B.X * P^.OldX) div P^.OldW;
     LeftView^.ChangeBounds(R);
 1:
@@ -288,6 +428,9 @@ constructor TDoubleWindow.Load;
 begin
  inherited Load(S);
  S.Read(OldBounds, sizeof(OldBounds)+2*sizeof(Integer));
+ { that the chosen file is not wanted in a very wide window goes with the kind of the left side }
+ NoThird := LType and $100 <> 0; LType := LType and $FF;
+ Third := nil; ThirdBar := nil;
  GetSubViewPtr(S, Separator);
  GetSubViewPtr(S, LeftView);
  GetSubViewPtr(S, RightView);
@@ -303,13 +446,36 @@ begin
  if (RType = dtView) or (LType = dtView) then
     Message(@Self, evCommand, cmEnableView, nil);
  IsValid := True;
+ Laid := arSide; Hid := nil; Relaid := False; Two := False;
 end;
 
 procedure TDoubleWindow.Store;
- var B: Boolean;
+ var B, Again: Boolean;
+     R: TRect;
+     Had: Boolean;
 begin
+ { side by side in the file, as it always was: the size of the screen decides anew when it is read }
+ Had := (Third <> nil) and Third^.GetState(sfVisible);
+ Again := (Laid <> arSide) or Had;
+ if Third <> nil then begin Lock; ShowThird(False); Delete(Third); Delete(ThirdBar) end;
+ if Again then
+  begin
+   Lock;
+   if Hid <> nil then begin Hid^.ShowView; Hid := nil end;
+   if LeftView^.GetState(sfVisible) and RightView^.GetState(sfVisible) then
+    begin
+     GetExtent(R); R.Grow(-1, -1); R.B.X := R.B.X div 2;
+     LeftView^.ChangeBounds(R);
+     GetExtent(R); R.Grow(-1, -1); R.A.X := R.B.X div 2 + 2;
+     RightView^.ChangeBounds(R);
+     GetExtent(R); R.Grow(-1, 0); R.A.X := R.B.X div 2; R.B.X := R.A.X + 2;
+     Separator^.ChangeBounds(R);
+    end;
+  end;
  inherited Store(S);
+ if NoThird then LType := LType or $100;
  S.Write(OldBounds, sizeof(OldBounds)+sizeof(LType)+sizeof(RType));
+ LType := LType and $FF;
  PutSubViewPtr(S, Separator);
  PutSubViewPtr(S, LeftView);
  PutSubViewPtr(S, RightView);
@@ -322,6 +488,9 @@ begin
  if QView <> nil then B := True else B := False;
  S.Write(B,1);
  if B then PutSubViewPtr(S, QView);
+ if Third <> nil then begin Insert(ThirdBar); Insert(Third); ShowThird(Had) end;
+ if Again then begin LayOut; UnLock end;
+ if Third <> nil then UnLock;
 end;
 
 procedure TDoubleWindow.InitInterior;
@@ -358,7 +527,12 @@ procedure TDoubleWindow.HandleCommand;
 
  procedure SwitchLeft;
  begin
+  if Hid <> nil then begin SwapOne; Exit end;
   if not RVisible then Exit;
+  if (Laid = arStack) and LVisible then
+   begin Lock; LeftView^.HideView; RightView^.Select; LayOut; Redraw; UnLock end else
+  if not LVisible and (Size.X >= Owner^.Size.X) then
+   begin Lock; LeftView^.ShowView; LayOut; Redraw; UnLock end else
   if LVisible then
    begin
     GetBounds(R); OldBounds := R;
@@ -379,7 +553,12 @@ procedure TDoubleWindow.HandleCommand;
 
  procedure SwitchRight;
  begin
+  if Hid <> nil then begin SwapOne; Exit end;
   if not LVisible then Exit;
+  if (Laid = arStack) and RVisible then
+   begin Lock; RightView^.HideView; LeftView^.Select; LayOut; Redraw; UnLock end else
+  if not RVisible and (Size.X >= Owner^.Size.X) then
+   begin Lock; RightView^.ShowView; LayOut; Redraw; UnLock end else
   if RVisible then
    begin
     GetBounds(R); OldBounds := R;
@@ -395,6 +574,19 @@ procedure TDoubleWindow.HandleCommand;
     Lock; RightView^.ShowView; Redraw; ChangeBounds(R); UnLock;
     Owner^.Redraw;
    end
+ end;
+
+ { Both are there while something is exchanged }
+ procedure Both;
+ begin
+  if Laid = arSide then Exit;
+  Two := True;
+  if Hid <> nil then
+   begin
+    LayOut;
+    RVisible := RightView^.GetState(sfVisible);
+    LVisible := LeftView^.GetState(sfVisible);
+   end;
  end;
 
  procedure GetDirName;
@@ -512,6 +704,7 @@ procedure TDoubleWindow.HandleCommand;
  procedure SwitchView(dtType: Byte);
   var V: PHideView;
  begin
+  Both;
   GetBounds(R); if LSelected then RightView^.GetBounds(R1)
                              else LeftView^.GetBounds(R1);
   case dtType of
@@ -611,7 +804,7 @@ begin
 
               kbAltLeft: if RVisible and LVisible then begin
                           if Sp^.OldX > 0 then Dec(Sp^.OldX);
-                          Sp^.OldW := Size.X;
+                          Sp^.OldW := PanelsW;
                           R.A := Origin;
                           R.B.X := Origin.X + Size.X;
                           R.B.Y := Origin.Y + Size.Y;
@@ -620,7 +813,7 @@ begin
                          end;
 
              kbAltRight: if RVisible and LVisible then begin
-                          Sp^.OldW := Size.X;
+                          Sp^.OldW := PanelsW;
                           if Sp^.OldX < Sp^.OldW - 1 then Inc(Sp^.OldX);
                           R.A := Origin;
                           R.B.X := Origin.X + Size.X;
@@ -748,14 +941,20 @@ begin
                             if RVisible and not LVisible then
                               Message(Application, evCommand, cmShowOutput, nil)
                                else SwitchRight; CE end;
-              cmChangeLeft: begin ChangeDrvLeft; CE end;
-              cmChangeRight: begin ChangeDrvRight; CE end;
+              cmChangeLeft: begin Both; ChangeDrvLeft; CE end;
+              cmChangeRight: begin Both; ChangeDrvRight; CE end;
               cmDirTree: begin SwitchView(dtTree); CE end;
-              cmQuickView: begin SwitchView(dtView);
+              cmQuickView: if MayThird(Size.X, Size.Y) then
+                              begin
+                                { there is a place for it that costs no panel }
+                                NoThird := not NoThird; LayOut; CE
+                              end
+                             else begin SwitchView(dtView);
                                if LSelected then Message(LeftView, evCommand, cmLViewFile, nil)
                                             else Message(RightView, evCommand, cmLViewFile, nil);
                                CE end;
               cmSwapPanels: begin
+                             Both;
                              Lock;
                              if not RVisible then
                               Message(@Self, evCommand, cmHideRight, nil) else
@@ -787,6 +986,10 @@ begin
                            end;
              end;
  end;
+ if Two then begin Two := False; LayOut end;
+ { something took the place of a panel, or gave it back }
+ if (Third <> nil) and (Third^.GetState(sfVisible) <> (not NoThird and MayThird(Size.X, Size.Y))) or
+    (Third = nil) and not NoThird and MayThird(Size.X, Size.Y) and (Laid = arSide) and GetState(sfActive) then LayOut;
  inherited HandleEvent(Event);
 end;
 

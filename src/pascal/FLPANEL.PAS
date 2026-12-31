@@ -55,6 +55,7 @@ type
     PSeparator=^TSeparator;
     TSeparator = object(THideView)
      OldX, OldW: Integer;
+     Whole: Integer;          { the width that it divides; 0: that of the window }
      constructor Init(R: TRect; AH: Integer);
      procedure HandleEvent(var Event: TEvent); virtual;
      procedure Draw; virtual;
@@ -342,7 +343,7 @@ var Idx, CurPos, I, J: Integer;
 
 procedure TFilePanel.GetFull;
 begin
-  Drive^.GetFull(B, P, C, ShowFlags);
+  Drive^.GetFull(B, P, C, Eff);
 end;
 
 procedure TFilePanel.DrawTop;
@@ -350,7 +351,7 @@ procedure TFilePanel.DrawTop;
      I,J: Integer;
      C: Word;
 begin
- Drive^.MakeTop(S, ShowFlags);
+ Drive^.MakeTop(S, Eff);
  I := 0; C := GetColor($0206);
 {$IFNDEF CPUI8086}
  { the title stays in the middle of the wider column }
@@ -696,7 +697,7 @@ begin
      {$IFDEF CPUI8086} if LineLength > 13 then Drive^.GetEmpty(B[Idx - LineLength], CW, ShowFlags); {$ELSE} if LineLength > NameW + 1 then Lines(B[Idx - LineLength], CW); {$ENDIF}
      if Idx < Size.X then B[Idx - 1] := CW;
     end;
-   if ShowFlags <> 0 then {$IFDEF CPUI8086} Drive^.GetEmpty(B, CW, ShowFlags) {$ELSE} Lines(B, CW) {$ENDIF};
+   if Eff <> 0 then {$IFDEF CPUI8086} Drive^.GetEmpty(B, CW, ShowFlags) {$ELSE} Lines(B, CW) {$ENDIF};
    WriteLine(0, I, Size.X, 1, B[DeltaX]);
   end;
 end;
@@ -1011,21 +1012,37 @@ procedure TTopView.Draw;
      I, H: Integer;
      S: String;
      R: TRect;
+     Lft, Room: Integer;
+     Q: TPoint;
 begin
+ { below another panel its line of drives stands in the same row }
+ Lft := 0;
+ if (Panel^.Origin.Y > 1) and (Panel^.DriveLine <> nil) and Panel^.DriveLine^.GetState(sfVisible) then
+   Lft := Panel^.DriveLine^.Size.X;
+ Room := Panel^.Size.X - Lft;
+ { the clock stands at the end of the first row: the end of the path is not behind it }
+ with PApplication(Application)^ do
+ if (Clock <> nil) and Clock^.GetState(sfVisible) then
+  begin
+   Q.X := Lft; Q.Y := -1; Panel^.MakeGlobal(Q, Q);
+   if (Q.Y = Clock^.Origin.Y) and (Q.X < Clock^.Origin.X) and (Q.X + Room > Clock^.Origin.X) then
+     Room := Clock^.Origin.X - Q.X;
+   if Room < 12 then Room := 12;
+  end;
  C := GetColor(1); if not Panel^.GetState(sfSelected) then C := GetColor(2);
  MoveChar(B, ' ', C, Size.X); S := Panel^.DirectoryName;
- if StrCells(S) > Panel^.Size.X - 10  then
+ if StrCells(S) > Room - 10 then
   begin
    H := PosChar(':', S) + 1; I := H;
-   while (I < Length(S)) and (StrCells(S) - CellsTo(S, I) + H + 13 > Panel^.Size.X) do I := NextAt(S, I);
+   while (I < Length(S)) and (StrCells(S) - CellsTo(S, I) + H + 13 > Room) do I := NextAt(S, I);
    Delete(S, H + 1, I - H);
    Insert('...', S, H + 1);
   end;
  if StrCells(S) + 2 <> Size.X then
-  if StrCells(S) < Panel^.Size.X - 2 then
+  if StrCells(S) < Room - 2 then
   begin
    R.A := Panel^.Origin; R.B.Y := R.A.Y; Dec(R.A.Y);
-   Inc(R.A.X, (Panel^.Size.X - StrCells(S) - 2) div 2);
+   Inc(R.A.X, Lft + (Room - StrCells(S) - 2) div 2);
    R.B.X := R.A.X + StrCells(S) + 2;
    Locate(R); Exit;
   end else GrowTo(0, 1);
@@ -1095,9 +1112,21 @@ begin
                 RD := RepeatDelay; RepeatDelay := 0;
                 repeat
                  Owner^.MakeLocal(Event.Where, P);
-                 if (P.X >= 1) and (P.X < Owner^.Size.X-2) then
+                 if Size.Y = 1 then
+                  begin
+                   if (P.Y >= 7) and (P.Y < Owner^.Size.Y - 7) and (P.Y <> Origin.Y) then
+                    begin
+                     OldX := P.Y; OldW := Owner^.Size.Y;
+                     R.A := Owner^.Origin;
+                     R.B.X := Owner^.Origin.X + Owner^.Size.X;
+                     R.B.Y := Owner^.Origin.Y + Owner^.Size.Y;
+                     Owner^.ChangeBounds(R);
+                    end;
+                  end
+                 else if (P.X >= 1) and (P.X < Owner^.Size.X-2) and ((Whole = 0) or (P.X < Whole - 2)) then
                   begin
                    OldX := P.X + 1 - B; OldW := Owner^.Size.X;
+                   if Whole > 0 then OldW := Whole;
                    R.A := Owner^.Origin;
                    R.B.X := Owner^.Origin.X + Owner^.Size.X;
                    R.B.Y := Owner^.Origin.Y + Owner^.Size.Y;
@@ -1111,13 +1140,27 @@ begin
 end;
 
 procedure TSeparator.Draw;
- var B: Array[0..128] of record C: Char; B: Byte{$IFNDEF CPUI8086}; Ext: Word{$ENDIF} end;
+ var B: Array[0..MaxViewWidth - 1] of record C: Char; B: Byte{$IFNDEF CPUI8086}; Ext: Word{$ENDIF} end;
      C: Word;
      Ch: Char;
+     I: Integer;
 begin
  if Owner^.GetState(sfActive) then C := Owner^.GetColor(2)
                               else C := Owner^.GetColor(1);
  if Owner^.GetState(sfDragging) then C := Owner^.GetColor(3);
+ if (Size.X < 2) or (Size.Y < 1) then Exit;
+ if Size.Y = 1 then
+  begin
+   { between two panels that stand above each other }
+   I := Size.X - 1;
+   B[0].B := C; B[I].B := C;
+   if Owner^.GetState(sfActive) and not Owner^.GetState(sfDragging) then
+    begin B[0].C := #204; Ch := #205; B[I].C := #185; end
+     else begin B[0].C := #195; Ch := #196; B[I].C := #180; end;
+   MoveChar(B[1], Ch, C, I - 1);
+   WriteLine(0,0,Size.X,1,B);
+   Exit;
+  end;
  B[0].B := C; B[Size.Y-1].B := C;
  if Owner^.GetState(sfActive) and not Owner^.GetState(sfDragging) then
   begin B[0].C := '»'; Ch := 'º'; B[Size.Y-1].C := '¼'; end

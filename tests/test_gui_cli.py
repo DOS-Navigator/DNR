@@ -151,6 +151,10 @@ class Case(unittest.TestCase):
         else:
             self.fail("still in use: " + ", ".join(str(p) for p in self.tmp.rglob("*") if p.is_file()))
 
+    def shot(self, name, size):
+        """A picture to look at, when DNR_SHOTS names a folder for them"""
+        return ["shot:" + str(Path(os.environ["DNR_SHOTS"], "gui-%s-%s.png" % (name, size)))] if os.environ.get("DNR_SHOTS") else []
+
     def gui(self, *steps, rc=0, size="1280x800", opts=()):
         """Runs a script and returns the final state as a dict of lists."""
         p = subprocess.run([str(DN), "--gui", "--headless", size, *opts, str(self.l), str(self.r),
@@ -961,8 +965,77 @@ class Workspace(Case):
     def test_every_size_and_theme(self):
         """Two of everything fit in small and high windows as well"""
         for size in ("700x500", "600x1000", "2560x1440"):
-            d = self.gui("text:one", "f4", "alt+z", "ctrl+f9", "ctrl+tab", "ctrl+f9", "alt+0", "esc", "f10", "esc", size=size)
+            # where there is that much room the panels stay beside what is opened, without being asked
+            two = () if size == "2560x1440" else ("alt+z",)
+            d = self.gui("text:one", "f4", *two, "ctrl+f9", "ctrl+tab", "ctrl+f9", "alt+0", "esc", "f10", "esc", size=size)
             self.assertEqual((d["panes"], len(d["opened"])), (["2"], 2))
+
+SIZES = ("640x420", "700x1200", "1280x800", "3440x1440")
+STORY = "The harbour master writes every morning which boats have left, who was on board and what they carried. "
+
+
+class GuiSizes(Case):
+    """What is seen changes with the size and the shape of the window"""
+
+    def many(self, n):
+        for i in range(n):
+            (self.l / ("file %02d.txt" % i)).write_text("x")
+
+    def test_panels(self):
+        self.many(36)
+        got = {z: self.gui(size=z) for z in ("640x420", "700x1200", "1280x800", "1920x1080", "3440x1440")}
+        self.assertEqual([d["panels"][0] for d in got.values()], ["one", "above", "beside", "beside and file", "beside and file"])
+        # a long list stands in columns where it does not fit otherwise, a short one never
+        self.assertGreater(int(got["1280x800"]["columns0"][0]), 1)
+        self.assertEqual(got["1280x800"]["columns1"], ["1"])
+
+    def test_the_chosen_file_in_a_wide_window(self):
+        """F9 gives its place to the panels, and that is kept"""
+        ini = ("--settings", str(self.tmp / "gui.ini"))
+        self.assertEqual(self.gui("f9", size="1920x1080", opts=ini)["panels"], ["beside"])
+        self.assertEqual(self.gui(size="1920x1080", opts=ini)["panels"], ["beside"])
+        self.assertEqual(self.gui("f9", size="1920x1080", opts=ini)["panels"], ["beside and file"])
+
+    def test_files_stay_beside_a_document(self):
+        (self.l / "story.txt").write_text(STORY * 20)
+        self.assertEqual(self.gui("text:story", "f3", size="3440x1440")["panes"], ["2"])
+        self.assertEqual(self.gui("text:story", "f3", "alt+z", size="3440x1440")["panes"], ["1"])
+        self.assertEqual(self.gui("text:story", "f3", size="1280x800")["panes"], ["1"])
+
+    def test_the_editor_folds_long_lines(self):
+        """Up, down, the ends of a row and the mouse go by what is seen, and Ctrl+F2 unfolds"""
+        story = STORY * 30
+        (self.l / "story.txt").write_text(story + "\nend\n")
+        for size in ("700x1200", "1280x800", "3440x1440"):
+            with self.subTest(size):
+                def at(*keys):
+                    d = self.gui("text:story", "f4", *keys, size=size)
+                    return int(d["line"][0]), int(d["column"][0])
+                second = at("down")[1]
+                self.assertEqual(at("down")[0], 1)
+                self.assertGreater(second, 40)
+                self.assertEqual(story[second - 2], " ")            # a row begins with a word
+                self.assertEqual(at("end"), (1, second - 1))
+                self.assertEqual(at("down", "down", "up", "up"), (1, 1))
+                self.assertEqual(at("down", "end", "home"), (1, second))
+                self.assertEqual(at("down", "home", "home"), (1, 1))
+                self.assertEqual(at("ctrl+end"), (3, 1))
+                self.assertEqual(at("ctrl+end", "up", "up")[0], 1)
+                self.assertGreater(at("ctrl+end", "up", "up")[1], len(story) - 400)
+                self.assertEqual(at("ctrl+f2", "down")[0], 2)
+                self.assertEqual(at("ctrl+f2", "end"), (1, len(story) + 1))
+        # code is not folded
+        (self.l / "story.py").write_text("x = '" + story + "'\n")
+        (self.l / "story.txt").unlink()
+        self.assertEqual(at("down")[0], 2)
+
+    def test_nothing_ends_it(self):
+        self.many(9)
+        for z in ("320x240", "400x2000", "4000x400"):
+            for steps in (("f1",), ("alt+f11",), ("shift+f7",), ("f3",), ("f10",), ("ctrl+k",)):
+                with self.subTest(z, steps=steps):
+                    self.gui(*steps, size=z)
+
 
 class Unsaved(Case):
     """dn ends while there is something that was not saved. The script just stops, as if somebody had ended dn."""
@@ -1444,6 +1517,11 @@ class GuiMail(Mail):
 
     def here(self, s):
         return [x.split(": ", 1)[1].split(" [")[0] for x in s["mail"] if x.endswith("[here]")]
+
+    def test_every_size(self):
+        for z in SIZES:
+            s = self.mail("enter", "wait", "expect:subject=Berth for the weekend", *self.shot("mail", z), "dump", "f4", "wait", "expect:screen=write", *self.shot("letter", z), size=z)
+            self.assertIn("Berth 14 on the north pier is free from Friday. The depth is 4.5 m.", " ".join(s["text"]))
 
     def test_list_and_messages(self):
         s = self.mail("enter", "wait", "expect:subject=Berth for the weekend", "tab")
@@ -2115,14 +2193,14 @@ class Screen:
 class Terminal:
     """The terminal interface in a pseudo-terminal, 100 by 30."""
 
-    def __init__(self, exe, cwd, *args):
+    def __init__(self, exe, cwd, *args, size=(30, 100)):
         self.text = self.raw = ""
-        self.screen, self.before = Screen(), ""
+        self.screen, self.before = Screen(*size), ""
         self.closed = False
         if WIN:
             import threading
             import winpty
-            self.p = winpty.PtyProcess.spawn([str(exe), *map(str, args)], cwd=str(cwd), dimensions=(30, 100))
+            self.p = winpty.PtyProcess.spawn([str(exe), *map(str, args)], cwd=str(cwd), dimensions=size)
             threading.Thread(target=self._pump, daemon=True).start()
         else:
             import fcntl
@@ -2131,7 +2209,7 @@ class Terminal:
             self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
             self.pid, self.fd = pty.fork()
             if self.pid == 0:
-                fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("4H", 30, 100, 0, 0))
+                fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("4H", *size, 0, 0))
                 os.chdir(cwd)
                 os.environ["TERM"] = "xterm-256color"
                 os.execv(str(exe), [str(exe), *map(str, args)])
@@ -2148,8 +2226,24 @@ class Terminal:
         self.text += s
         self.raw += s
 
+    def resize(self, rows, cols):
+        self.screen = Screen(rows, cols)
+        if WIN:
+            self.p.setwinsize(rows, cols)
+        else:
+            import fcntl
+            import termios
+            fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("4H", rows, cols, 0, 0))
+
     def shows(self, *words):
         return all(w in str(self.screen) for w in words)
+
+    def at(self, word):
+        """Row and column of these words, or None"""
+        for y, row in enumerate(str(self.screen).split("\n")):
+            if word in row:
+                return y, row.index(word)
+        return None
 
     def drain(self, quiet=0.25, limit=5):
         end = time.time() + limit
@@ -2913,7 +3007,7 @@ class TuiLetters(Tui):
         s = self.start("\u0395\u03bb\u03bb\u03ac\u03b4\u03b1.txt", "\u0420\u0443\u0441\u0441\u043a\u0438\u0439.txt", "caf\u00e9.txt", "\u6f22\u5b57.txt")
         # the column of the names ends where it does for others
         ends = {l.index("\u2502") for l in str(s.screen).splitlines() if ".txt" in l and "\u6f22" not in l and "\u2502" in l}
-        self.assertEqual(ends, {13}, s.screen)
+        self.assertEqual(ends, {self.row(s, " Name ").index("\u2502")}, s.screen)
         s.send(F7)
         s.until("irectory")
         s.send("\u0633\u0644\u0627\u0645 \u0938\u0915\r")
@@ -3260,6 +3354,35 @@ class TuiWeb(Tui):
 
 
 class TuiMail(Mail):
+    def test_every_size(self):
+        """The list stays beside the message or above it where both have room"""
+        s = self.s
+        self.enter()
+        s.send("\r")
+        s.until(lambda: s.shows("Berth 14", "Esc Back") and not s.shows("Tide tables"))
+        for rows, cols, where in ((36, 132, "beside"), (60, 70, "above"), (60, 300, "beside"), (24, 80, "one"), (60, 70, "above")):
+            s.resize(rows, cols)
+            if where == "one":
+                s.until(lambda: s.shows("Berth 14") and not s.shows("Tide tables"))
+                continue
+            s.until(lambda: s.shows("Berth 14 on", "Tide tables"))
+            s.drain(0.3)
+            (y, x), (ly, lx) = s.at("Berth 14 on"), s.at("Tide tables")
+            self.assertEqual((x > cols // 3, y > ly + 5), (where == "beside", where == "above"), s.screen)
+        s.resize(36, 132)
+        s.until(lambda: s.shows("Berth 14 on", "Tide tables"))
+        s.send("\x1b")
+        s.drain(0.5)
+        s.send(DOWN)
+        s.until("Enter opens a message here")
+        s.send("\r")
+        s.until(lambda: s.shows("Tide tables") and not s.shows("Enter opens"))
+        s.send("\x1b")
+        s.drain(0.5)
+        s.send("\x1b")
+        s.until(lambda: s.shows("F10", "chart"))
+        self.assertTrue(s.close())
+
     def test_a_letter_that_was_not_sent(self):
         s = self.s
         self.set("DNR_SAFE", "100")
@@ -3930,6 +4053,158 @@ class InPanels:
         s.drain(0.4)
 
 
+class TuiSizes(InPanels, Case):
+    """The same in the terminal"""
+
+    def nothing_left(self):
+        pass
+
+    def setUp(self):
+        super().setUp()
+        (self.l / "story.txt").write_text(STORY * 60 + "\n", encoding="utf-8")
+        (self.r / "right one.txt").write_text("r")
+
+    def open_(self, rows, cols):
+        s = Terminal(self.exe, self.tmp, str(self.l), str(self.r), size=(rows, cols))
+        self.addCleanup(s.close)
+        s.until(lambda: s.shows("story.txt") or s.shows("right one.txt"))
+        s.drain(0.5)
+        return s
+
+    def test_side_by_side_or_above(self):
+        s = self.open_(30, 100)
+        a, b = s.at("story.txt"), s.at("right one.txt")
+        self.assertEqual(a[0], b[0])
+        self.assertGreater(b[1], 40)
+        # upright: one above the other, both over the whole width. It changes while dn runs
+        s.resize(50, 60)
+        s.until(lambda: s.shows("story.txt", "right one.txt", "Date"))
+        a, b = s.at("story.txt"), s.at("right one.txt")
+        self.assertEqual(a[1], b[1])
+        self.assertGreater(b[0], a[0] + 10)
+        s.resize(30, 100)
+        s.until(lambda: s.shows("story.txt", "right one.txt") and s.at("story.txt")[0] == s.at("right one.txt")[0])
+        self.assertTrue(s.close())
+
+    def test_one_at_a_time_where_it_is_small(self):
+        s = self.open_(20, 40)
+        # the first folder that was asked for
+        one, other = "story.txt", "right one.txt"
+        self.assertEqual((s.shows(one), s.shows(other)), (True, False))
+        s.send("\t")
+        s.until(lambda: s.shows(other) and not s.shows(one))
+        s.send("\t")
+        s.until(lambda: s.shows(one) and not s.shows(other))
+
+    def test_the_chosen_file_where_it_is_wide(self):
+        s = self.open_(50, 240)
+        s.send(END)
+        s.until(lambda: s.shows("The harbour master writes", "right one.txt"))
+        # Ctrl-Q gives its place to the panels, and takes it back
+        s.send("\x11")
+        s.until(lambda: not s.shows("The harbour master writes"))
+        s.send("\x11")
+        s.until(lambda: s.shows("The harbour master writes"))
+        # the other panel: its file
+        s.send("\t" + END)
+        s.until(lambda: not s.shows("The harbour master writes"))
+        s.resize(30, 100)
+        s.until(lambda: s.shows("story.txt", "right one.txt"))
+        self.assertTrue(s.close())
+
+    def test_more_columns_than_ever(self):
+        s = self.open_(60, 430)
+        s.send(END + F3)
+        s.until(lambda: s.shows("[>=<]"))
+        s.send("\x1b")
+        s.drain(1)
+        self.assertTrue(s.close())
+
+    def test_long_lines_are_folded_between_words(self):
+        for rows, cols, n in ((24, 60, 1), (40, 200, 2)):
+            with self.subTest(cols):
+                s = self.open_(rows, cols)
+                s.send(END + F3)
+                s.until(lambda: s.shows("[>=<]", "The harbour master writes"))
+                s.drain(0.3)
+                # every word on the screen is one of the text, and the columns go on where the last one ended
+                body = str(s.screen).split("\n")[1:-3]
+                words = {w for y in body for w in re.sub("[^A-Za-z, .]", " ", y).split()}
+                self.assertEqual(words - set(STORY.split()), set())
+                self.assertTrue(all(len(re.findall(r"\S {3,}\S", y.strip("\u2551\u2502 \u25b2\u25bc\u2592\u2591\u25a0"))) >= n - 1 for y in body[2:6]))
+                # F2 shows the lines as they are
+                s.send(F2)
+                s.until(lambda: s.shows("[<=>]"))
+                s.close()
+
+    def test_a_dialog_that_is_wider_than_the_screen(self):
+        s = self.open_(20, 40)
+        s.send(END + F5)
+        s.until(lambda: s.shows("Copy file"))
+        # it follows the field that is used
+        s.send("\x1b[Z")
+        s.until(lambda: s.shows("Help"))
+        s.send("\x1b[Z" * 2)
+        s.until(lambda: s.shows("Cancel"))
+
+    def test_the_day_and_the_search(self):
+        for rows, cols, month in ((50, 60, True), (20, 40, False), (30, 100, True)):
+            with self.subTest(cols):
+                s = self.open_(rows, cols)
+                s.send("\x1b[23;3~")        # Alt-F11
+                s.until(lambda: s.shows("Today", "Your day"))
+                s.drain(0.5)
+                self.assertEqual(s.shows("Mon", "Tue", "Wed"), month)
+                s.send("\x1b")
+                s.drain(0.8)
+                s.send(SHIFT_F7)
+                s.until(lambda: s.shows("Search everything"))
+                # the clock is at the edge, also when the last screen had another size
+                self.assertRegex(str(s.screen).split("\n")[0], r"\d\d:\d\d:\d\d ?$")
+                s.send("\x1b")
+                s.drain(0.8)
+                self.assertTrue(s.close())
+
+    @unittest.skipUnless(WIN, "locks like these are of Windows")
+    def test_a_file_that_cannot_be_read_is_not_empty(self):
+        """The editor said nothing and showed an empty text. Saving it would have lost everything"""
+        import ctypes
+        k = ctypes.windll.kernel32
+        k.CreateFileW.restype = ctypes.c_void_p
+        f = self.l / "story.txt"
+        before = f.read_bytes()
+        h = k.CreateFileW(str(f), 0x80000000, 0, None, 3, 0, None)
+        try:
+            s = self.open_(30, 100)
+            s.send(END + F4)
+            s.until(lambda: s.shows("Error"))
+        finally:
+            k.CloseHandle(ctypes.c_void_p(h))
+        s.send("\x1b")
+        s.drain(0.5)
+        self.assertEqual(f.read_bytes(), before)
+
+    def test_a_file_that_another_program_writes(self):
+        """A log can be looked at while it grows"""
+        with open(self.l / "story.txt", "ab") as f:
+            f.write(b"more")
+            f.flush()
+            s = self.open_(30, 100)
+            s.send(END + F3)
+            s.until(lambda: s.shows("The harbour master writes"))
+
+    @unittest.skipUnless(WIN, "the mark is of Windows")
+    def test_looking_downloads_nothing(self):
+        """A file that is only in the cloud is not read because the cursor is on it"""
+        import ctypes
+        f = str(self.l / "story.txt")
+        self.assertTrue(ctypes.windll.kernel32.SetFileAttributesW(f, 0x1000))
+        s = self.open_(50, 240)
+        s.send(END)
+        s.until(lambda: s.shows("Only in the cloud"))
+        self.assertFalse(s.shows("The harbour master writes"))
+
+
 class TuiArchives(InPanels, Archives):
     def test_looking_and_taking_out(self):
         s = self.open_()
@@ -4402,6 +4677,12 @@ class PictureEngine(Pictures):
 
 
 class GuiPictures(Pictures):
+    def test_every_size(self):
+        self.put("a.png", pictures.png(pictures.flag(600, 400)))
+        for z in SIZES:
+            s = self.gui("text:a", "f3", "wait", *self.shot("picture", z), "dump", "f4", "wait", *self.shot("picturechange", z), size=z)
+            self.assertEqual((s["screen"][0], s["fit"][0]), ("picture", "1"))
+
     def test_one_after_the_other(self):
         for n in ("a.png", "b.txt", "c.png", "d.png"):
             self.put(n)
@@ -4796,6 +5077,12 @@ def sound_talk(s):
 
 
 class GuiSongs(Songs):
+    def test_every_size(self):
+        self.album()
+        for z in SIZES:
+            s = self.gui("text:2.flac", "f3", "wait", "space", *self.shot("music", z), "dump", size=z)
+            self.assertEqual((s["screen"][0], s["songs"][0]), ("music", "3"))
+
     def test_play_a_folder(self):
         self.album()
         s = self.gui("text:2.flac", "f3", "wait", "pause:300", "dump", "ctrl+right", "pause:100", "dump", "ctrl+right", "dump", "ctrl+left", "ctrl+left", "pause:100", "dump",
@@ -5204,6 +5491,11 @@ class DayEngine(Days):
         # changed by another program meanwhile
         self.put("calendar/Out/c.ics", cal("UID:c", "SUMMARY:Now later", "DTSTART:20270116T120000Z"))
         self.assertEqual(self.days("2027-01-16", "2027-01-17", 8), [("Now later",)])
+        # as long as before, and within one step of the clock of the disk
+        now = time.time()
+        for title in ("One boat", "Two boat"):
+            os.utime(self.put("calendar/Out/f.ics", cal("UID:f", "SUMMARY:" + title, "DTSTART:20270118T120000Z")), (now, now))
+            self.assertEqual(self.days("2027-01-18", "2027-01-19", 8), [(title,)])
 
     def test_rules(self):
         self.put("calendar/P/r.ics", cal("UID:r", "SUMMARY:Last Friday", "DTSTART:20200131T170000", "RRULE:FREQ=MONTHLY;BYDAY=-1FR"))
@@ -7170,10 +7462,16 @@ class TuiCompare(InTerminal, Case):
 
 
 class TuiGit(InTerminal, Gits):
-    def git_(self, *words):
-        s = self.s = Terminal(self.exe, self.repo)
+    def test_upright(self):
+        """What has changed above, its lines below"""
+        self.put("hull.txt", "oak\npine\nelm\nash\n")
+        s = self.git_("Changed 1", "+ash", size=(50, 60), keys="10")
+        self.assertGreater(s.at("+ash")[0], s.at("Changed 1")[0] + 10)
+
+    def git_(self, *words, size=(30, 100), keys="F10"):
+        s = self.s = Terminal(self.exe, self.repo, size=size)
         self.addCleanup(s.close)
-        s.until(lambda: s.shows("F10", "hull"))
+        s.until(lambda: s.shows(keys, "hull"))
         s.drain(0.5)
         s.send(CTRL_F8)
         s.until(lambda: s.shows("Git - boat", *words))

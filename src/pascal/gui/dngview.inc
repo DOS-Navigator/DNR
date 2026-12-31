@@ -138,6 +138,41 @@ begin
   end;
 end;
 
+{ The rows and columns there are for a text. A long text in a wide window goes on in the next column, as
+  in a newspaper }
+procedure TApp.TextCols(const R: TRect; DC: TDoc; Nums, Wr: Boolean; out Gut, NCol, Per, CW: Integer);
+var
+  Cell, K, L, Most: Integer;
+  Num: AnsiString;
+begin
+  Cell := MonoCell(fs * S);
+  Gut := 0;
+  if Nums then
+  begin
+    Str(DC.Count, Num);
+    if Length(Num) < 3 then Num := '000';
+    Gut := (Length(Num) + 2) * Cell;
+  end;
+  VRows := (R.H - D(12)) div D(20);
+  VCols := (R.W - D(28) - Gut) div Cell;
+  if VCols < 1 then VCols := 1;
+  if VRows < 1 then VRows := 1;
+  NCol := 1; Per := VRows; CW := R.W;
+  if not Wr or not Prose(DC) then Exit;
+  Most := EnsureRange((R.W - D(28)) div (Gut + 74 * Cell), 1, 4);
+  if Most = 1 then Exit;
+  { no more columns than the text fills, and no line is longer than one can read }
+  NCol := 0;
+  repeat
+    Inc(NCol);
+    CW := Min((R.W - D(20)) div NCol, Gut + 110 * Cell);
+    VCols := (CW - Gut - D(20)) div Cell;
+    K := 0; L := 0;
+    while (L < DC.Count) and (K <= VRows * NCol) do begin Inc(K, Length(Folds(DC.Lines[L], VCols))); Inc(L) end;
+  until (NCol = Most) or (K <= VRows * NCol);
+  VRows := Per * NCol;
+end;
+
 procedure TApp.DrawTextArea(const R: TRect; DC: TDoc; TopLine, LeftCol: Integer; Nums, Caret: Boolean);
 var
   LH, Cell, Gut, X, Y, L, K, X0, Y0, X1, Y1, A, B, Sub, Rows_, Row: Integer;
@@ -147,28 +182,24 @@ var
   Known: TCode;
   Pc: TParts;
   Bad_: TLspWrongs;
+  Fl: TFolds;
+  Wid, NCol, Per, CW, X00, CarP: Integer;
 begin
   Bad_ := nil;
   if Caret and (Screen = scEdit) and (DC = Doc) and (Lsp <> nil) then Bad_ := Lsp.WrongIn(DC.Path);
   LH := D(20);
+  CarP := 0;
+  if Caret then CarP := DC.CX;
   Known := CodeOf(DC);
   if (Known <> nil) and not Known.Known then Known := nil;
   Cell := MonoCell(fs * S);
-  Gut := 0;
-  if Nums then
-  begin
-    Str(DC.Count, Num);
-    if Length(Num) < 3 then Num := '000';
-    Gut := (Length(Num) + 2) * Cell;
-  end;
+  Wr := (DC = Doc) and Folded or (Screen = scPanels) and Prose(DC);
+  TextCols(R, DC, Nums, Wr, Gut, NCol, Per, CW);
   X := R.X + D(12) + Gut;
-  VRows := (R.H - D(12)) div LH;
-  VCols := (R.X + R.W - D(16) - X) div Cell;
-  if VCols < 1 then VCols := 1;
-  if VRows < 1 then VRows := 1;
+  X00 := X;
+  for K := 1 to NCol - 1 do C.Fill(R.X + K * CW + D(2), R.Y + D(12), D(1), Per * LH - D(8), T.Line);
   if Screen <> scPanels then
-  begin TxArea := RectOf(X, R.Y + D(8), VCols * Cell, VRows * LH); TxLeft := LeftCol end;
-  Wr := Wrap and not Caret and (Screen = scView);
+  begin TxArea := RectOf(X, R.Y + D(8), VCols * Cell, Per * LH); TxLeft := LeftCol; TxPer := Per; TxCW := CW end;
   Ext := ExtOf(NameOf(DC.Path));
   if Ext = '' then Ext := LowerU(NameOf(DC.Path));
   None_ := nil;
@@ -184,24 +215,32 @@ begin
   Row := 0;
   L := TopLine;
   Sub := 0;
-  if Wr then Sub := VSub;
-  while (Row < VRows + 1) and (L < DC.Count) do
+  if Wr and (Screen <> scPanels) then Sub := VSub;
+  while (Row < VRows + Ord(NCol = 1)) and (L < DC.Count) do
   begin
     Sp := None_;
     if (Known <> nil) and Known.Colours(L, Sp) then
     else if (DC.Kind = kCode) and (Length(DC.Lines[L]) < 2000) then Sp := Highlight(DC.Lines[L], DC.Kind, Ext, Blk);
-    Rows_ := 1;
+    Rows_ := 1; Wid := VCols;
     if Wr then
     begin
-      Rows_ := (ColOf(DC.Lines[L], Length(DC.Lines[L])) + VCols - 1) div VCols;
-      if Rows_ < 1 then Rows_ := 1;
+      Fl := Folds(DC.Lines[L], VCols);
+      Rows_ := Length(Fl);
+      { the window became wider }
+      if Sub >= Rows_ then Sub := Rows_ - 1;
     end;
-    while (Sub < Rows_) and (Row < VRows + 1) do
+    while (Sub < Rows_) and (Row < VRows + Ord(NCol = 1)) do
     begin
       Y := R.Y + D(8) + Row * LH;
-      if Wr then LeftCol := Sub * VCols;
+      if NCol > 1 then begin Y := R.Y + D(8) + Row mod Per * LH; X := X00 + Row div Per * CW end;
+      if Wr then
+      begin
+        LeftCol := Fl[Sub];
+        if Sub + 1 < Rows_ then Wid := Min(VCols, Fl[Sub + 1] - LeftCol) else Wid := VCols;
+      end;
       if Caret and (L = DC.CY) and not DC.HasSel then
-        C.Fill(R.X + D(2), Y, R.W - D(4), LH, WithAlpha(T.Text, 10));
+        if NCol = 1 then C.Fill(R.X + D(2), Y, R.W - D(4), LH, WithAlpha(T.Text, 10))
+        else C.Fill(X - Gut - D(4), Y, CW - D(10), LH, WithAlpha(T.Text, 10));
       if DC.HasSel and (L >= Y0) and (L <= Y1) then
       begin
         if Special(DC.Lines[L]) then
@@ -212,7 +251,7 @@ begin
           Pc := Covers(faMono, fs, Num, Length(Printable(Copy(DC.Lines[L], 1, A))), Length(Printable(Copy(DC.Lines[L], 1, B))));
           for K := 0 to High(Pc) do
           begin
-            A := Max(0, Round(Pc[K].X0) - LeftCol * Cell); B := Min(VCols * Cell, Round(Pc[K].X1) - LeftCol * Cell);
+            A := Max(0, Round(Pc[K].X0) - LeftCol * Cell); B := Min(Wid * Cell, Round(Pc[K].X1) - LeftCol * Cell);
             if B > A then C.Fill(X + A, Y, B - A, LH, Mix(T.Panel, T.Folder, 95));
           end;
         end
@@ -220,7 +259,7 @@ begin
         A := 0; if L = Y0 then A := ColOf(DC.Lines[L], X0);
         if L = Y1 then B := ColOf(DC.Lines[L], X1) else B := ColOf(DC.Lines[L], Length(DC.Lines[L])) + 1;
         if A < LeftCol then A := LeftCol;
-        if B > LeftCol + VCols then B := LeftCol + VCols;
+        if B > LeftCol + Wid then B := LeftCol + Wid;
         if B > A then
           C.Fill(X + (A - LeftCol) * Cell, Y, (B - A) * Cell, LH, Mix(T.Panel, T.Folder, 95));
         end;
@@ -235,13 +274,14 @@ begin
       begin
         { each part of a folded line runs its own way }
         A := AtCol(DC.Lines[L], LeftCol);
-        DrawCode(X, Y + D(14.5), 0, VCols, Copy(DC.Lines[L], A + 1, AtCol(DC.Lines[L], LeftCol + VCols) - A), None_, T.Text);
+        DrawCode(X, Y + D(14.5), 0, Wid, Copy(DC.Lines[L], A + 1, AtCol(DC.Lines[L], LeftCol + Wid) - A), None_, T.Text);
       end
-      else DrawCode(X, Y + D(14.5), LeftCol, VCols, DC.Lines[L], Sp, T.Text);
+      else DrawCode(X, Y + D(14.5), LeftCol, Wid, DC.Lines[L], Sp, T.Text);
       if Bad_ <> nil then LspLine(X, Y, L, LeftCol, Cell, LH, Bad_);
-      if Caret and (L = DC.CY) and (Ov = ovNone) and InFront then
+      if Caret and (L = DC.CY) and (Ov = ovNone) and InFront and (not Wr or (FoldRow(L, CarP, Fl) = Sub)) then
       begin
-        A := LineX(DC.Lines[L], DC.CX) - LeftCol * Cell;
+        if Wr and (Rows_ > 1) then begin B := RowFrom(L, Sub, Fl); A := LineX(Copy(DC.Lines[L], B + 1, RowTo(L, Sub, Fl) - B), CarP - B) end
+        else A := LineX(DC.Lines[L], CarP) - LeftCol * Cell;
         if (A >= 0) and (A <= VCols * Cell) then C.Fill(X + A - D(1), Y + D(1), D(2), LH - D(2), T.Accent);
       end;
       Inc(Row); Inc(Sub);
@@ -308,6 +348,7 @@ begin
   VTop := 0; VSub := 0; VLeft := 0; LCX := -1; LCY := -1;
   FindStr := '';
   Hex := Doc.IsBinary;
+  if WrapSay = 0 then Wrap := Prose(Doc) else Wrap := WrapSay = 1;
   CodeNew;
   Screen := scView;
   if Edit then
@@ -368,14 +409,110 @@ begin
              ['Close', 'Wrap lines', 'Hex', 'Edit', 'Find', 'Find next', 'Encoding']);
 end;
 
+function TApp.Folded: Boolean;
+begin
+  Result := Wrap and not Hex and (Doc <> nil) and (Screen in [scView, scEdit]);
+end;
+
+function TApp.FoldRow(L, By_: Integer; out Fl: TFolds): Integer;
+var
+  At_: Integer;
+begin
+  Fl := Folds(Doc.Lines[L], VCols);
+  At_ := ColOf(Doc.Lines[L], By_);
+  Result := 0;
+  while (Result < High(Fl)) and (Fl[Result + 1] <= At_) do Inc(Result);
+end;
+
+function TApp.RowFrom(L, Row: Integer; const Fl: TFolds): Integer;
+begin
+  if Row <= 0 then Result := 0 else Result := AtCol(Doc.Lines[L], Fl[Row]);
+end;
+
+{ The place behind the last letter belongs to the next row already }
+function TApp.RowTo(L, Row: Integer; const Fl: TFolds): Integer;
+begin
+  if Row >= High(Fl) then Result := Length(Doc.Lines[L])
+  else Result := PrevLetter(Doc.Lines[L], AtCol(Doc.Lines[L], Fl[Row + 1]));
+end;
+
+procedure TApp.CaretSpot(By_: Integer; out X, Y: Integer);
+var
+  F: TFolds;
+  I, N, Row: Integer;
+begin
+  if not Folded then
+  begin
+    X := TxArea.X + LineX(Doc.Lines[Doc.CY], By_) - TxLeft * MonoCell(fs * S);
+    Y := TxArea.Y + (Doc.CY - VTop) * D(20);
+    Exit;
+  end;
+  Row := FoldRow(Doc.CY, By_, F);
+  N := Row - VSub;
+  for I := VTop to Min(Doc.CY, VTop + VRows) - 1 do Inc(N, Length(Folds(Doc.Lines[I], VCols)));
+  N := EnsureRange(N, 0, VRows - 1);
+  I := RowFrom(Doc.CY, Row, F);
+  X := TxArea.X + N div TxPer * TxCW + LineX(Copy(Doc.Lines[Doc.CY], I + 1, MaxInt), By_ - I);
+  Y := TxArea.Y + N mod TxPer * D(20);
+end;
+
+{ Up, down, and the ends of a row, as they are seen }
+function TApp.FoldKey(K: Word; M: Byte): Boolean;
+var
+  F: TFolds;
+  Row, L, N, Off, By_: Integer;
+  Keep: Boolean;
+begin
+  Result := False;
+  if not Folded or (M and kmAlt <> 0) then Exit;
+  Keep := M and kmShift <> 0;
+  L := Doc.CY;
+  Row := FoldRow(L, Doc.CX, F);
+  case K of
+    kkHome:
+      if (M and kmCtrl = 0) and (Row > 0) and (Doc.CX > RowFrom(L, Row, F)) then
+      begin Doc.Move_(RowFrom(L, Row, F), L, Keep); Exit(True) end;
+    kkEnd:
+      if (M and kmCtrl = 0) and (Doc.CX < RowTo(L, Row, F)) then
+      begin Doc.Move_(RowTo(L, Row, F), L, Keep); Exit(True) end;
+    kkUp, kkDown, kkPgUp, kkPgDn:
+      begin
+        N := 1;
+        if (K = kkPgUp) or (K = kkPgDn) then N := Max(VRows - 1, 1);
+        Off := ColOf(Doc.Lines[L], Doc.CX) - F[Row];
+        Result := True;
+        while N > 0 do
+        begin
+          if (K = kkUp) or (K = kkPgUp) then
+          begin
+            if Row > 0 then Dec(Row)
+            else begin
+              if L = 0 then begin Doc.Move_(0, 0, Keep); Exit end;
+              Dec(L); F := Folds(Doc.Lines[L], VCols); Row := High(F);
+            end;
+          end
+          else begin
+            if Row < High(F) then Inc(Row)
+            else begin
+              if L = Doc.Count - 1 then begin Doc.Move_(MaxInt, L, Keep); Exit end;
+              Inc(L); F := Folds(Doc.Lines[L], VCols); Row := 0;
+            end;
+          end;
+          Dec(N);
+        end;
+        By_ := AtCol(Doc.Lines[L], F[Row] + Off);
+        Doc.Move_(Min(By_, RowTo(L, Row, F)), L, Keep);
+      end;
+  end;
+end;
+
 procedure TApp.ScrollText(N: Integer);
 var
   Mx_, Rw: Integer;
 
   function RowsOf(L: Integer): Integer;
   begin
-    Result := (ColOf(Doc.Lines[L], Length(Doc.Lines[L])) + VCols - 1) div VCols;
-    if Result < 1 then Result := 1;
+    Result := Length(Folds(Doc.Lines[L], VCols));
   end;
 
 begin
@@ -389,7 +526,7 @@ begin
     Exit;
   end;
   if Doc = nil then Exit;
-  if (Screen = scView) and Wrap and not Hex then
+  if Folded then
   begin
     { long lines scroll by screen row, not by whole line }
     while N > 0 do
@@ -431,7 +568,7 @@ begin
              VTop := Doc.Count - 1; ScrollText(2 - VRows) end else ScrollText(MaxInt div 2) end;
     kkLeft: if VLeft >= 8 then Dec(VLeft, 8) else VLeft := 0;
     kkRight: if not Wrap and not Hex then Inc(VLeft, 8);
-    kkF2: if not Hex then begin Wrap := not Wrap; VLeft := 0; VSub := 0 end;
+    kkF2: if not Hex then begin Wrap := not Wrap; WrapSay := 1 + Ord(not Wrap); VLeft := 0; VSub := 0 end;
     kkF4: begin Hex := not Hex; VTop := 0; VSub := 0; VLeft := 0 end;
     kkF6: if not Hex then ShowDoc(Doc.Path, True);
     kkF7:
@@ -466,15 +603,36 @@ procedure TApp.DrawEdit;
 var
   R: TRect;
   Info: AnsiString;
-  Col: Integer;
+  Col, Row, A, Gut, NCol, Per, CW: Integer;
+  F: TFolds;
 begin
   Col := LineX(Doc.Lines[Doc.CY], Doc.CX) div MonoCell(fs * S);
   R := RectOf(D(12), D(44), C.W - D(24), C.H - D(44) - D(52));
   if Msg <> '' then Dec(R.H, D(30));
-  VRows := (R.H - D(12)) div D(20);
+  TextCols(R, Doc, True, Folded, Gut, NCol, Per, CW);
   { follow the caret, but only when it moved: the wheel may look elsewhere }
-  if (LCX <> Doc.CX) or (LCY <> Doc.CY) then
+  if VTop >= Doc.Count then begin VTop := Doc.Count - 1; VSub := 0 end;
+  if Folded and ((LCX <> Doc.CX) or (LCY <> Doc.CY) or (LCSize <> VCols * 10000 + VRows)) then
   begin
+    VLeft := 0;
+    VSub := Min(VSub, High(Folds(Doc.Lines[VTop], VCols)));
+    Row := FoldRow(Doc.CY, Doc.CX, F);
+    if (Doc.CY < VTop) or (Doc.CY = VTop) and (Row < VSub) then begin VTop := Doc.CY; VSub := Row end
+    else begin
+      Gut := -VSub; A := VTop;
+      while (A < Doc.CY) and (Gut < VRows) do begin Inc(Gut, Length(Folds(Doc.Lines[A], VCols))); Inc(A) end;
+      if (A < Doc.CY) or (Gut + Row >= VRows) then
+      begin
+        VTop := Doc.CY; VSub := Row;
+        { a page of columns goes on with a new column, a single one row by row }
+        if NCol > 1 then ScrollText(-(Per * (NCol - 1))) else ScrollText(1 - VRows);
+      end;
+    end;
+    LCX := Doc.CX; LCY := Doc.CY; LCSize := VCols * 10000 + VRows;
+  end
+  else if (LCX <> Doc.CX) or (LCY <> Doc.CY) then
+  begin
+    VSub := 0;
     if Doc.CY < VTop then VTop := Doc.CY;
     if Doc.CY >= VTop + VRows then VTop := Doc.CY - VRows + 1;
     if Col < VLeft then VLeft := Col;
@@ -500,8 +658,8 @@ begin
     BarCells(['Esc', 'F2', 'Ctrl+Z', 'Ctrl+Y', 'F7', 'Ctrl+L', 'Alt+F1', 'Ctrl+/'],
              ['Close', 'Save', 'Undo', 'Redo', 'Find', 'Go to line', 'Definitions', 'Comment'])
   else
-    BarCells(['Esc', 'F2', 'Ctrl+Z', 'Ctrl+Y', 'F7', 'Shift+F7', 'Ctrl+L'],
-             ['Close', 'Save', 'Undo', 'Redo', 'Find', 'Find next', 'Go to line']);
+    BarCells(['Esc', 'F2', 'Ctrl+Z', 'Ctrl+Y', 'F7', 'Ctrl+F2', 'Ctrl+L'],
+             ['Close', 'Save', 'Undo', 'Redo', 'Find', 'Wrap lines', 'Go to line']);
   DrawLspPop;
 end;
 
@@ -518,7 +676,7 @@ function TApp.EditKey(K: Word; M: Byte): Boolean;
 begin
   Result := True;
   if (K = Ord('F')) and (M = kmCtrl) then begin K := kkF7; M := 0 end;
-  if ((K = Ord('S')) and (M = kmCtrl)) then K := kkF2;
+  if (K = Ord('S')) and (M = kmCtrl) then begin K := kkF2; M := 0 end;
   if (K <> kkF2) and not MsgBad then Msg := '';
   if LspKey(K, M) or CodeKey(K, M) then Exit;
   case K of
@@ -526,21 +684,50 @@ begin
       if Doc.Modified then
         Confirm(cfCloseEdit, 'Save changes to ' + NameOf(Doc.Path) + '?', [], ['Save', 'Discard', 'Cancel'], False)
       else CloseDoc;
-    kkF2: SaveDoc;
+    kkF2: if M = kmCtrl then begin Wrap := not Wrap; WrapSay := 1 + Ord(not Wrap); VLeft := 0; VSub := 0; LCX := -1 end else SaveDoc;
     kkF7:
       if M = kmShift then FindInDoc(True)
       else Ask(prFindText, 'Find in ' + NameOf(Doc.Path), 'Text', 'Find', FindStr);
   else
-    Result := Doc.Key(K, M, VRows - 1, @ClipGet, @ClipPut);
+    Result := FoldKey(K, M) or Doc.Key(K, M, VRows - 1, @ClipGet, @ClipPut);
     if (K = kkBack) and (M = 0) then LspAfter('') else begin LsPop := False; LsSoon := 0 end;
   end;
 end;
 
 procedure TApp.ClickText(X, Y: Integer; Extend: Boolean);
 var
-  L, Cell: Integer;
+  L, Cell, Row, N, By_: Integer;
+  F: TFolds;
 begin
   if (Doc = nil) or not (Screen in [scEdit, scWrite]) then Exit;
+  if Folded then
+  begin
+    { the row that was meant, counted from the first one that is seen }
+    N := Max(X - TxArea.X + D(6), 0) div Max(TxCW, 1);
+    N := Min(N, VRows div Max(TxPer, 1) - 1);
+    Dec(X, N * TxCW);
+    if Y < TxArea.Y then Row := -1 else Row := (Y - TxArea.Y) div D(20);
+    if VRows > TxPer then Row := Min(Row, TxPer - 1);
+    N := N * TxPer + Row;
+    L := VTop; Row := VSub;
+    F := Folds(Doc.Lines[L], VCols);
+    Row := Min(Row, High(F));
+    if N < 0 then
+      if Row > 0 then Dec(Row)
+      else if L > 0 then begin Dec(L); F := Folds(Doc.Lines[L], VCols); Row := High(F) end;
+    while N > 0 do
+    begin
+      if Row < High(F) then Inc(Row)
+      else if L < Doc.Count - 1 then begin Inc(L); F := Folds(Doc.Lines[L], VCols); Row := 0 end
+      else Break;
+      Dec(N);
+    end;
+    By_ := RowFrom(L, Row, F);
+    N := RowTo(L, Row, F);
+    Doc.Move_(Min(By_ + LineP(Copy(Doc.Lines[L], By_ + 1, N - By_), X - TxArea.X), N), L, Extend);
+    Dirty := True;
+    Exit;
+  end;
   Cell := MonoCell(fs * S);
   L := VTop + (Y - TxArea.Y) div D(20);
   if Y < TxArea.Y then L := VTop - 1;
@@ -716,7 +903,7 @@ procedure TApp.DrawPreview(const R: TRect);
 var
   E: PEntry;
   F, L: AnsiString;
-  I, N, Nd, Y: Integer;
+  I, N, Nd, X, Y, Per, Cw: Integer;
   Sum: Int64;
   Body: TRect;
 begin
@@ -739,6 +926,7 @@ begin
       PvPdfAt := 0;
     end
     else if E^.IsDir then ListDir(F, PvList)
+    else if OnlyAway(F) then PvPdfAt := 0
     else begin
       PvDoc := TDoc.Create;
       if not PvDoc.Load(F, 65536) then FreeAndNil(PvDoc);
@@ -773,17 +961,21 @@ begin
   if E^.IsDir then
   begin
     C.Clip(Body);
-    { folders first, then files, in the order the folder returns them }
-    Y := Body.Y + D(6);
+    { folders first, then files, in the order the folder returns them, and in as many columns as they need }
+    Per := Max((Body.H - D(10)) div D(24), 1);
+    Cw := Body.W div EnsureRange((Length(PvList) + Per - 1) div Per, 1, Max(Body.W div D(300), 1));
+    Cw := Min(Cw, D(560));
+    X := Body.X; Y := Body.Y + D(6);
     for N := 0 to 1 do
       for I := 0 to High(PvList) do
-        if (Ord(not PvList[I].IsDir) = N) and (Hidden or not PvList[I].Hidden) and (Y < Body.Y + Body.H) then
+        if (Ord(not PvList[I].IsDir) = N) and (Hidden or not PvList[I].Hidden) and (X + D(120) < Body.X + Body.W) then
         begin
-          C.Icon(KindIcon(PvList[I].Kind), R.X + D(16), Y + D(4), D(16), KindColor(T, PvList[I].Kind));
-          Txt(faSans, fs, R.X + D(42), Y + D(17), FitText(faSans, fs * S, PvList[I].Name, R.W - D(140), fitMiddle), T.Text);
+          C.Icon(KindIcon(PvList[I].Kind), X + D(14), Y + D(4), D(16), KindColor(T, PvList[I].Kind));
+          Txt(faSans, fs, X + D(40), Y + D(17), FitText(faSans, fs * S, PvList[I].Name, Cw - D(136), fitMiddle), T.Text);
           if PvList[I].Size >= 0 then
-            TxtR(faSans, fs - 0.5, R.X + R.W - D(16), Y + D(17), HumanSize(PvList[I].Size), T.Dim, True);
+            TxtR(faSans, fs - 0.5, X + Cw - D(14), Y + D(17), HumanSize(PvList[I].Size), T.Dim, True);
           Inc(Y, D(24));
+          if Y + D(24) > Body.Y + D(6) + Per * D(24) then begin Y := Body.Y + D(6); Inc(X, Cw) end;
         end;
     C.NoClip;
     if PvList = nil then
@@ -794,6 +986,7 @@ begin
   if PvDoc = nil then
   begin
     if InSpot(F) then Txt(faSans, fs, R.X + D(16), Body.Y + D(26), KeyText(kkF3, 0) + ' gets it and shows it', T.Dim)
+    else if OnlyAway(F) then Txt(faSans, fs, R.X + D(16), Body.Y + D(26), 'Only in the cloud: ' + KeyText(kkF3, 0) + ' gets it and shows it', T.Dim)
     else Txt(faSans, fs, R.X + D(16), Body.Y + D(26), 'This file cannot be read', T.Dim);
     Exit;
   end;
